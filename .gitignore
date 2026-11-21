@@ -1,0 +1,16 @@
+# secrets & environment
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# runtime data (resumes are personal data - never commit uploads)
+data/
+*.db
+# frontend
+node_modules/
+dist/
+# OS / editor
+.DS_Store
+.vscode/
