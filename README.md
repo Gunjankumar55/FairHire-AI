@@ -41,26 +41,34 @@ Tests: pytest · API verification: Postman
 
 ## Setup (Windows PowerShell)
 
+All commands below run from the repository root and assume the venv at `.venv`.
+
 ```powershell
-# 1) Backend
-cd backend
-pip install -r requirements.txt
-copy ..\..\.env.example .env        # then fill GEMINI_API_KEY if you want live Gemini
-# optional live Gemini: set LLM_PROVIDER=google in .env (default: fake offline client)
+# 1) Install backend dependencies (once)
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# 2) Run tests
-pytest -v                # 60 passed, 1 integration deselected
-pytest -m integration    # real-embedding model test
+# 2) Create config (once) — .env lives at the REPOSITORY ROOT
+Copy-Item .env.example .env
+# then edit .env: set GEMINI_API_KEY and LLM_PROVIDER=google for live Gemini
+# (default LLM_PROVIDER=fake runs fully offline with deterministic output)
 
-# 3) Run the API
-uvicorn app.main:app --reload
+# 3) Run tests
+Set-Location backend
+..\.venv\Scripts\python.exe -m pytest -v              # 60 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -m integration  # real-embedding test
+Set-Location ..
+
+# 4) Start API (leave this terminal open)
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --app-dir backend
 # Open http://127.0.0.1:8000/docs
 
-# 4) Frontend (separate terminal)
-cd ../frontend
+# 5) Frontend (separate terminal, from repo root)
+Set-Location frontend
 npm install
 npm run dev              # http://localhost:5173
 ```
+
+Or start both servers at once from the repository root: `.\run.ps1`
 
 Demo users (no password — **prototype authentication only**, not production):
 
