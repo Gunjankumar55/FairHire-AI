@@ -1,0 +1,359 @@
+{
+  "info": {
+    "name": "RecruitLens — Responsible Recruitment Screening Assistant",
+    "description": "Postman collection for the RecruitLens demo. Uses synthetic data only. Set the environment variables below before running.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_variable_scope": "environment"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "job_id", "value": "", "type": "string" },
+    { "key": "resume_id", "value": "", "type": "string" },
+    { "key": "screening_id", "value": "", "type": "string" },
+    { "key": "reviewer_token", "value": "", "type": "string" },
+    { "key": "manager_token", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Demo identities",
+      "item": [
+        {
+          "name": "List demo users",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/auth/demo-users",
+            "header": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Login as recruiter",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\": \"recruiter@recruitlens.demo\"}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('token', pm.response.json().token);",
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('role is recruiter', function () { pm.expect(pm.response.json().user.role).to.eql('recruiter'); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "2. Login as hiring manager",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\": \"manager@recruitlens.demo\"}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('manager_token', pm.response.json().token);",
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "3. Login as reviewer",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/auth/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"email\": \"reviewer@recruitlens.demo\"}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('reviewer_token', pm.response.json().token);",
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "4. Create job (recruiter)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/jobs",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"title\": \"Junior Python Backend Developer\",\n  \"description\": \"Build and maintain backend services.\",\n  \"criteria\": [\n    { \"name\": \"Python programming\", \"type\": \"mandatory\", \"weight\": 1 },\n    { \"name\": \"REST API development\", \"type\": \"mandatory\", \"weight\": 1 },\n    { \"name\": \"SQL\", \"type\": \"mandatory\", \"weight\": 1 },\n    { \"name\": \"FastAPI\", \"type\": \"preferred\", \"weight\": 0.5 },\n    { \"name\": \"Cloud deployment\", \"type\": \"preferred\", \"weight\": 0.5 }\n  ]\n}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('job_id', pm.response.json().id);",
+            "pm.test('status is 201', function () { pm.response.to.have.status(201); });",
+            "pm.test('has 5 criteria', function () { pm.expect(pm.response.json().criteria.length).to.eql(5); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "5. Unauthorized: recruiter tries to approve criteria (expect 403)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/jobs/{{job_id}}/approve",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('recruiter cannot approve (403)', function () { pm.response.to.have.status(403); pm.expect(pm.response.json().detail.code).to.eql('forbidden'); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "6. Hiring manager approves criteria",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/jobs/{{job_id}}/approve",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{manager_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('approval_status is approved', function () { pm.expect(pm.response.json().approval_status).to.eql('approved'); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "7. Screening cannot start with unapproved criteria",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"job_id\": 99999, \"resume_id\": 1}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('unapproved criteria rejected (404/409)', function () { pm.expect([404,409]).to.include(pm.response.code); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "8. Upload resume (recruiter)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/resumes/upload",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "file", "type": "file", "src": [] },
+            { "key": "candidate_label", "value": "Candidate A (synthetic)" }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('resume_id', pm.response.json().id);",
+            "pm.test('status is 201', function () { pm.response.to.have.status(201); });",
+            "pm.test('has page_count', function () { pm.expect(pm.response.json().page_count).to.be.above(0); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "9. Index resume (RAG)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/rag/index/{{resume_id}}",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('chunks indexed', function () { pm.expect(pm.response.json().chunks_indexed).to.be.above(0); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "10. Retrieve evidence (top-3 per criterion)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/rag/evidence?resume_id={{resume_id}}&job_id={{job_id}}",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('has results per criterion', function () { pm.expect(pm.response.json().results.length).to.be.above(0); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "11. Start screening run (recruiter)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"job_id\": {{job_id}}, \"resume_id\": {{resume_id}}}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.environment.set('screening_id', pm.response.json().id);",
+            "pm.test('status is 201', function () { pm.response.to.have.status(201); });",
+            "pm.test('pauses awaiting review', function () { pm.expect(pm.response.json().status).to.eql('awaiting_review'); });",
+            "pm.test('has assessments', function () { pm.expect(pm.response.json().assessments.length).to.be.above(0); });",
+            "pm.test('has ai recommendation', function () { pm.expect(pm.response.json().ai_recommendation.code).to.not.be.undefined; });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "12. Unauthorized review attempt (recruiter, expect 403)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings/{{screening_id}}/review",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"action\": \"accept\", \"final_decision\": \"interview\", \"rationale\": \"x\"}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('recruiter cannot review (403)', function () { pm.response.to.have.status(403); pm.expect(pm.response.json().detail.code).to.eql('forbidden'); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "13. Report before human decision (expect 409)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/screenings/{{screening_id}}/report",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('no report before decision (409)', function () { pm.response.to.have.status(409); pm.expect(pm.response.json().detail.code).to.eql('human_decision_required'); });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "14. Authorized human review (reviewer)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings/{{screening_id}}/review",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{reviewer_token}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"action\": \"accept\", \"final_decision\": \"interview\", \"rationale\": \"Evidence inspected against all approved criteria. Criterion evidence citations verified. Moving candidate to interview.\"}", "options": { "raw": { "language": "json" } } }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('decision recorded', function () { pm.expect(pm.response.json().human_decision.final_decision).to.eql('interview'); });",
+            "pm.test('original recommendation preserved', function () { pm.expect(pm.response.json().human_decision.original_recommendation).to.not.be.empty; });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "15. Final report after decision",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/screenings/{{screening_id}}/report",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+            "pm.test('has audit timeline', function () { pm.expect(pm.response.json().audit_timeline.length).to.be.above(0); });",
+            "pm.test('has human decision', function () { pm.expect(pm.response.json().human_decision.final_decision).to.not.be.undefined; });"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "16. Invalid token (expect 401)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/auth/me",
+        "header": [
+          { "key": "Authorization", "value": "Bearer invalid-token" }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": { "exec": [
+            "pm.test('invalid token is 401', function () { pm.response.to.have.status(401); });"
+          ] }
+        }
+      ]
+    }
+  ]
+}

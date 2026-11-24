@@ -37,3 +37,53 @@ def validate_criteria(criteria: list[dict]) -> list[dict]:
         for hit in check_text(text):
             violations.append({"criterion": c.get("name", ""), **hit})
     return violations
+
+
+# Non-blocking wording checks (BRD 5.1). They ask the recruiter to make a criterion measurable;
+# they do not decide fairness - a human hiring manager still approves the criteria.
+_VAGUE = [
+    (r"\bexcellent communicat\w*\b", "Clarify 'excellent communication' as a measurable, job-related capability."),
+    (r"\bgood communicat\w*\b", "Clarify 'good communication' as a measurable, job-related capability."),
+    (r"\bteam player\b", "Replace 'team player' with an observable behaviour relevant to the role."),
+    (r"\bhard[- ]working\b", "Describe the observable work requirement instead of an attitude trait."),
+    (r"\bculture fit\b", "Avoid 'culture fit'; list concrete job-related behaviours."),
+    (r"\bpotential\b", "Specify the capability that can be evidenced rather than vague 'potential'."),
+    (r"\battitude\b", "Describe the observable conduct required by the role."),
+]
+_RELEVANCE = [
+    (r"\btop (college|university|institute)\b", "Institution prestige is not a job-related requirement; justify or remove."),
+    (r"\btier[ -]?1 (college|institute)\b", "Institution tier is not a job-related requirement; justify or remove."),
+    (r"\bpremier (college|institute)\b", "Institution prestige is not a job-related requirement; justify or remove."),
+    (r"\bnative speaker\b", "Native-speaker requirements are usually discriminatory; state the actual language level needed."),
+]
+_VAGUE_C = [(re.compile(p, re.IGNORECASE), m) for p, m in _VAGUE]
+_RELEVANCE_C = [(re.compile(p, re.IGNORECASE), m) for p, m in _RELEVANCE]
+
+
+def review_criteria(criteria: list[dict]) -> dict:
+    """Return {violations, warnings}. Violations block creation; warnings are advisory."""
+    violations = validate_criteria(criteria)
+    warnings: list[dict] = []
+    seen: dict[str, str] = {}
+    for c in criteria:
+        name = (c.get("name") or "").strip()
+        text = f"{name} {c.get('description', '')}"
+        key = name.lower()
+        if key and key in seen:
+            warnings.append({"criterion": name, "issue": "duplicate",
+                             "message": "This criterion duplicates another criterion."})
+        seen[key] = name
+        for pat, message in _VAGUE_C:
+            if pat.search(text):
+                warnings.append({"criterion": name, "issue": "ambiguous", "message": message})
+        for pat, message in _RELEVANCE_C:
+            if pat.search(text):
+                warnings.append({"criterion": name, "issue": "job_relevance", "message": message})
+        if len(name) < 3:
+            warnings.append({"criterion": name, "issue": "unclear",
+                             "message": "Criterion name is too short to assess."})
+        weight = c.get("weight", 1.0)
+        if weight is None or weight <= 0:
+            warnings.append({"criterion": name, "issue": "weight",
+                             "message": "Weight must be greater than zero."})
+    return {"violations": violations, "warnings": warnings}

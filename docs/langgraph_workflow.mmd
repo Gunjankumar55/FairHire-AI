@@ -1,0 +1,34 @@
+stateDiagram-v2
+    [*] --> ResumeProcessing
+    ResumeProcessing --> Retrieval : OK
+    ResumeProcessing --> [*] : failure -> controlled error
+
+    Retrieval --> Assessment : OK
+    Retrieval --> [*] : retrieval failure -> manual review
+
+    Assessment --> ResponsibleAIValidation : OK
+    Assessment --> [*] : Gemini failure -> manual review
+
+    ResponsibleAIValidation --> HumanReview : valid (even with warnings)
+    ResponsibleAIValidation --> [*] : fatal validation -> manual review
+
+    state HumanReview {
+        [*] --> Waiting
+        Waiting --> Retrieval : request re-analysis (<=2)
+        Waiting --> Reporting : accept / override + rationale
+    }
+
+    Reporting --> [*] : report only after human decision
+    [*] --> [*] : no path bypasses HumanReview
+
+    note right of HumanReview
+        Real LangGraph interrupt().
+        Paused state persists in SQLite
+        checkpoint DB across restarts.
+        Resume with Command(resume=...).
+    end note
+
+    note right of Reporting
+        Final report preserves original
+        AI recommendation + human decision.
+    end note

@@ -8,9 +8,11 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import Candidate, Resume
+from app.database.models import Candidate, Resume, User
 from app.responsible_ai.content_safety import detect_prompt_injection
+from app.services import audit
 from app.services.pdf_parser import ResumeParseError, parse_pdf
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
@@ -50,6 +52,7 @@ def _error(status: int, code: str, message: str) -> HTTPException:
 async def upload_resume(
     file: UploadFile = File(...),
     candidate_label: str = Form("Synthetic Candidate"),
+    user: User = Depends(require_roles("recruiter")),
     db: Session = Depends(get_db),
 ):
     filename = os.path.basename(file.filename or "")
@@ -89,11 +92,15 @@ async def upload_resume(
     db.add(resume)
     db.commit()
     db.refresh(resume)
+    audit.record(db, user=user, action="resume.upload", entity_type="resume", entity_id=resume.id,
+                 detail={"page_count": resume.page_count, "injection_flags": len(flags)})
+    db.commit()
     return resume
 
 
 @router.get("/{resume_id}", response_model=ResumeOut)
-def get_resume(resume_id: int, db: Session = Depends(get_db)):
+def get_resume(resume_id: int, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
     resume = db.get(Resume, resume_id)
     if not resume:
         raise _error(404, "resume_not_found", "Resume not found.")

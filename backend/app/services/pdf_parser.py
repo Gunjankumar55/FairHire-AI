@@ -38,7 +38,7 @@ class ParsedResume:
     sections: list[dict]   # [{"name": "skills", "pages": [1], "text": "..."}]
 
 
-def _canonical_heading(line: str) -> str | None:
+def canonical_heading(line: str) -> str | None:
     cleaned = re.sub(r"[:\-–—_]+$", "", line.strip()).strip().lower()
     return HEADINGS.get(cleaned)
 
@@ -51,7 +51,7 @@ def split_sections(pages: list[dict]) -> list[dict]:
         for line in p["text"].splitlines():
             if not line.strip():
                 continue
-            heading = _canonical_heading(line)
+            heading = canonical_heading(line)
             if heading:
                 if cur["lines"]:
                     sections.append(cur)

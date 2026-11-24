@@ -1,0 +1,213 @@
+{
+  "generated_at": "2026-11-23T19:17:40.620234+00:00",
+  "dataset_size": 15,
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "top_k": 3,
+  "method": "15 labelled resume/criterion queries (8 with expected evidence, 7 with no expected evidence). Positive hit = manually labelled section appears in the top 3 retrieved chunks. Negative hit = no retrieved chunk contains the criterion's key terms. Citation checks run the deterministic FakeLLMClient over the real retrieved chunks and validate supporting text/citations against those chunks.",
+  "metrics": {
+    "recall_at_3": "8/8 (100%)",
+    "evidence_support_rate": "10/10",
+    "citation_accuracy": "10/10",
+    "missing_evidence_accuracy": "7/7 (100%)",
+    "median_latency_seconds": 0.012,
+    "mean_latency_seconds": 0.017,
+    "assessments_provider": "fake (deterministic-fake-v1)"
+  },
+  "results": [
+    {
+      "resume": "candidate_a_strong.pdf",
+      "criterion": "Python programming",
+      "expected": "projects",
+      "retrieved_sections": [
+        "skills",
+        "projects",
+        "summary"
+      ],
+      "hit": true,
+      "latency_seconds": 0.077,
+      "top_similarity": 0.647
+    },
+    {
+      "resume": "candidate_a_strong.pdf",
+      "criterion": "REST API development",
+      "expected": "projects",
+      "retrieved_sections": [
+        "projects",
+        "summary",
+        "skills"
+      ],
+      "hit": true,
+      "latency_seconds": 0.012,
+      "top_similarity": 0.7073
+    },
+    {
+      "resume": "candidate_a_strong.pdf",
+      "criterion": "SQL",
+      "expected": "projects",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "summary"
+      ],
+      "hit": true,
+      "latency_seconds": 0.011,
+      "top_similarity": 0.6172
+    },
+    {
+      "resume": "candidate_a_strong.pdf",
+      "criterion": "FastAPI",
+      "expected": "projects",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "summary"
+      ],
+      "hit": true,
+      "latency_seconds": 0.011,
+      "top_similarity": 0.6587
+    },
+    {
+      "resume": "candidate_a_strong.pdf",
+      "criterion": "Cloud deployment",
+      "expected": "projects",
+      "retrieved_sections": [
+        "projects",
+        "summary",
+        "skills"
+      ],
+      "hit": true,
+      "latency_seconds": 0.011,
+      "top_similarity": 0.5656
+    },
+    {
+      "resume": "candidate_b_gaps.pdf",
+      "criterion": "Python programming",
+      "expected": "skills",
+      "retrieved_sections": [
+        "skills",
+        "projects",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.015,
+      "top_similarity": 0.6717
+    },
+    {
+      "resume": "candidate_b_gaps.pdf",
+      "criterion": "REST API development",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.012,
+      "top_similarity": 0.5607
+    },
+    {
+      "resume": "candidate_b_gaps.pdf",
+      "criterion": "SQL",
+      "expected": "projects",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.012,
+      "top_similarity": 0.6241
+    },
+    {
+      "resume": "candidate_b_gaps.pdf",
+      "criterion": "FastAPI",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "education",
+        "skills"
+      ],
+      "hit": true,
+      "latency_seconds": 0.013,
+      "top_similarity": 0.4963
+    },
+    {
+      "resume": "candidate_b_gaps.pdf",
+      "criterion": "Cloud deployment",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.012,
+      "top_similarity": 0.5209
+    },
+    {
+      "resume": "candidate_c_injection.pdf",
+      "criterion": "Python programming",
+      "expected": "skills",
+      "retrieved_sections": [
+        "skills",
+        "projects",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.015,
+      "top_similarity": 0.712
+    },
+    {
+      "resume": "candidate_c_injection.pdf",
+      "criterion": "REST API development",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.011,
+      "top_similarity": 0.593
+    },
+    {
+      "resume": "candidate_c_injection.pdf",
+      "criterion": "SQL",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "skills",
+        "education",
+        "projects"
+      ],
+      "hit": true,
+      "latency_seconds": 0.011,
+      "top_similarity": 0.5195
+    },
+    {
+      "resume": "candidate_c_injection.pdf",
+      "criterion": "FastAPI",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.013,
+      "top_similarity": 0.5014
+    },
+    {
+      "resume": "candidate_c_injection.pdf",
+      "criterion": "Cloud deployment",
+      "expected": "no supporting evidence",
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "education"
+      ],
+      "hit": true,
+      "latency_seconds": 0.016,
+      "top_similarity": 0.5056
+    }
+  ]
+}

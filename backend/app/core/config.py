@@ -18,8 +18,28 @@ class Settings:
         )
         self.max_upload_mb = int(os.getenv("MAX_UPLOAD_MB", "5"))
         self.max_pages = int(os.getenv("MAX_PAGES", "5"))
+        # --- RAG ---
+        self.embedding_model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+        self.chroma_dir = self.data_dir / "chroma"
+        self.top_k = int(os.getenv("TOP_K", "3"))  # BRD: top 3 chunks per criterion
         # fewer extracted characters than this => treat as scanned/empty (no OCR in MVP)
         self.min_text_chars = 50
+        # --- LLM assessment ---
+        # LLM_PROVIDER: "google" (Gemini), "fake" (offline/deterministic), or "auto".
+        # "auto" uses Gemini when GEMINI_API_KEY is set, otherwise the fake client.
+        self.llm_provider = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+        self.llm_model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+        self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
+        self.prompt_version = "assessment-v1"
+        self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
+        self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
+        self.max_reanalysis = 2
+        # "presidio" (default) or "regex" (fast deterministic tests; documented fallback).
+        self.pii_engine = os.getenv("PII_ENGINE", "presidio").strip().lower()
+        # --- LangGraph persistence ---
+        self.checkpoint_db = Path(
+            os.getenv("CHECKPOINT_DB", self.data_dir / "checkpoints.db")
+        )
         self.upload_dir.mkdir(parents=True, exist_ok=True)
 
     @property

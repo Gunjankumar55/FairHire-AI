@@ -1,0 +1,42 @@
+flowchart LR
+    subgraph Parse["PyMuPDF parse"]
+        P1[PDF bytes] --> P2[Extract text per page]
+        P2 --> P3[Sections + page refs]
+        P3 --> P4[Protected-attribute exclusion]
+    end
+
+    subgraph Index["Chunk + embed + ChromaDB"]
+        P4 --> C1[Section-aware chunks MAX_CHARS=450]
+        C1 --> C2[Embedding: BAAI/bge-small-en-v1.5]
+        C2 --> C3[Store SQL + Chroma collection per resume]
+        C3 --> C4[chunk_uid r<resume>_c<n>]
+    end
+
+    subgraph Retrieve["Retrieval per criterion"]
+        Q1[Criterion name + description] --> Q2[Query embedding]
+        Q2 --> Q3[Vector search top_k=3]
+        Q3 --> Q4[chunk_uid, page, section, similarity]
+    end
+
+    subgraph Assess["Gemini assessment"]
+        Q4 --> A1[<EVIDENCE> block: chunk text]
+        A1 --> A2[Structured JSON per criterion]
+        A2 --> A3[status / evidence ids / supporting text / confidence]
+    end
+
+    subgraph Validate["Responsible-AI validation"]
+        A3 --> V1[Schema + evidence IDs]
+        V1 --> V2[Supporting text in cited chunk]
+        V2 --> V3[No protected attributes / unsupported claims]
+        V3 --> V4[Pass -> human review | Fail -> manual review]
+    end
+
+    P1:::io --> C4:::store
+    Q1:::query --> Q4:::evidence
+    Q4 --> A1
+    A3 --> V4
+
+    classDef io fill:#0d1327,stroke:#8b6cff,color:#fff;
+    classDef store fill:#121a33,stroke:#35d0c0,color:#fff;
+    classDef query fill:#172041,stroke:#ffc861,color:#fff;
+    classDef evidence fill:#172041,stroke:#ff6b81,color:#fff;

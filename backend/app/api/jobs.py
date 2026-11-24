@@ -1,13 +1,20 @@
-from datetime import datetime
+"""Job and criteria management, including the hiring-manager approval gate.
+
+A screening run may only start from an approved criteria version. Editing criteria creates a new
+version and clears the approval, so an old approval can never silently cover new requirements.
+"""
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import Criterion, Job
-from app.responsible_ai.criteria_policy import validate_criteria
+from app.database.models import Criterion, Job, User
+from app.responsible_ai.criteria_policy import review_criteria
+from app.services import audit
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -16,12 +23,22 @@ class CriterionIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     type: Literal["mandatory", "preferred"]
     description: str = Field(default="", max_length=500)
+    weight: float = Field(default=1.0, gt=0, le=5)
 
 
 class JobIn(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     description: str = Field(default="", max_length=5000)
+    responsibilities: str = Field(default="", max_length=3000)
+    required_skills: str = Field(default="", max_length=2000)
+    preferred_skills: str = Field(default="", max_length=2000)
+    experience_requirements: str = Field(default="", max_length=1000)
+    certifications: str = Field(default="", max_length=1000)
     criteria: list[CriterionIn] = Field(min_length=3, max_length=5)  # BRD: 3 to 5 criteria
+
+
+class CriteriaIn(BaseModel):
+    criteria: list[CriterionIn] = Field(min_length=3, max_length=5)
 
 
 class CriterionOut(BaseModel):
@@ -39,43 +56,159 @@ class JobOut(BaseModel):
     id: int
     title: str
     description: str
+    responsibilities: str
+    required_skills: str
+    preferred_skills: str
+    experience_requirements: str
+    certifications: str
     status: str
     version: int
+    approval_status: str
+    approved_by: int | None
+    approved_at: datetime | None
+    approved_criteria: list | None
+    criteria_warnings: list | None
     created_at: datetime
     criteria: list[CriterionOut]
 
 
+def _err(status: int, code: str, message: str, **extra) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message, **extra})
+
+
+def _criteria_payload(payload: list[CriterionIn]) -> list[dict]:
+    return [c.model_dump() for c in payload]
+
+
+def _snapshot(job: Job) -> list[dict]:
+    return [
+        {
+            "id": c.id,
+            "name": c.name,
+            "type": c.type,
+            "description": c.description,
+            "weight": c.weight,
+            "job_version": c.job_version,
+        }
+        for c in job.criteria
+    ]
+
+
 @router.post("", response_model=JobOut, status_code=201)
-def create_job(payload: JobIn, db: Session = Depends(get_db)):
-    violations = validate_criteria([c.model_dump() for c in payload.criteria])
-    if violations:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "criteria_policy_violation",
-                "message": "Criteria must be job-related and must not use protected attributes.",
-                "violations": violations,
-            },
+def create_job(
+    payload: JobIn,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    criteria = _criteria_payload(payload.criteria)
+    review = review_criteria(criteria)
+    if review["violations"]:
+        raise _err(
+            422,
+            "criteria_policy_violation",
+            "Criteria must be job-related and must not use protected attributes.",
+            violations=review["violations"],
         )
-    job = Job(title=payload.title, description=payload.description, status="active", version=1)
+    job = Job(
+        title=payload.title,
+        description=payload.description,
+        responsibilities=payload.responsibilities,
+        required_skills=payload.required_skills,
+        preferred_skills=payload.preferred_skills,
+        experience_requirements=payload.experience_requirements,
+        certifications=payload.certifications,
+        status="active",
+        version=1,
+        approval_status="pending",
+        criteria_warnings=review["warnings"],
+    )
     job.criteria = [
-        Criterion(name=c.name, type=c.type, description=c.description, job_version=1)
+        Criterion(name=c.name, type=c.type, description=c.description,
+                  weight=c.weight, job_version=1)
         for c in payload.criteria
     ]
     db.add(job)
     db.commit()
     db.refresh(job)
+    audit.record(db, user=user, action="job.create", entity_type="job", entity_id=job.id,
+                 detail={"version": job.version})
+    db.commit()
     return job
 
 
 @router.get("", response_model=list[JobOut])
-def list_jobs(db: Session = Depends(get_db)):
+def list_jobs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.query(Job).order_by(Job.id.desc()).all()
 
 
 @router.get("/{job_id}", response_model=JobOut)
-def get_job(job_id: int, db: Session = Depends(get_db)):
+def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     job = db.get(Job, job_id)
     if not job:
-        raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "Job not found."})
+        raise _err(404, "job_not_found", "Job not found.")
+    return job
+
+
+@router.post("/{job_id}/approve", response_model=JobOut)
+def approve_job(
+    job_id: int,
+    user: User = Depends(require_roles("hiring_manager")),
+    db: Session = Depends(get_db),
+):
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    review = review_criteria(_snapshot(job))
+    if review["violations"]:
+        raise _err(
+            422,
+            "criteria_policy_violation",
+            "Criteria contain prohibited attributes and cannot be approved.",
+            violations=review["violations"],
+        )
+    job.approval_status = "approved"
+    job.approved_by = user.id
+    job.approved_at = datetime.now(timezone.utc)
+    job.approved_criteria = _snapshot(job)
+    job.criteria_warnings = review["warnings"]
+    audit.record(db, user=user, action="job.approve", entity_type="job", entity_id=job.id,
+                 detail={"version": job.version})
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.put("/{job_id}/criteria", response_model=JobOut)
+def revise_criteria(
+    job_id: int,
+    body: CriteriaIn,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    """Create a new criteria version. The previous approval is invalidated by design."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    if not (3 <= len(body.criteria) <= 5):
+        raise _err(422, "criteria_count", "A job must have between 3 and 5 criteria.")
+    criteria = _criteria_payload(body.criteria)
+    review = review_criteria(criteria)
+    if review["violations"]:
+        raise _err(422, "criteria_policy_violation", "Criteria contain prohibited attributes.",
+                   violations=review["violations"])
+    job.version += 1
+    job.approval_status = "pending"
+    job.approved_by = None
+    job.approved_at = None
+    job.approved_criteria = None
+    job.criteria_warnings = review["warnings"]
+    job.criteria = [
+        Criterion(name=c.name, type=c.type, description=c.description,
+                  weight=c.weight, job_version=job.version)
+        for c in body.criteria
+    ]
+    audit.record(db, user=user, action="job.criteria_revise", entity_type="job", entity_id=job.id,
+                 detail={"version": job.version})
+    db.commit()
+    db.refresh(job)
     return job

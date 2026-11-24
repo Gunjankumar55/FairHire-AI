@@ -1,0 +1,281 @@
+"""Implementation of the six mandatory LangGraph nodes.
+
+Node names are fixed by the BRD: resume_processing, retrieval, assessment,
+responsible_ai_validation, human_review, reporting.
+"""
+import time
+from datetime import datetime, timezone
+
+from langgraph.types import interrupt
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.database.models import AuditEvent, Resume, ResumeChunk, ScreeningRun
+from app.responsible_ai.pii import mask_pii
+from app.responsible_ai.protected import exclude_protected_attributes
+from app.responsible_ai.validation import validate_assessment
+from app.services import assessment as assessment_engine
+from app.services import embeddings, retrieval, scoring, vector_store
+from app.services.chunking import chunk_pages
+
+
+def _timed(state: dict, name: str, started: float) -> dict:
+    timings = dict(state.get("timings") or {})
+    timings[name] = round(time.perf_counter() - started, 3)
+    return timings
+
+
+def _errors(state: dict, code: str, message: str) -> list[dict]:
+    return list(state.get("errors") or []) + [{"code": code, "message": message,
+                                               "at": datetime.now(timezone.utc).isoformat()}]
+
+
+def _audit(db: Session, state: dict, action: str, outcome: str = "success", detail: dict | None = None):
+    db.add(AuditEvent(actor_role="system", action=action, entity_type="screening_run",
+                      entity_id=str(state.get("screening_run_id")), outcome=outcome,
+                      correlation_id=state.get("correlation_id", ""), detail=detail or {}))
+    db.commit()
+
+
+def resume_processing(db: Session, state: dict) -> dict:
+    started = time.perf_counter()
+    resume = db.get(Resume, state["resume_id"])
+    if not resume:
+        return {"workflow_status": "failed", "errors": _errors(state, "resume_missing", "Resume not found."),
+                "timings": _timed(state, "resume_processing", started)}
+    try:
+        # 1) Protect: remove protected/proxy attributes before anything is embedded.
+        excluded = exclude_protected_attributes(resume.pages or [])
+        cleaned_text = "\n".join(p["text"] for p in excluded.pages)
+        # 2) Privacy metadata only - never the masked values themselves.
+        masked = mask_pii(cleaned_text)
+
+        # 3) Chunk, embed, index (replaces any previous index for this resume).
+        chunks = chunk_pages(excluded.pages)
+        if not chunks:
+            raise ValueError("No chunks could be created from this resume.")
+        vectors = embeddings.embed_documents([c.embedding_text for c in chunks])
+        uids = [f"r{resume.id}_c{c.index}" for c in chunks]
+        vector_store.index_chunks(
+            resume_id=resume.id,
+            ids=uids,
+            documents=[c.text for c in chunks],
+            embeddings=vectors,
+            metadatas=[{"section": c.section, "page": c.page, "pages": ",".join(map(str, c.pages)),
+                        "embedding_model": settings.embedding_model} for c in chunks],
+        )
+        db.query(ResumeChunk).filter(ResumeChunk.resume_id == resume.id).delete()
+        for c, uid in zip(chunks, uids):
+            db.add(ResumeChunk(resume_id=resume.id, chunk_uid=uid, chunk_index=c.index,
+                               section=c.section, page=c.page, pages=",".join(map(str, c.pages)),
+                               text=c.text, embedding_model=settings.embedding_model))
+        db.commit()
+    except Exception as exc:
+        return {"workflow_status": "failed",
+                "errors": _errors(state, "resume_processing_failed", str(exc)),
+                "timings": _timed(state, "resume_processing", started)}
+
+    privacy = {
+        "pii": masked.metadata,
+        "protected_attributes": excluded.metadata,
+        "injection_flags": resume.injection_flags or [],
+        "resume_flagged": resume.parse_status == "flagged",
+    }
+    _audit(db, state, "screening.resume_processing",
+           detail={"chunks": len(chunks), "privacy": privacy})
+    return {
+        "resume_pages": excluded.pages,
+        "resume_text": cleaned_text,
+        "chunks": [{"chunk_uid": uid, "index": c.index, "section": c.section, "page": c.page,
+                    "pages": c.pages, "text": c.text} for c, uid in zip(chunks, uids)],
+        "embedding_metadata": {
+            "model": settings.embedding_model,
+            "dimensions": len(vectors[0]),
+            "chunks_indexed": len(chunks),
+            "top_k": settings.top_k,
+            "index": vector_store.collection_name(resume.id),
+        },
+        "privacy": privacy,
+        "workflow_status": "processing",
+        "errors": state.get("errors") or [],
+        "timings": _timed(state, "resume_processing", started),
+    }
+
+
+def retrieval_node(db: Session, state: dict) -> dict:
+    started = time.perf_counter()
+    try:
+        results = retrieval.retrieve_evidence(state["resume_id"], state["criteria"], settings.top_k)
+    except Exception as exc:
+        return {"workflow_status": "manual_review",
+                "errors": _errors(state, "retrieval_failed", str(exc)),
+                "timings": _timed(state, "retrieval", started)}
+    _audit(db, state, "screening.retrieval", detail={"criteria": len(results)})
+    return {
+        "retrieved_evidence": results,
+        "workflow_status": "processing",
+        "timings": _timed(state, "retrieval", started),
+    }
+
+
+def assessment_node(db: Session, state: dict) -> dict:
+    started = time.perf_counter()
+    try:
+        client = assessment_engine.get_llm_client()
+        job = state["job"]
+        bundle = state["retrieved_evidence"]
+        try:
+            response = client.assess(job, state["criteria"], bundle)
+        except Exception as first_error:
+            # Exactly one repair retry for malformed/invalid model output.
+            try:
+                response = client.assess(job, state["criteria"], bundle,
+                                         repair_note=str(first_error)[:500])
+            except Exception as second_error:
+                return {"workflow_status": "manual_review",
+                        "errors": _errors(state, "assessment_failed", str(second_error)),
+                        "llm_metadata": {"provider": client.provider, "model": client.model},
+                        "timings": _timed(state, "assessment", started)}
+        assessments = [a.model_dump() for a in response.assessments]
+    except Exception as exc:
+        return {"workflow_status": "manual_review",
+                "errors": _errors(state, "assessment_failed", str(exc)),
+                "timings": _timed(state, "assessment", started)}
+
+    history = list(state.get("assessment_history") or [])
+    if state.get("assessments"):
+        history.append({"attempt": state.get("reanalysis_count", 0),
+                        "assessments": state["assessments"]})
+    _audit(db, state, "screening.assessment",
+           detail={"provider": client.provider, "criteria": len(assessments)})
+    return {
+        "assessments": assessments,
+        "assessment_history": history,
+        "llm_metadata": {"provider": client.provider, "model": client.model,
+                         "prompt_version": settings.prompt_version,
+                         "one_call_per_resume": True},
+        "workflow_status": "processing",
+        "timings": _timed(state, "assessment", started),
+    }
+
+
+def responsible_ai_validation_node(db: Session, state: dict) -> dict:
+    started = time.perf_counter()
+    try:
+        validation = validate_assessment(state.get("assessments", []), state["criteria"],
+                                         state.get("retrieved_evidence", []))
+        coverage = scoring.evidence_coverage(state.get("assessments", []), state["criteria"])
+        recommendation = scoring.recommend(coverage, validation.summary)
+    except Exception as exc:
+        return {"workflow_status": "manual_review",
+                "errors": _errors(state, "validation_failed", str(exc)),
+                "timings": _timed(state, "responsible_ai_validation", started)}
+    _audit(db, state, "screening.validation",
+           detail={"flags": len(validation.flags), "fatal": validation.fatal})
+    return {
+        "validation": validation.summary,
+        "evidence_coverage": coverage,
+        "ai_recommendation": recommendation,
+        "workflow_status": "processing",
+        "timings": _timed(state, "responsible_ai_validation", started),
+    }
+
+
+def human_review_node(db: Session, state: dict) -> dict:
+    """Real LangGraph interrupt. Execution stops here until Command(resume=<decision>)."""
+    started = time.perf_counter()
+    payload = {
+        "type": "human_review_required",
+        "screening_run_id": state.get("screening_run_id"),
+        "candidate_reference": state.get("candidate_reference"),
+        "recommendation": state.get("ai_recommendation"),
+        "evidence_coverage": state.get("evidence_coverage"),
+        "validation": state.get("validation"),
+        "assessments": state.get("assessments"),
+        "reanalysis_count": state.get("reanalysis_count", 0),
+        "message": "An authorised reviewer must accept/override the recommendation or request re-analysis.",
+    }
+    decision = interrupt(payload)
+    if not decision or not decision.get("action"):
+        return {"workflow_status": "awaiting_review",
+                "timings": _timed(state, "human_review", started)}
+
+    if decision["action"] == "request_reanalysis":
+        if state.get("reanalysis_count", 0) >= settings.max_reanalysis:
+            return {"workflow_status": "manual_review",
+                    "reanalysis_request": {},
+                    "errors": _errors(state, "reanalysis_limit",
+                                      "Maximum re-analysis attempts reached; manual review required."),
+                    "timings": _timed(state, "human_review", started)}
+        count = state.get("reanalysis_count", 0) + 1
+        _audit(db, state, "screening.reanalysis_requested",
+               detail={"attempt": count, "rationale": decision.get("rationale", "")})
+        return {
+            "reanalysis_count": count,
+            "reanalysis_request": decision,
+            "human_decision": {},
+            "workflow_status": "processing",
+            "timings": _timed(state, "human_review", started),
+        }
+
+    decision = {**decision, "recorded_at": datetime.now(timezone.utc).isoformat()}
+    _audit(db, state, "screening.human_decision",
+           detail={"action": decision["action"], "final_decision": decision.get("final_decision"),
+                   "reviewer_id": decision.get("reviewer_id")})
+    return {
+        "human_decision": decision,
+        "reanalysis_request": {},
+        "workflow_status": "completed",
+        "timings": _timed(state, "human_review", started),
+    }
+
+
+def reporting_node(db: Session, state: dict) -> dict:
+    started = time.perf_counter()
+    decision = state.get("human_decision") or {}
+    if not decision.get("final_decision") or not (decision.get("rationale") or "").strip():
+        return {
+            "workflow_status": "manual_review",
+            "errors": _errors(state, "report_without_decision",
+                              "A final report requires a human decision and rationale."),
+            "timings": _timed(state, "reporting", started),
+        }
+    run = db.get(ScreeningRun, state["screening_run_id"])
+    timeline = []
+    if run:
+        events = (db.query(AuditEvent)
+                  .filter(AuditEvent.correlation_id == run.correlation_id)
+                  .order_by(AuditEvent.id).all())
+        timeline = [{"action": e.action, "actor_role": e.actor_role, "outcome": e.outcome,
+                     "at": e.created_at.isoformat() if e.created_at else None,
+                     "detail": e.detail} for e in events]
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "job": state.get("job"),
+        "criteria_version": state.get("criteria_version"),
+        "candidate_reference": state.get("candidate_reference"),
+        "assessments": state.get("assessments", []),
+        "retrieved_evidence": state.get("retrieved_evidence", []),
+        "validation": state.get("validation"),
+        "evidence_coverage": state.get("evidence_coverage"),
+        "ai_recommendation": state.get("ai_recommendation"),
+        "human_decision": decision,
+        "reviewer": {"id": decision.get("reviewer_id"), "name": decision.get("reviewer_name"),
+                     "role": decision.get("reviewer_role")},
+        "override": decision.get("action") == "override",
+        "configuration": {
+            "embedding_model": settings.embedding_model,
+            "llm_provider": (state.get("llm_metadata") or {}).get("provider"),
+            "llm_model": (state.get("llm_metadata") or {}).get("model"),
+            "prompt_version": settings.prompt_version,
+            "top_k": settings.top_k,
+            "criteria_version": state.get("criteria_version"),
+        },
+        "privacy": state.get("privacy"),
+        "audit_timeline": timeline,
+    }
+    if run:
+        run.report = report
+    _audit(db, state, "screening.report_generated")
+    return {"report": report, "workflow_status": "completed",
+            "timings": _timed(state, "reporting", started)}

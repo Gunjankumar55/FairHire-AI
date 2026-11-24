@@ -1,0 +1,68 @@
+flowchart TD
+    subgraph UI ["React Frontend (Vite, :5173)"]
+        L[Login]
+        D[Dashboard]
+        J[Jobs & Criteria]
+        C[Candidate Intake]
+        S[Screening Detail]
+        E[Evidence Explorer]
+        R[Human Review]
+        F[Final Report]
+        A[Audit Logs]
+    end
+
+    subgraph API ["FastAPI Backend (:8000)"]
+        AUTH[Auth: login /me /users]
+        JOBS[Jobs API + criteria approval]
+        RES[Resume upload + parse]
+        RAG[RAG: index / chunks / evidence]
+        SCR[Screening API: start / review / report]
+        LABS[Evaluation / Fairness read-only]
+    end
+
+    subgraph DB["SQLite + SQLAlchemy (data/app.db)"]
+        U[(User)] 
+        JOB[(Job + Criterion)]
+        RESU[(Candidate + Resume + Chunk)]
+        RUN[(ScreeningRun + Assessment)]
+        DEC[(HumanDecision)]
+        AUD[(AuditEvent)]
+    end
+
+    subgraph STORE["ChromaDB (data/chroma)"]
+        V[(Vector index per resume)]
+    end
+
+    subgraph EXT["External (backend only)"]
+        GEM[Google Gemini API]
+        PRES[Presidio PII + spaCy]
+    end
+
+    L --> AUTH
+    D --> SCR
+    J --> JOBS
+    C --> RES
+    S --> SCR
+    E --> RAG
+    R --> SCR
+    F --> SCR
+    A --> SCR
+
+    AUTH --> U
+    JOBS --> JOB
+    RES --> RESU
+    RAG --> V
+    SCR --> RUN
+    SCR --> DEC
+    SCR --> AUD
+
+    RUN -.-> GEM
+    RUN -.-> PRES
+    RES -.-> PRES
+    RAG -.-> V
+
+    style UI fill:#0d1327,stroke:#8b6cff,color:#fff
+    style API fill:#121a33,stroke:#35d0c0,color:#fff
+    style DB fill:#172041,stroke:#ffc861,color:#fff
+    style STORE fill:#172041,stroke:#ff6b81,color:#fff
+    style EXT fill:#172041,stroke:#6aa8ff,color:#fff

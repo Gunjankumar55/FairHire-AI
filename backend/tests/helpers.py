@@ -1,3 +1,6 @@
+import re
+import zlib
+
 import pymupdf
 
 SAMPLE_RESUME = """Aarav Test
@@ -20,3 +23,13 @@ def make_pdf(pages: list[str]) -> bytes:
     data = doc.tobytes()
     doc.close()
     return data
+
+
+def fake_embed(text: str, dim: int = 256) -> list[float]:
+    """Deterministic bag-of-words 'embedding' so retrieval tests need no model download.
+    It matches shared WORDS only; the real semantic model is covered by the integration test."""
+    vec = [0.0] * dim
+    for tok in re.findall(r"[a-z0-9+#]+", text.lower()):
+        vec[zlib.crc32(tok.encode()) % dim] += 1.0
+    norm = sum(v * v for v in vec) ** 0.5 or 1.0
+    return [v / norm for v in vec]

@@ -1,0 +1,36 @@
+flowchart LR
+    subgraph Recruiter["RECRUITER"]
+    end
+    subgraph HM["HIRING MANAGER"]
+    end
+    subgraph Rev["REVIEWER"]
+    end
+
+    Rec1[Create job / criteria]:::rec
+    Rec2[Upload resume]:::rec
+    Rec3[Start screening]:::rec
+    Rec4[View assessments & evidence]:::rec
+
+    HM1[View jobs & criteria]:::hm
+    HM2[Approve criteria]:::hm
+    HM3[Inspect assessments]:::hm
+
+    Rev1[Inspect completed assessments]:::rev
+    Rev2[Accept recommendation]:::rev
+    Rev3[Override recommendation]:::rev
+    Rev4[Request re-analysis <=2]:::rev
+    Rev5[Record final decision + rationale]:::rev
+    Rev6[Generate final report]:::rev
+
+    Rec1 -.->|gate| HM2
+    HM2 -.->|required| Rec3
+    Rec3 -.->|pause| Rev2
+    Rev2 -.->|result| F[Final report]
+    Rev3 -.->|override preserved| F
+
+    classDef rec fill:#121a33,stroke:#6aa8ff,color:#fff;
+    classDef hm fill:#121a33,stroke:#ffc861,color:#fff;
+    classDef rev fill:#121a33,stroke:#35d0c0,color:#fff;
+
+    note "Compliance & admin are stakeholders only — documented, no separate permission system."
+    note "Backend enforces roles: 401 invalid token, 403 insufficient role. Frontend role cannot escalate."

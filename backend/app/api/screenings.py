@@ -1,0 +1,380 @@
+"""Screening workflow API: start, inspect, human review, final report, audit and dashboard.
+
+The LangGraph interrupt is real: `POST /screenings` runs until the human_review node pauses, and
+`POST /screenings/{id}/review` resumes the same persisted thread with Command(resume=...).
+"""
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from langgraph.types import Command
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.security import get_current_user, require_roles
+from app.database.connection import get_db
+from app.database.models import (Assessment, AuditEvent, Criterion, HumanDecision, Job, Resume,
+                                 ScreeningRun, User)
+from app.graph.workflow import build_workflow
+from app.services import audit
+
+router = APIRouter(tags=["screenings"])
+
+DECISIONS = {"shortlist", "reject", "interview"}
+
+
+class ScreeningIn(BaseModel):
+    job_id: int
+    resume_id: int
+
+
+class ReviewIn(BaseModel):
+    action: str = Field(pattern="^(accept|override|request_reanalysis)$")
+    final_decision: str | None = None
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+def _err(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+def _config(run: ScreeningRun) -> dict:
+    return {"configurable": {"thread_id": run.graph_thread_id}}
+
+
+def _evidence_index(run: ScreeningRun) -> dict:
+    out = {}
+    for block in run.retrieved_evidence or []:
+        out[block["criterion_id"]] = block
+    return out
+
+
+def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> None:
+    run.retrieved_evidence = state.get("retrieved_evidence") or run.retrieved_evidence
+    run.validation = state.get("validation") or run.validation
+    run.ai_recommendation = state.get("ai_recommendation") or run.ai_recommendation
+    run.evidence_coverage = (state.get("evidence_coverage") or {}).get("percentage", run.evidence_coverage)
+    if state.get("evidence_coverage"):
+        run.evidence_coverage_detail = state["evidence_coverage"]
+    run.privacy = state.get("privacy") or run.privacy
+    run.timings = state.get("timings") or run.timings
+    run.errors = state.get("errors") or []
+    run.report = state.get("report") or run.report
+    run.assessment_history = state.get("assessment_history") or run.assessment_history
+    run.reanalysis_count = state.get("reanalysis_count", run.reanalysis_count)
+    embedding = state.get("embedding_metadata") or {}
+    if embedding:
+        run.embedding_model = embedding.get("model", run.embedding_model)
+    llm = state.get("llm_metadata") or {}
+    if llm:
+        run.llm_provider = llm.get("provider", run.llm_provider)
+        run.llm_model = llm.get("model", run.llm_model)
+        run.prompt_version = llm.get("prompt_version", run.prompt_version)
+    run.status = "awaiting_review" if interrupted else state.get("workflow_status", run.status)
+
+    assessments = state.get("assessments") or []
+    if assessments:
+        # Re-analysis replaces the current rows; earlier attempts remain in assessment_history.
+        db.query(Assessment).filter(Assessment.screening_run_id == run.id).delete()
+        db.flush()
+        evidence = _evidence_index(run)
+        for a in assessments:
+            chunk_ids = a.get("evidence_chunk_ids") or []
+            cited = [h for h in evidence.get(a["criterion_id"], {}).get("evidence", [])
+                     if h["chunk_uid"] in chunk_ids]
+            db.add(Assessment(
+                screening_run_id=run.id,
+                criterion_id=a["criterion_id"],
+                criterion_name=next((c["name"] for c in state.get("criteria", [])
+                                     if c["id"] == a["criterion_id"]), ""),
+                criterion_type=next((c["type"] for c in state.get("criteria", [])
+                                     if c["id"] == a["criterion_id"]), ""),
+                status=a["status"],
+                supporting_text=a.get("supporting_text", ""),
+                evidence_chunk_ids=chunk_ids,
+                page_refs=sorted({h["page"] for h in cited}),
+                section_refs=sorted({h["section"] for h in cited if h.get("section")}),
+                confidence=a.get("confidence", 0.0),
+                explanation=a.get("explanation", ""),
+                missing_or_uncertain=a.get("missing_or_uncertain", False),
+                validation_flags=[f for f in (run.validation or {}).get("flags", [])
+                                  if f.get("criterion_id") == a["criterion_id"]],
+            ))
+    run.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(run)
+
+
+def _run_detail(run: ScreeningRun, db: Session) -> dict:
+    job = db.get(Job, run.job_id)
+    resume = db.get(Resume, run.resume_id)
+    candidate_ref = f"CAND-{resume.candidate_id:03d}" if resume else "CAND-???"
+    decision = run.decision
+    evidence = _evidence_index(run)
+    assessments = []
+    for a in run.assessments:
+        block = evidence.get(a.criterion_id, {})
+        hits = {h["chunk_uid"]: h for h in block.get("evidence", [])}
+        assessments.append({
+            "id": a.id,
+            "criterion_id": a.criterion_id,
+            "criterion_name": a.criterion_name,
+            "criterion_type": a.criterion_type,
+            "status": a.status,
+            "supporting_text": a.supporting_text,
+            "evidence_chunk_ids": a.evidence_chunk_ids,
+            "page_refs": a.page_refs,
+            "section_refs": a.section_refs,
+            "confidence": a.confidence,
+            "explanation": a.explanation,
+            "missing_or_uncertain": a.missing_or_uncertain,
+            "validation_flags": a.validation_flags,
+            "evidence": [hits[i] for i in a.evidence_chunk_ids if i in hits],
+        })
+    return {
+        "id": run.id,
+        "status": run.status,
+        "job": {"id": job.id, "title": job.title, "criteria_version": job.version,
+                "approval_status": job.approval_status} if job else None,
+        "criteria_version": run.criteria_version,
+        "candidate_reference": candidate_ref,
+        "resume_id": run.resume_id,
+        "resume_filename": resume.original_filename if resume else None,
+        "page_count": resume.page_count if resume else None,
+        "assessments": assessments,
+        "retrieved_evidence": run.retrieved_evidence,
+        "validation": run.validation,
+        "evidence_coverage": {
+            "percentage": run.evidence_coverage,
+            **(run.evidence_coverage_detail or {}),
+        },
+        "ai_recommendation": run.ai_recommendation,
+        "privacy": run.privacy,
+        "timings": run.timings,
+        "errors": run.errors,
+        "reanalysis_count": run.reanalysis_count,
+        "configuration": {
+            "embedding_model": run.embedding_model,
+            "llm_provider": run.llm_provider,
+            "llm_model": run.llm_model,
+            "prompt_version": run.prompt_version,
+            "top_k": run.top_k,
+        },
+        "human_decision": {
+            "action": decision.action,
+            "final_decision": decision.final_decision,
+            "rationale": decision.rationale,
+            "reviewer_id": decision.reviewer_id,
+            "original_recommendation": decision.original_recommendation,
+            "created_at": decision.created_at.isoformat() if decision.created_at else None,
+            "is_override": decision.action == "override",
+        } if decision else None,
+        "report_available": run.report is not None,
+        "created_at": run.created_at.isoformat() if run.created_at else None,
+    }
+
+
+@router.post("/screenings", status_code=201)
+def start_screening(
+    payload: ScreeningIn,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    job = db.get(Job, payload.job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    if job.approval_status != "approved":
+        raise _err(409, "criteria_not_approved",
+                   "Screening cannot start until a hiring manager approves the criteria.")
+    resume = db.get(Resume, payload.resume_id)
+    if not resume:
+        raise _err(404, "resume_not_found", "Resume not found.")
+    if job.version != max((c.job_version for c in job.criteria), default=job.version):
+        raise _err(409, "criteria_version_conflict", "Approved criteria version is stale.")
+
+    run = ScreeningRun(
+        job_id=job.id, resume_id=resume.id, criteria_version=job.version,
+        status="processing", graph_thread_id=f"scr-{uuid.uuid4().hex}",
+        embedding_model=settings.embedding_model,
+        llm_provider=settings.llm_provider,
+        llm_model=settings.llm_model,
+        prompt_version=settings.prompt_version, top_k=settings.top_k,
+        correlation_id=f"corr-{uuid.uuid4().hex[:12]}",
+        timings={}, errors=[],
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    audit.record(db, user=user, action="screening.start", entity_type="screening_run",
+                 entity_id=run.id, correlation_id=run.correlation_id,
+                 detail={"job_id": job.id, "resume_id": resume.id, "criteria_version": job.version})
+    db.commit()
+
+    criteria = [
+        {"id": c.id, "name": c.name, "type": c.type, "description": c.description,
+         "weight": c.weight, "job_version": c.job_version}
+        for c in job.criteria
+    ]
+    initial_state = {
+        "screening_run_id": run.id,
+        "correlation_id": run.correlation_id,
+        "job": {"id": job.id, "title": job.title, "description": job.description,
+                "criteria_version": job.version},
+        "criteria": criteria,
+        "criteria_version": job.version,
+        "resume_id": resume.id,
+        "candidate_reference": f"CAND-{resume.candidate_id:03d}",
+        "reanalysis_count": 0,
+        "timings": {},
+        "errors": [],
+    }
+    graph = build_workflow(db)
+    try:
+        result = graph.invoke(initial_state, _config(run))
+    except Exception as exc:
+        run.status = "failed"
+        run.errors = [{"code": "workflow_failed", "message": str(exc)}]
+        db.commit()
+        raise _err(500, "workflow_failed", "The screening workflow failed. See audit logs.")
+
+    snapshot = graph.get_state(_config(run))
+    interrupted = bool(snapshot.next)
+    state = dict(snapshot.values) if snapshot.values else result
+    _sync(db, run, state, interrupted)
+    return _run_detail(run, db)
+
+
+@router.get("/screenings")
+def list_screenings(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(ScreeningRun).order_by(ScreeningRun.id.desc()).all()
+    out = []
+    for run in rows:
+        job = db.get(Job, run.job_id)
+        resume = db.get(Resume, run.resume_id)
+        out.append({
+            "id": run.id,
+            "status": run.status,
+            "job_id": run.job_id,
+            "job_title": job.title if job else None,
+            "resume_id": run.resume_id,
+            "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
+            "resume_filename": resume.original_filename if resume else None,
+            "criteria_version": run.criteria_version,
+            "evidence_coverage": run.evidence_coverage,
+            "validation_flags": len((run.validation or {}).get("flags", [])),
+            "decision": run.decision.final_decision if run.decision else None,
+            "reanalysis_count": run.reanalysis_count,
+            "created_at": run.created_at.isoformat() if run.created_at else None,
+        })
+    return out
+
+
+@router.get("/screenings/{screening_id}")
+def get_screening(screening_id: int, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    return _run_detail(run, db)
+
+
+@router.post("/screenings/{screening_id}/review")
+def review_screening(
+    screening_id: int,
+    payload: ReviewIn,
+    user: User = Depends(require_roles("reviewer")),
+    db: Session = Depends(get_db),
+):
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if run.status != "awaiting_review":
+        raise _err(409, "invalid_workflow_state",
+                   f"Screening is '{run.status}', not awaiting human review.")
+    rationale = payload.rationale.strip()
+    if not rationale:
+        raise _err(422, "rationale_required", "A non-empty rationale is mandatory.")
+    if payload.action in ("accept", "override"):
+        if payload.final_decision not in DECISIONS:
+            raise _err(422, "invalid_decision", "final_decision must be shortlist, reject or interview.")
+        if run.decision:
+            raise _err(409, "decision_exists", "A final decision already exists for this run.")
+    elif payload.final_decision:
+        raise _err(422, "invalid_decision", "Re-analysis requests cannot include a final decision.")
+
+    decision = {
+        "action": payload.action,
+        "final_decision": payload.final_decision,
+        "rationale": rationale,
+        "reviewer_id": user.id,
+        "reviewer_name": user.name,
+        "reviewer_role": user.role,
+    }
+    graph = build_workflow(db)
+    try:
+        graph.invoke(Command(resume=decision), _config(run))
+    except Exception as exc:
+        audit.record(db, user=user, action="screening.review_failed", outcome="error",
+                     entity_type="screening_run", entity_id=run.id,
+                     correlation_id=run.correlation_id, detail={"error": str(exc)[:200]})
+        db.commit()
+        raise _err(500, "workflow_resume_failed", "The workflow could not resume.")
+
+    if payload.action in ("accept", "override"):
+        recommendation = (run.ai_recommendation or {}).get("code", "no_recommendation")
+        db.add(HumanDecision(
+            screening_run_id=run.id, reviewer_id=user.id, action=payload.action,
+            final_decision=payload.final_decision,
+            original_recommendation=recommendation, rationale=rationale,
+        ))
+    audit.record(db, user=user, action=f"screening.{payload.action}", entity_type="screening_run",
+                 entity_id=run.id, correlation_id=run.correlation_id,
+                 detail={"final_decision": payload.final_decision,
+                         "is_override": payload.action == "override"})
+    db.commit()
+    snapshot = graph.get_state(_config(run))
+    interrupted = bool(snapshot.next)
+    state = dict(snapshot.values) if snapshot.values else {}
+    _sync(db, run, state, interrupted)
+    db.refresh(run)
+    return _run_detail(run, db)
+
+
+@router.get("/screenings/{screening_id}/report")
+def get_report(screening_id: int, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if not run.decision or not run.decision.rationale:
+        raise _err(409, "human_decision_required",
+                   "A final report cannot be generated before an authorized human decision.")
+    if not run.report:
+        raise _err(409, "report_not_ready", "The workflow has not generated the report yet.")
+    return run.report
+
+
+@router.get("/audit-logs")
+def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(300).all()
+    return [{
+        "id": e.id, "actor_id": e.actor_id, "actor_role": e.actor_role, "action": e.action,
+        "entity_type": e.entity_type, "entity_id": e.entity_id, "outcome": e.outcome,
+        "correlation_id": e.correlation_id, "detail": e.detail,
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+    } for e in rows]
+
+
+@router.get("/dashboard")
+def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return {
+        "active_jobs": db.query(Job).filter(Job.status == "active").count(),
+        "approved_jobs": db.query(Job).filter(Job.approval_status == "approved").count(),
+        "resumes_uploaded": db.query(Resume).count(),
+        "screenings_total": db.query(ScreeningRun).count(),
+        "awaiting_review": db.query(ScreeningRun).filter(ScreeningRun.status == "awaiting_review").count(),
+        "manual_review": db.query(ScreeningRun).filter(ScreeningRun.status == "manual_review").count(),
+        "completed": db.query(ScreeningRun).filter(ScreeningRun.status == "completed").count(),
+        "human_decisions": db.query(HumanDecision).count(),
+    }

@@ -1,0 +1,72 @@
+"""Demo authentication and backend-enforced role permissions."""
+from app.database.models import User
+
+JOB = {
+    "title": "Backend Developer",
+    "criteria": [
+        {"name": "Python", "type": "mandatory"},
+        {"name": "SQL", "type": "mandatory"},
+        {"name": "REST API", "type": "preferred"},
+    ],
+}
+
+
+def test_demo_login_and_me(anon_client):
+    r = anon_client.post("/auth/login", json={"email": "recruiter@recruitlens.demo"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["user"]["role"] == "recruiter" and body["token"]
+
+    me = anon_client.get("/auth/me", headers={"Authorization": f"Bearer {body['token']}"})
+    assert me.status_code == 200 and me.json()["email"] == "recruiter@recruitlens.demo"
+
+
+def test_missing_and_invalid_token_401(anon_client):
+    assert anon_client.get("/auth/me").status_code == 401
+    assert anon_client.get("/auth/me", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+    assert anon_client.get("/jobs").status_code == 401
+
+
+def test_unknown_demo_user_401(anon_client):
+    assert anon_client.post("/auth/login", json={"email": "nobody@example.com"}).status_code == 401
+
+
+def test_recruiter_cannot_approve_criteria(client, headers_for):
+    job = client.post("/jobs", json=JOB).json()
+    r = client.post(f"/jobs/{job['id']}/approve", headers=headers_for("recruiter"))
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "forbidden"
+
+
+def test_hiring_manager_can_approve(client, headers_for):
+    job = client.post("/jobs", json=JOB).json()
+    r = client.post(f"/jobs/{job['id']}/approve", headers=headers_for("hiring_manager"))
+    assert r.status_code == 200
+    assert r.json()["approval_status"] == "approved"
+    assert r.json()["approved_by"] is not None
+
+
+def test_frontend_supplied_role_cannot_escalate(client):
+    """A body field or frontend dropdown must never grant permission."""
+    r = client.post("/auth/login", json={"email": "recruiter@recruitlens.demo", "role": "reviewer"})
+    assert r.json()["user"]["role"] == "recruiter"
+    job = client.post("/jobs", json=JOB).json()
+    r = client.post(f"/jobs/{job['id']}/approve", json={"role": "hiring_manager"})
+    assert r.status_code == 403
+
+
+def test_stale_token_role_rejected(anon_client, db_session_factory):
+    login = anon_client.post("/auth/login", json={"email": "recruiter@recruitlens.demo"}).json()
+    headers = {"Authorization": f"Bearer {login['token']}"}
+    db = db_session_factory()
+    user = db.query(User).filter(User.email == "recruiter@recruitlens.demo").first()
+    user.role = "reviewer"  # simulate a privilege change after the token was issued
+    db.commit()
+    db.close()
+    assert anon_client.get("/auth/me", headers=headers).status_code == 401
+
+
+def test_users_requires_auth(anon_client, client):
+    assert anon_client.get("/users").status_code == 401
+    users = client.get("/users").json()
+    assert {u["role"] for u in users} == {"recruiter", "hiring_manager", "reviewer"}

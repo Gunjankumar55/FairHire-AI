@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import jobs, resumes
+from app.api import auth, jobs, labs, rag, resumes, screenings
 from app.database.connection import init_db
 
 
@@ -27,8 +27,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(jobs.router)
 app.include_router(resumes.router)
+app.include_router(rag.router)
+app.include_router(screenings.router)
+app.include_router(labs.router)
 
 
 @app.get("/health", tags=["system"])

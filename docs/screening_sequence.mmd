@@ -1,0 +1,42 @@
+sequenceDiagram
+    participant Rec as Recruiter
+    participant FE as React Frontend
+    participant BE as FastAPI Backend
+    participant DB as SQLite
+    participant VD as ChromaDB
+    participant GM as Gemini
+    participant Rev as Reviewer
+
+    Rec->>FE: create job + 3-5 criteria
+    FE->>BE: POST /jobs (recruiter token)
+    BE->>DB: store job version 1, approval pending
+    Rec->>FE: log in as hiring manager
+    FE->>BE: POST /jobs/{id}/approve (manager token)
+    BE->>DB: approval_status=approved, version frozen
+
+    Rec->>FE: upload candidate_a_strong.pdf
+    FE->>BE: POST /resumes/upload
+    BE->>BE: PyMuPDF parse + Presidio PII mask + protected exclusion
+    BE->>DB: store resume
+    Rec->>FE: start screening
+    FE->>BE: POST /screenings (job_id, resume_id)
+    BE->>BE: LangGraph invoke (thread_id)
+    BE->>VD: index chunks + embeddings
+    BE->>VD: top-3 retrieval per criterion
+    BE->>GM: ONE assessment call (evidence block)
+    GM-->>BE: structured JSON per criterion
+    BE->>BE: Responsible-AI validation + coverage
+    BE-->>FE: 201 awaiting_review (human-review interrupt)
+    note over BE,Rev: workflow PAUSED; state in SQLite checkpoint
+
+    Rec->>FE: log in as reviewer
+    FE->>BE: GET /screenings/{id} (reviewer token)
+    Rev->>FE: accept + rationale
+    FE->>BE: POST /screenings/{id}/review (reviewer token)
+    BE->>BE: Command(resume=decision), graph resumes
+    BE->>DB: HumanDecision + original recommendation preserved
+    BE->>BE: reporting node -> final report + audit timeline
+    BE-->>FE: 200 completed + report
+    FE->>Rev: final report + download
+
+    note over BE,GM: LLM_PROVIDER=fake => deterministic offline client.<br/>google => live Gemini.<br/>React never calls Gemini.

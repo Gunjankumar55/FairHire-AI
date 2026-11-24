@@ -15,3 +15,22 @@ as a limitation, not presented as a guarantee of fairness.
 ## ADR-004: Resume content treated as untrusted data
 Status: Accepted. Step 1 flags injection phrases; later the LLM prompt keeps resume text inside a delimited
 evidence block and validates output against a schema.
+
+## ADR-005: ChromaDB, one collection per resume
+Status: Accepted. Context: BRD allows ChromaDB or FAISS. Chroma stores text + metadata with the vectors and
+persists to disk. One collection per resume keeps candidates isolated (BRD isolation rule).
+Alternative: FAISS (faster, but we would store metadata ourselves). Consequence: re-indexing deletes and
+recreates the resume's collection.
+
+## ADR-006: Embedding model BAAI/bge-small-en-v1.5 (configurable)
+Status: Accepted (provisional). Context: BRD mandates Sentence Transformers; must run locally within the
+30-second limit. Small model = fast on a laptop. Model name is an env setting and is stored with every chunk
+so older assessments stay traceable. To be compared with bge-base on our own synthetic resumes before the final choice.
+
+## ADR-007: Chunk by section + 450 characters, header not indexed
+Status: Accepted. Context: resume sentences are short; a chunk must not mix unrelated sections.
+Header (name/contact) is skipped when real sections exist (data minimisation). Consequence: a resume with no
+recognisable headings is indexed as one 'header' section (documented limitation).
+
+## ADR-008: Chunks stored in SQL as well as in Chroma
+Status: Accepted. Reason: audit and provenance - evidence can be shown from the relational DB even if the vector index is rebuilt.

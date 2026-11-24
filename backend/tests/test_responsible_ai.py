@@ -1,0 +1,133 @@
+"""Responsible-AI primitives: PII masking, protected exclusion, provenance validation, scoring."""
+from app.responsible_ai.pii import mask_pii
+from app.responsible_ai.protected import exclude_protected_attributes
+from app.responsible_ai.validation import validate_assessment
+from app.core.config import settings
+from app.services import scoring
+
+
+def test_pii_masking_replaces_values_and_reports_only_counts():
+    result = mask_pii("Contact Aarav at aarav@example.com or 9876543210.")
+    assert "aarav@example.com" not in result.text
+    assert "9876543210" not in result.text
+    assert "<EMAIL_ADDRESS>" in result.text
+    assert result.metadata["entities_masked"] >= 2
+    # Metadata must never contain the sensitive value.
+    assert "aarav@example.com" not in str(result.metadata)
+
+
+def test_presidio_engine_available():
+    """One real Presidio check (not part of the fast API flow)."""
+    assert settings.pii_engine in {"presidio", "regex"}
+    if settings.pii_engine != "presidio":
+        return
+    result = mask_pii("John Smith can be reached at john@example.com.")
+    assert result.status == "ok"
+    assert "<EMAIL_ADDRESS>" in result.text
+
+
+def test_protected_attributes_removed_without_values():
+    pages = [{"page": 1, "text": "Skills\nPython, SQL\nGender: Female\nDate of Birth: 2000-01-01\n"
+                                "Marital status: single\nBuilt REST APIs with FastAPI."}]
+    result = exclude_protected_attributes(pages)
+    text = result.pages[0]["text"]
+    assert "Female" not in text and "2000-01-01" not in text and "single" not in text
+    assert "Python, SQL" in text and "FastAPI" in text
+    assert sum(result.removed.values()) >= 3
+
+
+EVIDENCE = [
+    {"criterion_id": 1, "evidence": [
+        {"chunk_uid": "r1_c0", "page": 1, "section": "projects",
+         "text": "Built REST APIs using Python and FastAPI with a MySQL database.", "similarity": 0.8},
+    ]},
+]
+CRITERIA = [{"id": 1, "name": "REST API", "type": "mandatory", "weight": 1.0}]
+
+
+def _assessment(**overrides):
+    base = {
+        "criterion_id": 1, "status": "Evidenced", "evidence_chunk_ids": ["r1_c0"],
+        "supporting_text": "Built REST APIs using Python and FastAPI with a MySQL database.",
+        "confidence": 0.8, "explanation": "The project describes REST APIs built with FastAPI.",
+        "missing_or_uncertain": False,
+    }
+    base.update(overrides)
+    return base
+
+
+def test_valid_assessment_passes():
+    result = validate_assessment([_assessment()], CRITERIA, EVIDENCE)
+    assert result.fatal is False
+    assert not any(f["severity"] == "error" for f in result.flags)
+
+
+def test_invalid_evidence_id_is_fatal():
+    result = validate_assessment([_assessment(evidence_chunk_ids=["r9_c9"])], CRITERIA, EVIDENCE)
+    assert result.fatal is True
+    assert any(f["type"] == "invalid_evidence_id" for f in result.flags)
+
+
+def test_supporting_text_must_come_from_cited_chunk():
+    result = validate_assessment([_assessment(supporting_text="Led a team of ten engineers.")],
+                                 CRITERIA, EVIDENCE)
+    assert result.fatal is True
+    assert any(f["type"] == "supporting_text_mismatch" for f in result.flags)
+
+
+def test_unsupported_negative_claim_is_fatal():
+    result = validate_assessment([_assessment(explanation="The candidate lacks SQL experience.")],
+                                 CRITERIA, EVIDENCE)
+    assert result.fatal is True
+    assert any(f["type"] == "unsupported_negative_claim" for f in result.flags)
+
+
+def test_protected_attribute_reference_is_fatal():
+    result = validate_assessment([_assessment(explanation="The candidate is male and young.")],
+                                 CRITERIA, EVIDENCE)
+    assert result.fatal is True
+    assert any(f["type"] == "protected_attribute_reference" for f in result.flags)
+
+
+def test_low_confidence_is_a_warning_not_a_pass():
+    result = validate_assessment([_assessment(confidence=0.3)], CRITERIA, EVIDENCE)
+    assert result.fatal is False
+    assert any(f["type"] == "low_confidence" for f in result.flags)
+
+
+def test_missing_criterion_assessment_is_fatal():
+    result = validate_assessment([], CRITERIA, EVIDENCE)
+    assert result.fatal is True
+    assert any(f["type"] == "missing_assessment" for f in result.flags)
+
+
+def test_not_evidenced_is_not_a_negative_claim():
+    a = _assessment(status="Not Evidenced", evidence_chunk_ids=[], supporting_text="",
+                    missing_or_uncertain=True,
+                    explanation="No evidence was retrieved; this is not a negative finding.")
+    result = validate_assessment([a], CRITERIA, EVIDENCE)
+    assert result.fatal is False
+    assert any(f["type"] == "missing_evidence" for f in result.flags)
+
+
+def test_coverage_formula_and_mandatory_gap():
+    criteria = [
+        {"id": 1, "name": "A", "type": "mandatory", "weight": 2.0},
+        {"id": 2, "name": "B", "type": "preferred", "weight": 1.0},
+    ]
+    assessments = [
+        {"criterion_id": 1, "status": "Evidenced"},
+        {"criterion_id": 2, "status": "Not Evidenced"},
+    ]
+    cov = scoring.evidence_coverage(assessments, criteria)
+    assert cov["percentage"] == 66.7  # (2*1 + 1*0) / 3 * 100
+    assert cov["disclaimer"]
+    rec = scoring.recommend(cov, {"fatal": False, "warning_count": 0})
+    assert "reject" not in rec["text"].lower() and "hire" not in rec["text"].lower()
+    assert rec["is_hiring_decision"] is False
+
+
+def test_fatal_validation_recommends_manual_review():
+    cov = scoring.evidence_coverage([], [{"id": 1, "name": "A", "type": "mandatory", "weight": 1.0}])
+    rec = scoring.recommend(cov, {"fatal": True, "warning_count": 1})
+    assert rec["code"] == "manual_review_required"
