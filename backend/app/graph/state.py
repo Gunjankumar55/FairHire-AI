@@ -24,6 +24,7 @@ class ScreeningState(TypedDict, total=False):
     retrieved_evidence: list[dict]
     assessments: list[dict]
     assessment_history: list[dict]
+    model_summary: str
     validation: dict
     evidence_coverage: dict
     ai_recommendation: dict

@@ -1,55 +1,100 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
+import ProfileLinks from "../components/ProfileLinks.jsx";
 
 export default function CandidateIntake({ user }) {
   const [jobs, setJobs] = useState([]);
   const [jobId, setJobId] = useState("");
-  const [label, setLabel] = useState("Synthetic Candidate");
-  const [file, setFile] = useState(null);
-  const [resume, setResume] = useState(null);
+  const [files, setFiles] = useState([]);
+  const [results, setResults] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const [params] = useSearchParams();
   const navigate = useNavigate();
 
   useEffect(() => {
     api("/jobs").then((rows) => {
       const approved = rows.filter((j) => j.approval_status === "approved");
       setJobs(approved);
-      if (approved.length) setJobId(String(approved[0].id));
+      const wanted = params.get("job");
+      if (wanted && approved.some((j) => String(j.id) === wanted)) setJobId(wanted);
+      else if (approved.length) setJobId(String(approved[0].id));
     }).catch((e) => setError(e.message));
   }, []);
 
+  const selectedJob = useMemo(() => jobs.find((j) => String(j.id) === String(jobId)), [jobs, jobId]);
+
+  const addFiles = (list) => {
+    const incoming = Array.from(list || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    setFiles((current) => {
+      const seen = new Set(current.map((f) => `${f.name}-${f.size}`));
+      return [...current, ...incoming.filter((f) => !seen.has(`${f.name}-${f.size}`))];
+    });
+    setResults(null);
+    setError("");
+    setNotice("");
+  };
+
   const upload = async (e) => {
     e.preventDefault();
-    setError(""); setBusy(true); setResume(null);
+    if (!files.length) return;
+    setError(""); setNotice(""); setBusy(true); setResults(null);
     try {
       const fd = new FormData();
-      fd.append("file", file);
-      fd.append("candidate_label", label);
-      const data = await api("/resumes/upload", { method: "POST", form: fd });
-      setResume(data);
+      files.forEach((file) => fd.append("files", file));
+      const data = await api("/resumes/upload-batch", { method: "POST", form: fd });
+      setResults(data);
+      if (data.uploaded.length) {
+        setNotice(`${data.uploaded.length} resume${data.uploaded.length === 1 ? "" : "s"} parsed and ready.`);
+      }
+      if (data.failed.length) {
+        setError(`${data.failed.length} file${data.failed.length === 1 ? "" : "s"} could not be processed.`);
+      }
+      setFiles([]);
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };
 
-  const start = async () => {
-    setError(""); setBusy(true);
-    try {
-      const run = await api("/screenings", { method: "POST", body: { job_id: Number(jobId), resume_id: resume.id } });
-      navigate(`/screening/${run.id}`);
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+  const startAll = async () => {
+    if (!results?.uploaded?.length || !jobId) return;
+    setError(""); setNotice(""); setBusy(true);
+    const errors = [];
+    let done = 0;
+    for (const resume of results.uploaded) {
+      setProgress({ done, total: results.uploaded.length, name: resume.original_filename });
+      try {
+        await api("/screenings", {
+          method: "POST",
+          body: { job_id: Number(jobId), resume_id: resume.id },
+        });
+      } catch (err) {
+        errors.push(`${resume.original_filename}: ${err.message}`);
+      }
+      done += 1;
+      setProgress({ done, total: results.uploaded.length, name: resume.original_filename });
+    }
+    setBusy(false);
+    if (errors.length) {
+      setError(`Some screenings failed: ${errors.join(" · ")}`);
+      setNotice("Successful runs are waiting for review.");
+    } else {
+      navigate(`/jobs/${jobId}`);
+    }
   };
-
-  const selectedJob = jobs.find((j) => String(j.id) === String(jobId));
 
   if (user?.role !== "recruiter") {
     return (
       <div>
-        <header className="page-head"><h1>Candidate Intake</h1></header>
-        <div className="panel empty">Only a recruiter can upload resumes and start screening runs. You can inspect results under Screening.</div>
+        <header className="page-head"><h1>Candidates</h1></header>
+        <div className="panel empty">
+          Only a recruiter can upload resumes and start screening runs. You can inspect every candidate
+          and decision from <Link to="/jobs">Jobs</Link> or <Link to="/screening">Screening runs</Link>.
+        </div>
       </div>
     );
   }
@@ -58,47 +103,117 @@ export default function CandidateIntake({ user }) {
     <div>
       <header className="page-head">
         <div>
-          <h1>Candidate Intake</h1>
-          <p className="muted">Upload one text-based PDF (max 5 pages, 5 MB) against an approved criteria version.</p>
+          <h1>Candidates</h1>
+          <p>
+            Add several resumes at once against one approved criteria version. Each candidate gets
+            their own run, evidence and human decision.
+          </p>
         </div>
+        {selectedJob && <Link className="btn ghost" to={`/jobs/${selectedJob.id}`}>Open job pipeline</Link>}
       </header>
+
       {error && <div className="alert error">{error}</div>}
-      {!jobs.length && <div className="alert warn">No approved jobs yet. A hiring manager must approve criteria before a screening run can start.</div>}
+      {notice && <div className="alert success">{notice}</div>}
+      {!jobs.length && (
+        <div className="alert warn">
+          No approved jobs yet. A hiring manager must approve criteria before a screening run can start.
+        </div>
+      )}
 
       <div className="two-col">
         <section className="panel">
-          <h2>Upload a resume</h2>
+          <h2>Upload resumes</h2>
           <form className="stack" onSubmit={upload}>
             <label>Approved job
-              <select value={jobId} onChange={(e) => { setJobId(e.target.value); setResume(null); }} required>
+              <select value={jobId} onChange={(e) => { setJobId(e.target.value); setResults(null); }} required>
                 <option value="">Select an approved job…</option>
                 {jobs.map((j) => <option key={j.id} value={j.id}>{j.title} · v{j.version}</option>)}
               </select>
             </label>
-            <label>Candidate label<input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
-            <label>Resume PDF<input type="file" accept="application/pdf,.pdf" onChange={(e) => setFile(e.target.files[0])} required /></label>
-            <p className="muted small">Use synthetic resumes only. Text-based PDFs; scanned images are rejected because OCR is out of scope.</p>
-            <button className="btn" disabled={busy || !file}>{busy ? "Uploading & parsing…" : "Upload PDF"}</button>
+
+            <div
+              className="dropzone"
+              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+              style={dragging ? { borderColor: "var(--accent)", background: "var(--accent-soft)" } : undefined}
+            >
+              <strong>Drop PDF resumes here</strong> or choose files below.
+              <div className="small" style={{ marginTop: 6 }}>Text-based PDFs · max 5 pages and 5 MB each · synthetic data only</div>
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                onChange={(e) => addFiles(e.target.files)}
+                style={{ marginTop: 14 }}
+              />
+            </div>
+
+            {!!files.length && (
+              <div className="upload-results">
+                {files.map((f) => (
+                  <div className="upload-row" key={`${f.name}-${f.size}`}>
+                    <span>{f.name} <span className="muted small">· {(f.size / 1024).toFixed(0)} KB</span></span>
+                    <button type="button" className="btn ghost tiny" onClick={() => setFiles((all) => all.filter((x) => x !== f))}>Remove</button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="row">
+              <button className="btn" disabled={busy || !files.length || !jobId}>
+                {busy ? "Parsing…" : `Upload ${files.length || ""} resume${files.length === 1 ? "" : "s"}`}
+              </button>
+              {!!files.length && <button type="button" className="btn ghost" onClick={() => setFiles([])}>Clear</button>}
+            </div>
+            <p className="muted small mb-0">
+              Candidate labels are derived from the filenames. Suspicious instructions inside a resume are
+              flagged and escalated, never obeyed.
+            </p>
           </form>
 
-          {resume && (
-            <div className="result-box">
+          {results && (
+            <div className="result-box" style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
               <div className="row space-between">
-                <h3>Parsed resume #{resume.id}</h3>
-                <StatusBadge value={resume.parse_status} />
+                <h3 className="mb-0">Parsed resumes</h3>
+                <span className="pill">{results.uploaded.length} ready</span>
               </div>
-              <dl className="facts">
-                <div><dt>File</dt><dd>{resume.original_filename}</dd></div>
-                <div><dt>Pages</dt><dd>{resume.page_count}</dd></div>
-                <div><dt>Sections</dt><dd>{resume.sections.map((s) => s.name).join(", ")}</dd></div>
-                <div><dt>Injection flags</dt><dd>{resume.injection_flags.length ? resume.injection_flags.join(", ") : "None"}</dd></div>
-              </dl>
-              {!!resume.injection_flags.length && (
-                <div className="alert warn small">Suspicious instructions were detected. The resume is treated as untrusted data and will be escalated for human review.</div>
+              <div className="upload-results">
+                {results.uploaded.map((r) => (
+                  <div className="upload-row" key={r.id}>
+                    <span>
+                      <strong>{r.candidate_label}</strong>
+                      <span className="muted small"> · {r.original_filename} · {r.page_count} page(s)</span>
+                      <div style={{ marginTop: 6 }}><ProfileLinks links={r.links} compact /></div>
+                    </span>
+                    <StatusBadge value={r.parse_status} />
+                  </div>
+                ))}
+                {results.failed.map((f) => (
+                  <div className="upload-row bad" key={f.filename}>
+                    <span><strong>{f.filename}</strong><div className="small">{f.message}</div></span>
+                    <span className="badge red">{f.code}</span>
+                  </div>
+                ))}
+              </div>
+
+              {!!results.uploaded.length && (
+                <div style={{ marginTop: 14 }}>
+                  <button className="btn" disabled={busy || !jobId} onClick={startAll}>
+                    {busy ? "Running screenings…" : `Start screening for ${results.uploaded.length} candidate${results.uploaded.length === 1 ? "" : "s"}`}
+                  </button>
+                  {progress && (
+                    <>
+                      <div className="progress-line">
+                        <div style={{ width: `${Math.round((progress.done / Math.max(progress.total, 1)) * 100)}%` }} />
+                      </div>
+                      <p className="muted small" style={{ marginTop: 6 }}>
+                        {progress.done} of {progress.total} complete · {progress.name}
+                      </p>
+                    </>
+                  )}
+                </div>
               )}
-              <button className="btn" onClick={start} disabled={busy || !jobId}>
-                {busy ? "Running RAG + assessment…" : "Start screening run"}
-              </button>
             </div>
           )}
         </section>
@@ -112,12 +227,15 @@ export default function CandidateIntake({ user }) {
               <ol className="criteria-list numbered">
                 {selectedJob.criteria.map((c) => (
                   <li key={c.id}>
-                    <span className={`dot ${c.type}`} />
-                    <span><strong>{c.name}</strong><br /><span className="muted small">{c.description || "No measurable description."} · {c.type} · weight {c.weight}</span></span>
+                    <strong>{c.name}</strong> <span className={`tag ${c.type}`}>{c.type}</span>
+                    <div className="muted small">{c.description || "No measurable description."} · weight {c.weight}</div>
                   </li>
                 ))}
               </ol>
-              <div className="muted small">Retrieval returns the top 3 chunks for each criterion. Missing evidence is recorded as Not Evidenced, never as a negative claim.</div>
+              <div className="callout-note">
+                Retrieval returns the top 3 chunks per criterion. Missing evidence is recorded as
+                “Not Evidenced”, never as a negative claim. Every run pauses for a reviewer.
+              </div>
             </>
           )}
         </section>

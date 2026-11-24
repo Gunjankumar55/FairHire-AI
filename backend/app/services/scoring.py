@@ -44,7 +44,7 @@ def evidence_coverage(assessments: list[dict], criteria: list[dict]) -> dict:
     }
 
 
-def recommend(coverage: dict, validation: dict) -> dict:
+def recommend(coverage: dict, validation: dict, model_conclusion: str = "") -> dict:
     """Deterministic advisory text. It can never be 'hire' or 'reject'."""
     if validation.get("fatal"):
         code = "manual_review_required"
@@ -66,6 +66,8 @@ def recommend(coverage: dict, validation: dict) -> dict:
     return {
         "code": code,
         "text": text,
+        "model_conclusion": model_conclusion or "",
+        "conclusion_is_advisory": True,
         "decision_maker": "authorized_human_reviewer",
         "is_hiring_decision": False,
         "disclaimer": "AI-generated decision support only. A human reviewer must record the final decision.",

@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.database.models import AuditEvent, Resume, ResumeChunk, ScreeningRun
 from app.responsible_ai.pii import mask_pii
 from app.responsible_ai.protected import exclude_protected_attributes
-from app.responsible_ai.validation import validate_assessment
+from app.responsible_ai.validation import inspect_summary, validate_assessment
 from app.services import assessment as assessment_engine
 from app.services import embeddings, retrieval, scoring, vector_store
 from app.services.chunking import chunk_pages
@@ -137,6 +137,7 @@ def assessment_node(db: Session, state: dict) -> dict:
                         "llm_metadata": {"provider": client.provider, "model": client.model},
                         "timings": _timed(state, "assessment", started)}
         assessments = [a.model_dump() for a in response.assessments]
+        model_summary = (response.overall_conclusion or "").strip()
     except Exception as exc:
         return {"workflow_status": "manual_review",
                 "errors": _errors(state, "assessment_failed", str(exc)),
@@ -151,9 +152,16 @@ def assessment_node(db: Session, state: dict) -> dict:
     return {
         "assessments": assessments,
         "assessment_history": history,
-        "llm_metadata": {"provider": client.provider, "model": client.model,
-                         "prompt_version": settings.prompt_version,
-                         "one_call_per_resume": True},
+        "model_summary": model_summary,
+        "llm_metadata": {
+            "provider": client.provider,
+            "model": client.model,
+            "primary_model": getattr(client, "primary_model", client.model),
+            "fallback_models": list(getattr(client, "model_candidates", [client.model])),
+            "attempted_models": list(getattr(client, "attempted_models", [client.model])),
+            "prompt_version": settings.prompt_version,
+            "one_call_per_resume": True,
+        },
         "workflow_status": "processing",
         "timings": _timed(state, "assessment", started),
     }
@@ -165,7 +173,14 @@ def responsible_ai_validation_node(db: Session, state: dict) -> dict:
         validation = validate_assessment(state.get("assessments", []), state["criteria"],
                                          state.get("retrieved_evidence", []))
         coverage = scoring.evidence_coverage(state.get("assessments", []), state["criteria"])
-        recommendation = scoring.recommend(coverage, validation.summary)
+        model_summary = (state.get("model_summary") or "").strip()
+        summary_problems = inspect_summary(model_summary)
+        if summary_problems:
+            validation.flag(None, "model_summary_rejected",
+                            "The model's free-text conclusion was suppressed: "
+                            + "; ".join(summary_problems) + ".", "warning")
+            model_summary = ""
+        recommendation = scoring.recommend(coverage, validation.summary, model_summary)
     except Exception as exc:
         return {"workflow_status": "manual_review",
                 "errors": _errors(state, "validation_failed", str(exc)),

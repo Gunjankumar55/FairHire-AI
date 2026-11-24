@@ -28,7 +28,16 @@ class Settings:
         # LLM_PROVIDER: "google" (Gemini), "fake" (offline/deterministic), or "auto".
         # "auto" uses Gemini when GEMINI_API_KEY is set, otherwise the fake client.
         self.llm_provider = os.getenv("LLM_PROVIDER", "auto").strip().lower()
-        self.llm_model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+        # Primary Gemini model plus ordered free-tier fallbacks. If the primary is overloaded (503)
+        # or rate-limited (429), the next model is tried before the run is sent to manual review.
+        self.llm_model = os.getenv("LLM_MODEL", "gemini-3.5-flash")
+        self.llm_fallback_models = [
+            m.strip()
+            for m in os.getenv(
+                "LLM_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash"
+            ).split(",")
+            if m.strip()
+        ]
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
         self.prompt_version = "assessment-v1"
         self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))

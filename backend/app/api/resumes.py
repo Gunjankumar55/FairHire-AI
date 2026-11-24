@@ -1,10 +1,12 @@
 import hashlib
 import os
+import re
 import uuid
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -13,6 +15,7 @@ from app.database.connection import get_db
 from app.database.models import Candidate, Resume, User
 from app.responsible_ai.content_safety import detect_prompt_injection
 from app.services import audit
+from app.services.links import extract_links
 from app.services.pdf_parser import ResumeParseError, parse_pdf
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
@@ -33,28 +36,59 @@ class SectionOut(BaseModel):
 
 
 class ResumeOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
     id: int
     candidate_id: int
+    candidate_label: str
     original_filename: str
     page_count: int
     parse_status: str
     injection_flags: list[str]
     sections: list[SectionOut]
+    links: list[dict]
     created_at: datetime
+
+
+class BatchFailure(BaseModel):
+    filename: str
+    code: str
+    message: str
+
+
+class BatchOut(BaseModel):
+    uploaded: list[ResumeOut]
+    failed: list[BatchFailure]
+    total: int
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
-@router.post("/upload", response_model=ResumeOut, status_code=201)
-async def upload_resume(
-    file: UploadFile = File(...),
-    candidate_label: str = Form("Synthetic Candidate"),
-    user: User = Depends(require_roles("recruiter")),
-    db: Session = Depends(get_db),
-):
+def _label_from_filename(filename: str) -> str:
+    stem = Path(filename).stem
+    cleaned = re.sub(r"[_\-]+", " ", stem).strip()
+    cleaned = re.sub(r"(?i)\b(resume|cv)\b", "", cleaned).strip()
+    return (cleaned.title() or "Synthetic Candidate")[:200]
+
+
+def _payload(resume: Resume) -> dict:
+    return {
+        "id": resume.id,
+        "candidate_id": resume.candidate_id,
+        "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
+        "original_filename": resume.original_filename,
+        "page_count": resume.page_count,
+        "parse_status": resume.parse_status,
+        "injection_flags": resume.injection_flags or [],
+        "sections": resume.sections or [],
+        "links": extract_links(resume.extracted_text),
+        "created_at": resume.created_at,
+    }
+
+
+async def _read_and_store(
+    db: Session, user: User, file: UploadFile, candidate_label: str | None
+) -> Resume:
     filename = os.path.basename(file.filename or "")
     if not filename.lower().endswith(".pdf"):
         raise _error(400, "unsupported_format", "Only .pdf files are supported in the MVP.")
@@ -76,7 +110,8 @@ async def upload_resume(
     stored_path = settings.upload_dir / f"{uuid.uuid4().hex}.pdf"  # never use the user's filename on disk
     stored_path.write_bytes(data)
 
-    candidate = Candidate(display_name=candidate_label.strip()[:200] or "Synthetic Candidate")
+    label = (candidate_label or "").strip() or _label_from_filename(filename)
+    candidate = Candidate(display_name=label[:200])
     resume = Resume(
         candidate=candidate,
         original_filename=filename[:255],
@@ -93,9 +128,52 @@ async def upload_resume(
     db.commit()
     db.refresh(resume)
     audit.record(db, user=user, action="resume.upload", entity_type="resume", entity_id=resume.id,
-                 detail={"page_count": resume.page_count, "injection_flags": len(flags)})
+                 detail={"page_count": resume.page_count, "injection_flags": len(flags),
+                         "filename": filename})
     db.commit()
     return resume
+
+
+@router.post("/upload", response_model=ResumeOut, status_code=201)
+async def upload_resume(
+    file: UploadFile = File(...),
+    candidate_label: str = Form(""),
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    resume = await _read_and_store(db, user, file, candidate_label)
+    return _payload(resume)
+
+
+@router.post("/upload-batch", response_model=BatchOut, status_code=201)
+async def upload_resumes_batch(
+    files: list[UploadFile] = File(...),
+    candidate_label: str = Form(""),
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    """Upload several resumes in one go. One bad file never discards the successful ones."""
+    uploaded: list[dict] = []
+    failed: list[dict] = []
+    for file in files:
+        try:
+            resume = await _read_and_store(db, user, file, candidate_label or None)
+            uploaded.append(_payload(resume))
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {}
+            failed.append({
+                "filename": os.path.basename(file.filename or "unknown"),
+                "code": detail.get("code", "upload_failed"),
+                "message": detail.get("message", "Upload failed."),
+            })
+        except Exception:
+            db.rollback()
+            failed.append({
+                "filename": os.path.basename(file.filename or "unknown"),
+                "code": "upload_failed",
+                "message": "The file could not be processed.",
+            })
+    return {"uploaded": uploaded, "failed": failed, "total": len(files)}
 
 
 @router.get("/{resume_id}", response_model=ResumeOut)
@@ -104,4 +182,4 @@ def get_resume(resume_id: int, user: User = Depends(get_current_user),
     resume = db.get(Resume, resume_id)
     if not resume:
         raise _error(404, "resume_not_found", "Resume not found.")
-    return resume
+    return _payload(resume)

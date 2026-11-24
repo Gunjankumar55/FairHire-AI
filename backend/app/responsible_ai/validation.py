@@ -5,6 +5,7 @@ present in the cited chunk, and unsafe/unsupported phrasing is rejected before a
 """
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from app.responsible_ai.pii import mask_pii
 from app.responsible_ai.protected import _COMPILED as _PROTECTED_PATTERNS
@@ -22,7 +23,73 @@ _NEG = [re.compile(p, re.IGNORECASE) for p in _NEGATIVE_CLAIMS]
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "")).strip().lower()
+    text = (text or "")
+    # Curly quotes/dashes and bullets are formatting, not evidence. Normalise before comparison.
+    text = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"')
+    text = text.replace("\u201d", '"').replace("\u2013", "-").replace("\u2014", "-")
+    text = re.sub(r"[•●▪◦]", " ", text)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9+#.]+", _norm(text))
+
+
+def _segments(text: str) -> list[str]:
+    """Split a quoted passage into sentences/bullets so a quote may span cited chunks."""
+    parts = re.split(r"[•●▪◦\n]+|(?<=[.!?;])\s+", text or "")
+    return [p.strip() for p in parts if len(re.sub(r"\W+", "", p)) >= 8]
+
+
+def _segment_supported(segment: str, chunks: list[str]) -> bool:
+    seg = _norm(segment)
+    if not seg:
+        return True
+    if any(seg in chunk for chunk in chunks):
+        return True
+    seg_tokens = _words(segment)
+    if not seg_tokens:
+        return True
+    for chunk in chunks:
+        chunk_tokens = _words(chunk)
+        if not chunk_tokens:
+            continue
+        matcher = SequenceMatcher(None, seg_tokens, chunk_tokens, autojunk=False)
+        matched = sum(block.size for block in matcher.get_matching_blocks())
+        if matched / len(seg_tokens) >= 0.9:
+            return True
+    return False
+
+
+def _support_matches(support: str, cited: list[dict]) -> bool:
+    """A quote is grounded if every sentence/bullet appears in one of the cited chunks.
+
+    Gemini sometimes joins two quoted bullet points from two cited chunks; requiring the whole
+    concatenation to be one contiguous substring produced false "mismatch" errors. Each segment is
+    still checked against the real chunk text, so fabricated text is still rejected.
+    """
+    chunk_texts = []
+    for hit in cited:
+        raw = hit.get("text", "")
+        chunk_texts.append(_norm(raw))
+        chunk_texts.append(_norm(mask_pii(raw).text))
+    segments = _segments(support)
+    if not segments:
+        return True
+    return all(_segment_supported(segment, chunk_texts) for segment in segments)
+
+
+def inspect_summary(text: str) -> list[str]:
+    """Check the model's free-text conclusion for the same guardrails as an explanation."""
+    problems: list[str] = []
+    if not (text or "").strip():
+        return problems
+    if any(pat.search(text) for pat in _NEG):
+        problems.append("unsupported negative claim")
+    protected = _protected_terms(text)
+    if protected:
+        problems.append(f"protected attribute reference ({', '.join(protected)})")
+    return problems
 
 
 @dataclass
@@ -106,15 +173,9 @@ def validate_assessment(
             if not support.strip():
                 result.flag(cid, "missing_supporting_text",
                             "A supported status must include quoted supporting text.", "error")
-            elif cited:
-                normalized = _norm(support)
-                matched_chunk = any(
-                    normalized in _norm(mask_pii(h["text"]).text) or normalized in _norm(h["text"])
-                    for h in cited
-                )
-                if not matched_chunk:
-                    result.flag(cid, "supporting_text_mismatch",
-                                "Supporting text does not appear in the cited chunk.", "error")
+            elif cited and not _support_matches(support, cited):
+                result.flag(cid, "supporting_text_mismatch",
+                            "Supporting text does not appear in the cited chunk(s).", "error")
 
         text_to_check = f"{support} {a.get('explanation', '')}"
         for pat in _NEG:

@@ -12,9 +12,28 @@ const colors = {
   approved: "green",
   pending: "amber",
   created: "slate",
+  screening: "blue",
+  shortlist: "green",
+  interview: "blue",
+  reject: "red",
+  accept: "green",
+  override: "amber",
+  success: "green",
+  error: "red",
+};
+
+const labels = {
+  awaiting_review: "Awaiting review",
+  manual_review: "Needs attention",
+  shortlist: "Shortlisted",
+  reject: "Rejected",
+  interview: "Interview",
+  completed: "Decision recorded",
+  processing: "Processing",
 };
 
 export default function StatusBadge({ value }) {
   const tone = colors[value] || "slate";
-  return <span className={`badge ${tone}`}>{String(value || "—").replaceAll("_", " ")}</span>;
+  const text = labels[value] || String(value || "—").replaceAll("_", " ");
+  return <span className={`badge ${tone}`}>{text}</span>;
 }

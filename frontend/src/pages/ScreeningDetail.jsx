@@ -1,14 +1,21 @@
-import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
+import ProfileLinks from "../components/ProfileLinks.jsx";
 
 const tabs = [
   ["assessment", "Assessment"],
-  ["evidence", "Evidence Explorer"],
-  ["review", "Human Review"],
-  ["report", "Final Report"],
+  ["evidence", "Evidence & source"],
+  ["review", "Human review"],
+  ["report", "Final report"],
 ];
+
+const statusClass = {
+  "Evidenced": "evidenced",
+  "Partially Evidenced": "partial",
+  "Not Evidenced": "missing",
+};
 
 function Confidence({ value }) {
   const pct = Math.round((value || 0) * 100);
@@ -50,11 +57,19 @@ export default function ScreeningDetail({ user }) {
     api(`/screenings/${id}/report`).then(setReport).catch((e) => setReportError(e.message));
   }, [tab, id, run?.status]);
 
+  const evidenceBlocks = run?.retrieved_evidence || [];
+  const citedIds = useMemo(() => {
+    const map = {};
+    (run?.assessments || []).forEach((a) => { map[a.criterion_id] = new Set(a.evidence_chunk_ids || []); });
+    return map;
+  }, [run]);
+
   if (!run) return <div className="panel empty">{error || "Loading screening run…"}</div>;
 
   const coverage = run.evidence_coverage || {};
   const rec = run.ai_recommendation || {};
   const flags = run.validation?.flags || [];
+  const globalFlags = flags.filter((f) => f.criterion_id == null);
 
   const download = () => {
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
@@ -68,50 +83,58 @@ export default function ScreeningDetail({ user }) {
 
   return (
     <div>
+      <div className="row small" style={{ marginBottom: 10 }}>
+        <Link to={`/jobs/${run.job?.id}`}>← All candidates for {run.job?.title}</Link>
+      </div>
+
       <header className="page-head">
         <div>
-          <h1>{run.candidate_reference} <span className="muted">· screening #{run.id}</span></h1>
-          <p className="muted">{run.job?.title} · criteria v{run.criteria_version} · resume {run.resume_filename} · {run.page_count} page(s)</p>
+          <h1>{run.candidate_label || run.candidate_reference}</h1>
+          <p>
+            {run.candidate_reference} · {run.job?.title} · criteria v{run.criteria_version} ·{" "}
+            {run.resume_filename} · {run.page_count} page(s)
+          </p>
+          <div style={{ marginTop: 8 }}><ProfileLinks links={run.links} /></div>
         </div>
-        <StatusBadge value={run.status} />
+        <div className="row">
+          <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
+        </div>
       </header>
+
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
 
       <div className="summary-grid">
         <div className="panel tight">
-          <div className="stat-label">Evidence Coverage</div>
+          <div className="stat-label">Evidence coverage</div>
           <div className="coverage-value">{coverage.percentage == null ? "—" : `${coverage.percentage}%`}</div>
-          <div className="muted small">Weighted coverage, not a hiring probability.</div>
+          <div className="muted small">Weighted evidence found, not a hiring probability.</div>
         </div>
         <div className="panel tight">
-          <div className="stat-label">AI recommendation</div>
+          <div className="stat-label">AI advisory</div>
           <div className="rec-code">{rec.code || "—"}</div>
-          <div className="muted small">{rec.text}</div>
+          <div className="muted small">{rec.text || "No advisory text."}</div>
+        </div>
+        <div className="panel tight">
+          <div className="stat-label">AI conclusion · advisory only</div>
+          <div style={{ fontSize: 14.5, color: "var(--text-soft)", marginTop: 6 }}>
+            {rec.model_conclusion || <span className="muted">No model conclusion was returned for this run.</span>}
+          </div>
         </div>
         <div className="panel tight">
           <div className="stat-label">Responsible-AI validation</div>
           <div className="coverage-value small-value">{run.validation?.error_count || 0} errors · {run.validation?.warning_count || 0} warnings</div>
           <div className="muted small">{run.validation?.fatal ? "Manual review required" : "Validated before display"}</div>
         </div>
-        <div className="panel tight">
-          <div className="stat-label">Model configuration</div>
-          <div className="muted small">
-            provider: <strong>{run.configuration.llm_provider || "—"}</strong><br />
-            model: {run.configuration.llm_model || "—"}<br />
-            embeddings: {run.configuration.embedding_model}<br />
-            prompt: {run.configuration.prompt_version} · top-k {run.configuration.top_k}
-          </div>
-        </div>
       </div>
 
-      {!!run.privacy && (
-        <div className="panel tight privacy-strip">
-          <span><strong>Privacy:</strong> PII masked — {run.privacy.pii?.entities_masked ?? 0} entities ({run.privacy.pii?.status})</span>
-          <span>Protected categories removed — {Object.keys(run.privacy.protected_attributes?.removed_categories || {}).join(", ") || "none"}</span>
-          <span>Prompt-injection flags — {run.privacy.injection_flags?.length || 0}</span>
-        </div>
-      )}
+      <div className="panel tight privacy-strip">
+        <span><strong>Privacy:</strong> PII masked — {run.privacy?.pii?.entities_masked ?? 0} entities</span>
+        <span>Protected categories removed — {Object.keys(run.privacy?.protected_attributes?.removed_categories || {}).join(", ") || "none"}</span>
+        <span>Prompt-injection flags — {run.privacy?.injection_flags?.length || 0}</span>
+        <span><strong>Model:</strong> {run.configuration.llm_provider} · {run.configuration.llm_model || "—"}</span>
+        <span>Embeddings: {run.configuration.embedding_model} · top-{run.configuration.top_k}</span>
+      </div>
 
       <div className="tabs">
         {tabs.map(([key, label]) => (
@@ -121,72 +144,120 @@ export default function ScreeningDetail({ user }) {
 
       {tab === "assessment" && (
         <section className="panel">
-          <div className="row space-between">
-            <h2>Criterion assessments</h2>
-            <span className="muted small">Statuses are generated only from retrieved resume evidence.</span>
+          <div className="panel-head">
+            <div>
+              <h2>Criterion assessments</h2>
+              <p className="muted small mb-0">
+                Each status comes only from the cited resume chunks. Open “Why?” for the exact quote and source.
+              </p>
+            </div>
           </div>
+
           <div className="assessment-list">
-            {run.assessments.map((a) => (
-              <article className="assessment-card" key={a.id}>
-                <div className="row space-between">
-                  <div>
-                    <h3>{a.criterion_name} <span className={`tag ${a.criterion_type}`}>{a.criterion_type}</span></h3>
-                    <div className="muted small">
-                      {a.evidence_chunk_ids.join(", ") || "No cited chunk"} · pages {a.page_refs.join(", ") || "—"} · sections {a.section_refs.join(", ") || "—"}
+            {run.assessments.map((a) => {
+              const first = a.evidence?.[0];
+              const flagCount = a.validation_flags?.length || 0;
+              return (
+                <article className={`assessment-card ${statusClass[a.status] || ""}`} key={a.id}>
+                  <div className="assessment-head">
+                    <div>
+                      <h3>
+                        {a.criterion_name} <span className={`tag ${a.criterion_type}`}>{a.criterion_type}</span>
+                      </h3>
+                      <div className="source-line">
+                        <span>From: page {a.page_refs?.join(", ") || "—"}</span>
+                        <span>·</span>
+                        <span>{a.section_refs?.join(", ") || "no section"}</span>
+                        <span>·</span>
+                        <span>{a.evidence_chunk_ids?.join(", ") || "no cited chunk"}</span>
+                        {first?.similarity != null && <span>· match {Math.round(first.similarity * 100)}%</span>}
+                      </div>
+                    </div>
+                    <div className="right-stack">
+                      <StatusBadge value={a.status} />
+                      <Confidence value={a.confidence} />
                     </div>
                   </div>
-                  <div className="right-stack">
-                    <StatusBadge value={a.status} />
-                    <Confidence value={a.confidence} />
-                  </div>
-                </div>
-                {a.supporting_text && <blockquote>{a.supporting_text}</blockquote>}
-                <p>{a.explanation}</p>
-                {a.missing_or_uncertain && <div className="muted small">Missing or uncertain evidence — not a negative claim about the candidate.</div>}
-                {!!a.validation_flags?.length && (
-                  <ul className="flag-list">
-                    {a.validation_flags.map((f, i) => <li key={i} className={f.severity}>{f.type}: {f.message}</li>)}
-                  </ul>
-                )}
-              </article>
-            ))}
+
+                  <p className="assessment-explain">{a.explanation}</p>
+
+                  {a.supporting_text && (
+                    <details className="quote">
+                      <summary>Why? See the exact quoted evidence</summary>
+                      <blockquote>{a.supporting_text}</blockquote>
+                      <div className="source-line">
+                        Source: resume page {a.page_refs?.join(", ") || "—"} · section {a.section_refs?.join(", ") || "—"} · chunk {a.evidence_chunk_ids?.join(", ")}
+                      </div>
+                    </details>
+                  )}
+
+                  {a.missing_or_uncertain && a.status !== "Not Evidenced" && (
+                    <div className="muted small" style={{ marginTop: 6 }}>
+                      Partial or uncertain evidence — reviewer attention recommended. This is not a negative claim.
+                    </div>
+                  )}
+                  {a.status === "Not Evidenced" && (
+                    <div className="muted small" style={{ marginTop: 6 }}>
+                      No supporting evidence was retrieved. Recorded as “Not Evidenced”, not as a negative claim about the candidate.
+                    </div>
+                  )}
+
+                  {!!flagCount && (
+                    <details className="reviewer-note">
+                      <summary>{flagCount} validation note{flagCount === 1 ? "" : "s"}</summary>
+                      <ul className="flag-list">
+                        {a.validation_flags.map((f, i) => (
+                          <li key={i} className={f.severity}>{f.type}: {f.message}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </article>
+              );
+            })}
           </div>
 
           {!!coverage.contributions?.length && (
             <div className="coverage-block">
-              <h3>Transparent coverage</h3>
+              <h3>How coverage was calculated</h3>
               <p className="muted small">{coverage.formula}</p>
-              <table>
-                <thead><tr><th>Criterion</th><th>Type</th><th>Status</th><th>Weight</th><th>Contribution</th></tr></thead>
-                <tbody>
-                  {coverage.contributions.map((c) => (
-                    <tr key={c.criterion_id}>
-                      <td>{c.criterion}</td><td>{c.type}</td><td>{c.status}</td>
-                      <td>{c.weight}</td><td>{c.weighted_contribution}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Criterion</th><th>Type</th><th>Status</th><th>Weight</th><th>Contribution</th></tr></thead>
+                  <tbody>
+                    {coverage.contributions.map((c) => (
+                      <tr key={c.criterion_id}>
+                        <td>{c.criterion}</td><td>{c.type}</td><td><StatusBadge value={c.status} /></td>
+                        <td>{c.weight}</td><td>{c.weighted_contribution}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               <p className="muted small">{coverage.disclaimer}</p>
             </div>
           )}
 
           {!!flags.length && (
-            <div className="coverage-block">
-              <h3>Validation flags</h3>
+            <details className="coverage-block" style={{ marginTop: 18 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 650 }}>All validation flags ({flags.length})</summary>
               <ul className="flag-list">
                 {flags.map((f, i) => <li key={i} className={f.severity}>{f.type}: {f.message}</li>)}
               </ul>
-            </div>
+            </details>
           )}
         </section>
       )}
 
       {tab === "evidence" && (
         <section className="panel">
-          <h2>Evidence Explorer</h2>
-          <p className="muted">Top-3 retrieved chunks per criterion, with the retrieval query, chunk id, similarity and page. Supporting text is quoted exactly; nothing is fabricated.</p>
-          {(run.retrieved_evidence || []).map((block) => (
+          <h2>Evidence &amp; source</h2>
+          <p className="muted">
+            For every criterion the resume was searched and the top {run.configuration.top_k} chunks were kept.
+            This is the exact source behind each status — chunk id, page, section and similarity.
+          </p>
+          {!evidenceBlocks.length && <div className="empty">No retrieval evidence is stored for this run.</div>}
+          {evidenceBlocks.map((block) => (
             <details className="evidence-block" key={block.criterion_id} open>
               <summary>
                 <strong>{block.criterion}</strong>
@@ -197,7 +268,12 @@ export default function ScreeningDetail({ user }) {
                 {block.evidence.map((hit) => (
                   <article className="hit" key={hit.chunk_uid}>
                     <div className="row space-between">
-                      <span className="chunk-id">{hit.chunk_uid}</span>
+                      <span className="chunk-id">
+                        {hit.chunk_uid}
+                        {citedIds[block.criterion_id]?.has(hit.chunk_uid) && (
+                          <span className="badge green" style={{ marginLeft: 8 }}>cited in assessment</span>
+                        )}
+                      </span>
                       <span className="muted small">page {hit.page} · {hit.section} · similarity {hit.similarity}</span>
                     </div>
                     <p className="hit-text">{hit.text}</p>
@@ -215,21 +291,22 @@ export default function ScreeningDetail({ user }) {
           <h2>Human review</h2>
           <div className="review-banner">
             <div>
-              <div className="stat-label">AI recommendation — decision support only</div>
+              <div className="stat-label">AI advisory — decision support only</div>
               <strong>{rec.code}</strong>
-              <p>{rec.text}</p>
-              <p className="muted small">{rec.disclaimer}</p>
+              <p style={{ margin: "6px 0" }}>{rec.text}</p>
+              {rec.model_conclusion && <p className="muted small">Model conclusion: {rec.model_conclusion}</p>}
+              <p className="muted small mb-0">{rec.disclaimer}</p>
             </div>
-            <StatusBadge value={run.status} />
+            <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
           </div>
 
           {run.human_decision ? (
             <div className="decision-box">
-              <h3>Final human decision: {run.human_decision.final_decision}</h3>
-              {run.human_decision.is_override && <div className="override-chip">Reviewer override</div>}
+              <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
+              {run.human_decision.is_override && <div className="override-chip">Reviewer override · original advisory preserved</div>}
               <dl className="facts">
-                <div><dt>Action</dt><dd>{run.human_decision.action}</dd></div>
-                <div><dt>Original AI recommendation</dt><dd>{run.human_decision.original_recommendation}</dd></div>
+                <div><dt>Decision basis</dt><dd>{run.human_decision.action}</dd></div>
+                <div><dt>Original AI advisory</dt><dd>{run.human_decision.original_recommendation}</dd></div>
                 <div><dt>Reviewer</dt><dd>user #{run.human_decision.reviewer_id}</dd></div>
                 <div><dt>Recorded</dt><dd>{run.human_decision.created_at ? new Date(run.human_decision.created_at).toLocaleString() : "—"}</dd></div>
               </dl>
@@ -238,18 +315,21 @@ export default function ScreeningDetail({ user }) {
           ) : run.status !== "awaiting_review" ? (
             <div className="empty">This run is not awaiting a human decision (status: {run.status}).</div>
           ) : user?.role !== "reviewer" ? (
-            <div className="empty">Only an authorised reviewer can record the final decision. You are signed in as {user?.role}.</div>
+            <div className="empty">
+              Only an authorised reviewer can record the final decision. You are signed in as{" "}
+              {user?.role?.replace("_", " ")}. You can still inspect every cited source.
+            </div>
           ) : (
             <div className="stack review-form">
               <div className="grid-2">
-                <label>Action
+                <label>Decision basis
                   <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
-                    <option value="accept">Accept recommendation</option>
-                    <option value="override">Override recommendation</option>
+                    <option value="accept">Accept the AI advisory</option>
+                    <option value="override">Override the AI advisory</option>
                   </select>
                 </label>
                 <label>Final decision
-                  <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })} disabled={review.action === "request_reanalysis"}>
+                  <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                     <option value="shortlist">Shortlist</option>
                     <option value="interview">Interview</option>
                     <option value="reject">Reject</option>
@@ -257,9 +337,19 @@ export default function ScreeningDetail({ user }) {
                 </label>
               </div>
               <label>Mandatory rationale
-                <textarea rows={4} value={review.rationale} onChange={(e) => setReview({ ...review, rationale: e.target.value })} placeholder="Explain which evidence you inspected and why you reached this decision." />
+                <textarea
+                  rows={4}
+                  value={review.rationale}
+                  onChange={(e) => setReview({ ...review, rationale: e.target.value })}
+                  placeholder="Which cited evidence did you inspect? Why is this the right decision?"
+                />
               </label>
-              {review.action === "override" && <div className="alert warn">You are overriding the AI recommendation. The original recommendation is preserved and the override is visible in the report.</div>}
+              {review.action === "override" && (
+                <div className="alert warn">
+                  You are overriding the AI advisory. The original advisory is preserved and the override
+                  is visible in the report and audit trail.
+                </div>
+              )}
               <div className="row">
                 <button className="btn" disabled={busy || !review.rationale.trim()} onClick={() => submitReview(review.action)}>
                   Record final decision
@@ -268,7 +358,10 @@ export default function ScreeningDetail({ user }) {
                   Request re-analysis ({run.reanalysis_count}/2)
                 </button>
               </div>
-              <p className="muted small">The workflow is paused by a real LangGraph interrupt and persists in SQLite. Your identity comes from the validated token, not from this form.</p>
+              <p className="muted small mb-0">
+                The workflow is paused by a real LangGraph interrupt and persisted in SQLite. Your identity
+                comes from the validated token, not from this form. No report exists until you decide.
+              </p>
             </div>
           )}
         </section>
@@ -276,49 +369,96 @@ export default function ScreeningDetail({ user }) {
 
       {tab === "report" && (
         <section className="panel">
-          <div className="row space-between">
+          <div className="panel-head">
             <h2>Final report</h2>
-            {report && <button className="btn ghost small" onClick={download}>Download JSON</button>}
+            {report && (
+              <div className="report-actions">
+                <button className="btn ghost small" onClick={() => window.print()}>Print / save PDF</button>
+                <button className="btn ghost small" onClick={download}>Download JSON</button>
+              </div>
+            )}
           </div>
           {reportError && <div className="alert warn">{reportError}</div>}
           {!report && !reportError && <div className="empty">Loading report…</div>}
           {report && (
             <div className="report">
               <div className="report-head">
-                <div><span className="stat-label">Candidate</span><strong>{report.candidate_reference}</strong></div>
+                <div><span className="stat-label">Candidate</span><strong>{run.candidate_label || report.candidate_reference}</strong></div>
                 <div><span className="stat-label">Job</span><strong>{report.job?.title}</strong></div>
                 <div><span className="stat-label">Criteria version</span><strong>v{report.criteria_version}</strong></div>
                 <div><span className="stat-label">Coverage</span><strong>{report.evidence_coverage?.percentage}%</strong></div>
+                <div><span className="stat-label">Final decision</span><strong><StatusBadge value={report.human_decision.final_decision} /></strong></div>
               </div>
+
               <div className="decision-box">
-                <h3>Human decision: {report.human_decision.final_decision}</h3>
-                {report.override && <div className="override-chip">Reviewer override · original recommendation preserved</div>}
+                <h3>Decision record</h3>
+                {report.override && <div className="override-chip">Reviewer override · original AI advisory preserved</div>}
                 <p><strong>Rationale:</strong> {report.human_decision.rationale}</p>
-                <p className="muted small">Reviewer: {report.reviewer?.name} ({report.reviewer?.role}) · {new Date(report.human_decision.recorded_at).toLocaleString()}</p>
-                <p className="muted small">Original AI recommendation: {report.ai_recommendation?.code} — {report.ai_recommendation?.text}</p>
+                <p className="muted small">
+                  Reviewer: {report.reviewer?.name} ({report.reviewer?.role}) ·{" "}
+                  {new Date(report.human_decision.recorded_at).toLocaleString()}
+                </p>
+                <p className="muted small mb-0">
+                  Original AI advisory: {report.ai_recommendation?.code} — {report.ai_recommendation?.text}
+                </p>
               </div>
-              <h3>Criterion results</h3>
-              <table>
-                <thead><tr><th>Criterion</th><th>Status</th><th>Evidence</th><th>Confidence</th><th>Explanation</th></tr></thead>
-                <tbody>
-                  {report.assessments.map((a) => (
-                    <tr key={a.criterion_id}>
-                      <td>{a.criterion_id}</td><td>{a.status}</td>
-                      <td>{a.evidence_chunk_ids.join(", ") || "—"}</td>
-                      <td>{Math.round((a.confidence || 0) * 100)}%</td>
-                      <td>{a.explanation}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <h3>Configuration</h3>
-              <pre>{JSON.stringify(report.configuration, null, 2)}</pre>
-              <h3>Audit timeline</h3>
-              <ol className="timeline">
-                {(report.audit_timeline || []).map((e, i) => (
-                  <li key={i}><span className="muted small">{e.at ? new Date(e.at).toLocaleString() : ""}</span> <strong>{e.action}</strong> <span className="muted small">({e.actor_role})</span></li>
+
+              <h3>Evidence behind each criterion</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Criterion</th><th>Status</th><th>Source</th><th>Quoted evidence</th><th>Explanation</th></tr></thead>
+                  <tbody>
+                    {report.assessments.map((a) => {
+                      const live = run.assessments.find((x) => x.criterion_id === a.criterion_id);
+                      return (
+                        <tr key={a.criterion_id}>
+                          <td>{live?.criterion_name || `Criterion ${a.criterion_id}`}</td>
+                          <td><StatusBadge value={a.status} /></td>
+                          <td className="small">
+                            p.{a.page_refs?.join(", ") || "—"}<br />
+                            <span className="muted">{a.evidence_chunk_ids?.join(", ") || "no chunk"}</span>
+                          </td>
+                          <td className="small">{a.supporting_text || <span className="muted">No supporting quote</span>}</td>
+                          <td className="small">{a.explanation}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <details className="coverage-block">
+                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Evidence trace (retrieval queries and chunks)</summary>
+                {report.retrieved_evidence?.map((block) => (
+                  <div key={block.criterion_id} style={{ marginTop: 12 }}>
+                    <strong>{block.criterion}</strong> <span className="muted small">query: “{block.query}”</span>
+                    <ul className="small">
+                      {block.evidence.map((h) => (
+                        <li key={h.chunk_uid}>
+                          <span className="chunk-id">{h.chunk_uid}</span> · page {h.page} · {h.section} · similarity {h.similarity}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ol>
+              </details>
+
+              <div className="coverage-block">
+                <h3>Audit timeline</h3>
+                <ol className="timeline">
+                  {(report.audit_timeline || []).map((e, i) => (
+                    <li key={i}>
+                      <span className="muted small">{e.at ? new Date(e.at).toLocaleString() : ""}</span>{" "}
+                      <strong>{e.action}</strong> <span className="muted small">({e.actor_role})</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <details className="coverage-block">
+                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Run configuration</summary>
+                <pre>{JSON.stringify(report.configuration, null, 2)}</pre>
+              </details>
             </div>
           )}
         </section>

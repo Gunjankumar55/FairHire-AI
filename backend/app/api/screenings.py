@@ -4,6 +4,7 @@ The LangGraph interrupt is real: `POST /screenings` runs until the human_review 
 `POST /screenings/{id}/review` resumes the same persisted thread with Command(resume=...).
 """
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,14 +15,50 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import (Assessment, AuditEvent, Criterion, HumanDecision, Job, Resume,
-                                 ScreeningRun, User)
+from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HumanDecision, Job,
+                                 Resume, ScreeningRun, User)
 from app.graph.workflow import build_workflow
 from app.services import audit
+from app.services.links import extract_links
 
 router = APIRouter(tags=["screenings"])
 
 DECISIONS = {"shortlist", "reject", "interview"}
+
+STAGES = [
+    ("screening", "Screening"),
+    ("awaiting_review", "Awaiting review"),
+    ("manual_review", "Needs attention"),
+    ("shortlist", "Shortlisted"),
+    ("interview", "Interview"),
+    ("reject", "Rejected"),
+]
+STAGE_LABELS = dict(STAGES)
+ALL_ROLES = ["recruiter", "hiring_manager", "reviewer"]
+
+
+def _stage(run: ScreeningRun) -> str:
+    if run.status in ("created", "processing"):
+        return "screening"
+    if run.status == "awaiting_review":
+        return "awaiting_review"
+    if run.status in ("manual_review", "failed"):
+        return "manual_review"
+    if run.decision:
+        return run.decision.final_decision if run.decision.final_decision in ("shortlist", "interview", "reject") else "awaiting_review"
+    return "awaiting_review"
+
+
+def _audit_visible_to(action: str) -> list[str]:
+    """Role-scoped audit visibility.
+
+    Final-decision events are visible to the reviewer and the hiring manager only. Operational
+    events (job creation, approvals, uploads, workflow runs) remain visible to everyone.
+    """
+    if action.startswith(("screening.human_decision", "screening.accept", "screening.override",
+                          "screening.review", "screening.reanalysis")):
+        return ["reviewer", "hiring_manager"]
+    return ALL_ROLES
 
 
 class ScreeningIn(BaseModel):
@@ -109,6 +146,7 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
 def _run_detail(run: ScreeningRun, db: Session) -> dict:
     job = db.get(Job, run.job_id)
     resume = db.get(Resume, run.resume_id)
+    candidate = db.get(Candidate, resume.candidate_id) if resume else None
     candidate_ref = f"CAND-{resume.candidate_id:03d}" if resume else "CAND-???"
     decision = run.decision
     evidence = _evidence_index(run)
@@ -139,6 +177,8 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
                 "approval_status": job.approval_status} if job else None,
         "criteria_version": run.criteria_version,
         "candidate_reference": candidate_ref,
+        "candidate_label": candidate.display_name if candidate else None,
+        "links": extract_links(resume.extracted_text) if resume else [],
         "resume_id": run.resume_id,
         "resume_filename": resume.original_filename if resume else None,
         "page_count": resume.page_count if resume else None,
@@ -252,13 +292,18 @@ def list_screenings(user: User = Depends(get_current_user), db: Session = Depend
     for run in rows:
         job = db.get(Job, run.job_id)
         resume = db.get(Resume, run.resume_id)
+        candidate = db.get(Candidate, resume.candidate_id) if resume else None
         out.append({
             "id": run.id,
             "status": run.status,
+            "stage": _stage(run),
+            "stage_label": STAGE_LABELS.get(_stage(run), run.status),
             "job_id": run.job_id,
             "job_title": job.title if job else None,
             "resume_id": run.resume_id,
             "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
+            "candidate_label": candidate.display_name if candidate else None,
+            "links": extract_links(resume.extracted_text) if resume else [],
             "resume_filename": resume.original_filename if resume else None,
             "criteria_version": run.criteria_version,
             "evidence_coverage": run.evidence_coverage,
@@ -355,15 +400,95 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
     return run.report
 
 
+@router.get("/jobs/{job_id}/pipeline")
+def job_pipeline(job_id: int, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """One job, every candidate, current stage and recorded human decision. Visible to all roles."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    runs = (db.query(ScreeningRun).filter(ScreeningRun.job_id == job.id)
+            .order_by(ScreeningRun.created_at.desc()).all())
+    candidates = []
+    for run in runs:
+        resume = db.get(Resume, run.resume_id)
+        candidate = db.get(Candidate, resume.candidate_id) if resume else None
+        decision = run.decision
+        reviewer = db.get(User, decision.reviewer_id) if decision else None
+        stage = _stage(run)
+        candidates.append({
+            "screening_id": run.id,
+            "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
+            "candidate_label": candidate.display_name if candidate else None,
+            "resume_filename": resume.original_filename if resume else None,
+            "resume_id": run.resume_id,
+            "links": extract_links(resume.extracted_text) if resume else [],
+            "status": run.status,
+            "stage": stage,
+            "stage_label": STAGE_LABELS.get(stage, run.status),
+            "evidence_coverage": run.evidence_coverage,
+            "validation_flags": len((run.validation or {}).get("flags", [])),
+            "validation_fatal": bool((run.validation or {}).get("fatal")),
+            "decision": decision.final_decision if decision else None,
+            "decision_action": decision.action if decision else None,
+            "decision_rationale": decision.rationale if decision else None,
+            "reviewer_name": reviewer.name if reviewer else None,
+            "reanalysis_count": run.reanalysis_count,
+            "report_available": run.report is not None,
+            "created_at": run.created_at.isoformat() if run.created_at else None,
+        })
+    counts = Counter(c["stage"] for c in candidates)
+    return {
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "description": job.description,
+            "version": job.version,
+            "approval_status": job.approval_status,
+            "approved_at": job.approved_at.isoformat() if job.approved_at else None,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+        },
+        "criteria": [
+            {"id": c.id, "name": c.name, "type": c.type, "weight": c.weight,
+             "description": c.description}
+            for c in job.criteria
+        ],
+        "stages": [{"key": key, "label": label} for key, label in STAGES],
+        "counts": {key: counts.get(key, 0) for key, _ in STAGES},
+        "total_candidates": len(candidates),
+        "candidates": candidates,
+    }
+
+
 @router.get("/audit-logs")
 def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(300).all()
-    return [{
-        "id": e.id, "actor_id": e.actor_id, "actor_role": e.actor_role, "action": e.action,
-        "entity_type": e.entity_type, "entity_id": e.entity_id, "outcome": e.outcome,
-        "correlation_id": e.correlation_id, "detail": e.detail,
-        "created_at": e.created_at.isoformat() if e.created_at else None,
-    } for e in rows]
+    rows = (db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(400).all())
+    actor_ids = {e.actor_id for e in rows if e.actor_id}
+    actors = {}
+    if actor_ids:
+        for u in db.query(User).filter(User.id.in_(actor_ids)).all():
+            actors[u.id] = u
+    out = []
+    for e in rows:
+        visible_to = _audit_visible_to(e.action)
+        if user.role not in visible_to:
+            continue
+        actor = actors.get(e.actor_id)
+        out.append({
+            "id": e.id,
+            "actor_id": e.actor_id,
+            "actor_name": actor.name if actor else ("System" if not e.actor_id else None),
+            "actor_role": e.actor_role,
+            "action": e.action,
+            "entity_type": e.entity_type,
+            "entity_id": e.entity_id,
+            "outcome": e.outcome,
+            "correlation_id": e.correlation_id,
+            "detail": e.detail,
+            "visible_to": visible_to,
+            "created_at": e.created_at.isoformat() if e.created_at else None,
+        })
+    return out
 
 
 @router.get("/dashboard")

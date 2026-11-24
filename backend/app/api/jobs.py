@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import Criterion, Job, User
+from app.database.models import (Assessment, Criterion, HumanDecision, Job, ScreeningRun,
+                                 User)
 from app.responsible_ai.criteria_policy import review_criteria
 from app.services import audit
 
@@ -147,6 +148,41 @@ def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = D
     if not job:
         raise _err(404, "job_not_found", "Job not found.")
     return job
+
+
+@router.delete("/{job_id}", status_code=204)
+def delete_job(
+    job_id: int,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    """Delete a job and its screening history. Resumes stay in the candidate library.
+
+    This is intentionally a hard delete so a demo environment can be cleaned up. The audit event is
+    kept (append-only) and records the title, version and number of deleted screening runs.
+    """
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    runs = db.query(ScreeningRun).filter(ScreeningRun.job_id == job.id).all()
+    run_ids = [r.id for r in runs]
+    if run_ids:
+        db.query(Assessment).filter(Assessment.screening_run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(HumanDecision).filter(HumanDecision.screening_run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(ScreeningRun).filter(ScreeningRun.id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+    title, version = job.title, job.version
+    db.query(Criterion).filter(Criterion.job_id == job.id).delete(synchronize_session=False)
+    db.delete(job)
+    audit.record(db, user=user, action="job.delete", entity_type="job", entity_id=job_id,
+                 detail={"title": title, "version": version, "deleted_runs": len(run_ids)})
+    db.commit()
+    return None
 
 
 @router.post("/{job_id}/approve", response_model=JobOut)

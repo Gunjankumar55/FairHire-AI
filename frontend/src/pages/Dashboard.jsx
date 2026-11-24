@@ -1,87 +1,161 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
-
-const cards = [
-  ["active_jobs", "Active jobs"],
-  ["approved_jobs", "Approved jobs"],
-  ["resumes_uploaded", "Resumes uploaded"],
-  ["awaiting_review", "Awaiting review"],
-  ["manual_review", "Manual-review cases"],
-  ["completed", "Completed decisions"],
-];
+import StatusBadge from "../components/StatusBadge.jsx";
 
 export default function Dashboard({ user }) {
   const [stats, setStats] = useState(null);
   const [screenings, setScreenings] = useState([]);
+  const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    Promise.all([api("/dashboard"), api("/screenings")])
-      .then(([s, rows]) => {
+    Promise.all([api("/dashboard"), api("/screenings"), api("/jobs")])
+      .then(([s, rows, jobRows]) => {
         setStats(s);
-        setScreenings(rows.slice(0, 6));
+        setScreenings(rows);
+        setJobs(jobRows);
       })
       .catch((e) => setError(e.message));
   }, []);
+
+  const awaiting = screenings.filter((s) => s.stage === "awaiting_review");
+  const byJob = (jobId) => screenings.filter((s) => s.job_id === jobId);
+  const recent = screenings.slice(0, 6);
+  const firstName = (user?.name || "there").split(" ")[0];
 
   return (
     <div>
       <header className="page-head">
         <div>
-          <h1>Dashboard</h1>
-          <p className="muted">
-            Live values from the database. Signed in as {user?.name} ({user?.role.replace("_", " ")}).
+          <h1>Good to see you, {firstName}</h1>
+          <p>
+            A calm view of every open role, candidate and decision. The AI prepares evidence;
+            your team makes the call.
           </p>
         </div>
-        <Link className="btn" to="/candidates">New screening</Link>
+        <div className="row">
+          <Link className="btn ghost" to="/how-it-works">How it works</Link>
+          <Link className="btn" to="/candidates">Upload resumes</Link>
+        </div>
       </header>
+
       {error && <div className="alert error">{error}</div>}
+
       <div className="stat-grid">
-        {cards.map(([key, label]) => (
-          <div className="stat-card" key={key}>
-            <div className="stat-value">{stats ? stats[key] : "—"}</div>
-            <div className="stat-label">{label}</div>
-          </div>
-        ))}
+        <div className="stat-card">
+          <div className="stat-value">{stats ? stats.active_jobs : "—"}</div>
+          <div className="stat-label">Open jobs</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-value">{stats ? stats.resumes_uploaded : "—"}</div>
+          <div className="stat-label">Candidates screened</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-value">{stats ? stats.awaiting_review : "—"}</div>
+          <div className="stat-label">Awaiting human review</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-value">{stats ? stats.human_decisions : "—"}</div>
+          <div className="stat-label">Human decisions recorded</div>
+        </div>
       </div>
+
+      {!!awaiting.length && (
+        <div className="alert info">
+          <strong>{awaiting.length} candidate{awaiting.length === 1 ? "" : "s"} need a human decision.</strong>{" "}
+          {user?.role === "reviewer"
+            ? "Open a candidate to inspect the cited evidence and record the final decision."
+            : "A reviewer will record the decision; you can still inspect every cited source."}{" "}
+          <Link to="/screening">View screening runs →</Link>
+        </div>
+      )}
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Jobs at a glance</h2>
+            <p className="muted small mb-0">Each job has its own pipeline with every candidate and decision.</p>
+          </div>
+          <Link to="/jobs" className="link">All jobs →</Link>
+        </div>
+        {!jobs.length && (
+          <div className="empty">
+            No jobs yet. <Link to="/jobs">Create the first job</Link> and ask a hiring manager to approve its criteria.
+          </div>
+        )}
+        <div className="job-grid">
+          {jobs.slice(0, 4).map((job) => {
+            const runs = byJob(job.id);
+            const pending = runs.filter((r) => r.stage === "awaiting_review").length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "reject"].includes(r.stage)).length;
+            return (
+              <article className="job-card" key={job.id}>
+                <div className="row space-between">
+                  <h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3>
+                  <StatusBadge value={job.approval_status} />
+                </div>
+                <div className="job-meta">Criteria v{job.version} · {job.criteria.length} criteria</div>
+                <div className="row small">
+                  <span className="pill">{runs.length} candidate{runs.length === 1 ? "" : "s"}</span>
+                  <span className="pill">{pending} awaiting review</span>
+                  <span className="pill">{decided} decided</span>
+                </div>
+                <div className="job-actions">
+                  <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
+                  <Link className="btn ghost small" to={`/candidates?job=${job.id}`}>Add candidates</Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
       <section className="panel">
         <div className="panel-head">
           <h2>Recent screening runs</h2>
-          <Link to="/screening" className="link">View all</Link>
+          <Link to="/screening" className="link">View all →</Link>
         </div>
-        {!screenings.length && <div className="empty">No screening runs yet. Create an approved job, upload a resume and start a run.</div>}
-        {!!screenings.length && (
-          <table>
-            <thead>
-              <tr><th>Candidate</th><th>Job</th><th>Status</th><th>Coverage</th><th>Decision</th></tr>
-            </thead>
-            <tbody>
-              {screenings.map((s) => (
-                <tr key={s.id}>
-                  <td><Link to={`/screening/${s.id}`}>{s.candidate_reference}</Link></td>
-                  <td>{s.job_title}</td>
-                  <td>{s.status.replaceAll("_", " ")}</td>
-                  <td>{s.evidence_coverage == null ? "—" : `${s.evidence_coverage}%`}</td>
-                  <td>{s.decision || "Pending human review"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {!recent.length && (
+          <div className="empty">
+            No screening runs yet. Upload a resume against an approved job to start.
+          </div>
+        )}
+        {!!recent.length && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Candidate</th><th>Job</th><th>Stage</th><th>Evidence</th><th>Decision</th></tr>
+              </thead>
+              <tbody>
+                {recent.map((s) => (
+                  <tr key={s.id}>
+                    <td>
+                      <Link to={`/screening/${s.id}`}>{s.candidate_label || s.candidate_reference}</Link>
+                      <div className="muted small">{s.candidate_reference}</div>
+                    </td>
+                    <td>{s.job_title}</td>
+                    <td><StatusBadge value={s.stage} /></td>
+                    <td>{s.evidence_coverage == null ? "—" : `${s.evidence_coverage}%`}</td>
+                    <td>{s.decision ? <StatusBadge value={s.decision} /> : <span className="muted small">Pending</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
       <section className="panel callout">
-        <h2>Responsible workflow</h2>
+        <h2>How a decision is made</h2>
         <div className="flow">
           <span>Resume intake</span><i>→</i><span>Chunk + embed</span><i>→</i><span>Top-3 retrieval</span>
-          <i>→</i><span>Grounded assessment</span><i>→</i><span>Responsible-AI validation</span>
-          <i>→</i><span className="flow-accent">Human review pause</span><i>→</i><span>Report</span>
+          <i>→</i><span>Grounded assessment</span><i>→</i><span>Responsible-AI checks</span>
+          <i>→</i><span className="flow-accent">Human review pause</span><i>→</i><span>Report + audit trail</span>
         </div>
-        <p className="muted small">
-          The AI never shortlists, rejects or hires. Only a reviewer can record a final decision,
-          and a report cannot exist without that decision and a rationale.
+        <p className="muted small mb-0">
+          A report cannot exist until a reviewer records a decision and a rationale. Missing evidence is
+          shown as “Not Evidenced”, never as a negative claim about the candidate.
         </p>
       </section>
     </div>

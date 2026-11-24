@@ -3,17 +3,17 @@ import { NavLink } from "react-router-dom";
 
 const links = [
   { to: "/", label: "Dashboard", end: true },
-  { to: "/jobs", label: "Jobs & Criteria" },
-  { to: "/candidates", label: "Candidate Intake" },
-  { to: "/screening", label: "Screening" },
-  { to: "/evaluation", label: "Evaluation Lab" },
-  { to: "/fairness", label: "Fairness Lab" },
-  { to: "/audit", label: "Audit Logs" },
+  { to: "/jobs", label: "Jobs & criteria" },
+  { to: "/candidates", label: "Candidates" },
+  { to: "/screening", label: "Screening runs" },
+  { to: "/how-it-works", label: "How it works" },
+  { to: "/evaluation", label: "Evaluation" },
+  { to: "/audit", label: "Audit logs" },
 ];
 
 const roleLabel = {
   recruiter: "Recruiter",
-  hiring_manager: "Hiring Manager",
+  hiring_manager: "Hiring manager",
   reviewer: "Reviewer",
 };
 
@@ -28,15 +28,17 @@ export default function Layout({ user, onLogout, children }) {
             <div className="brand-tag">Evidence-first screening</div>
           </div>
         </div>
+        <div className="nav-section">Workspace</div>
         <nav>
           {links.map((l) => (
             <NavLink key={l.to} to={l.to} end={l.end} className="nav-link">
+              <span className="nav-dot" />
               {l.label}
             </NavLink>
           ))}
         </nav>
         <div className="sidebar-footer">
-          <div className="demo-chip">Demo environment</div>
+          <div className="demo-chip">Demo environment · synthetic data</div>
           <div className="user-card">
             <div className="avatar">{(user?.name || "?").slice(0, 1)}</div>
             <div>
@@ -52,9 +54,9 @@ export default function Layout({ user, onLogout, children }) {
       <main className="main">
         <div className="topbar">
           <span className="topbar-note">
-            Decision support only · a human reviewer records every final decision
+            AI assists. A human reviewer records every shortlist, interview or reject decision.
           </span>
-          <span className={`role-pill role-${user?.role}`}>{roleLabel[user?.role]}</span>
+          <span className={`role-pill role-${user?.role}`}>{roleLabel[user?.role] || user?.role}</span>
         </div>
         {children}
       </main>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 
@@ -6,6 +7,7 @@ const blankCriterion = () => ({ name: "", type: "mandatory", description: "", we
 
 export default function Jobs({ user }) {
   const [jobs, setJobs] = useState([]);
+  const [screenings, setScreenings] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,7 +26,10 @@ export default function Jobs({ user }) {
     ],
   });
 
-  const load = () => api("/jobs").then(setJobs).catch((e) => setError(e.message));
+  const load = () =>
+    Promise.all([api("/jobs"), api("/screenings")])
+      .then(([jobRows, runRows]) => { setJobs(jobRows); setScreenings(runRows); })
+      .catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
   const setCriterion = (index, key, value) => {
@@ -43,7 +48,7 @@ export default function Jobs({ user }) {
       setNotice(
         created.criteria_warnings?.length
           ? `Job #${created.id} created with ${created.criteria_warnings.length} policy warning(s). A hiring manager must approve it.`
-          : `Job #${created.id} created. A hiring manager must approve it before screening.`
+          : `Job #${created.id} created. A hiring manager must approve the criteria before screening.`
       );
       setForm((f) => ({ ...f, title: "", description: "", responsibilities: "", required_skills: "", preferred_skills: "" }));
       load();
@@ -56,108 +61,167 @@ export default function Jobs({ user }) {
   };
 
   const approve = async (id) => {
-    setError("");
+    setError(""); setNotice("");
     try {
       await api(`/jobs/${id}/approve`, { method: "POST" });
-      setNotice(`Job #${id} criteria approved.`);
+      setNotice(`Criteria for job #${id} approved. Screening can now start.`);
       load();
     } catch (e) { setError(e.message); }
   };
+
+  const remove = async (job) => {
+    const count = screenings.filter((s) => s.job_id === job.id).length;
+    const warning = count
+      ? `Delete "${job.title}"?\n\nThis also deletes ${count} screening run(s), their evidence and decisions. Resumes stay in the candidate library. This cannot be undone.`
+      : `Delete "${job.title}"? This cannot be undone.`;
+    if (!window.confirm(warning)) return;
+    setError(""); setNotice("");
+    try {
+      await api(`/jobs/${job.id}`, { method: "DELETE" });
+      setNotice(`Job "${job.title}" deleted.`);
+      load();
+    } catch (e) { setError(e.message); }
+  };
+
+  const runsFor = (jobId) => screenings.filter((s) => s.job_id === jobId);
 
   return (
     <div>
       <header className="page-head">
         <div>
-          <h1>Jobs &amp; Criteria</h1>
-          <p className="muted">A recruiter creates 3–5 measurable criteria; a hiring manager approves them.</p>
+          <h1>Jobs &amp; criteria</h1>
+          <p>
+            A recruiter writes 3–5 measurable criteria; a hiring manager approves them. Approved
+            criteria are frozen into a version for every screening run.
+          </p>
         </div>
+        <Link className="btn ghost" to="/candidates">Upload resumes</Link>
       </header>
+
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
 
-      <div className="two-col">
-        <section className="panel">
-          <h2>Create a job</h2>
-          <form onSubmit={submit} className="stack">
-            <label>Job title<input required minLength={3} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Junior Python Backend Developer" /></label>
-            <label>Job description<textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-            <label>Responsibilities<textarea rows={2} value={form.responsibilities} onChange={(e) => setForm({ ...form, responsibilities: e.target.value })} /></label>
-            <div className="grid-2">
-              <label>Required skills<input value={form.required_skills} onChange={(e) => setForm({ ...form, required_skills: e.target.value })} placeholder="Python, SQL, Git" /></label>
-              <label>Preferred skills<input value={form.preferred_skills} onChange={(e) => setForm({ ...form, preferred_skills: e.target.value })} placeholder="FastAPI, Docker" /></label>
-            </div>
-            <div className="grid-2">
-              <label>Experience requirements<input value={form.experience_requirements} onChange={(e) => setForm({ ...form, experience_requirements: e.target.value })} placeholder="Optional, job-related only" /></label>
-              <label>Certifications<input value={form.certifications} onChange={(e) => setForm({ ...form, certifications: e.target.value })} placeholder="Optional" /></label>
-            </div>
-
-            <div className="section-title">Screening criteria <span className="muted small">(3–5)</span></div>
-            {form.criteria.map((c, i) => (
-              <div className="criterion-editor" key={i}>
-                <input required minLength={2} value={c.name} placeholder="Criterion name" onChange={(e) => setCriterion(i, "name", e.target.value)} />
-                <select value={c.type} onChange={(e) => setCriterion(i, "type", e.target.value)}>
-                  <option value="mandatory">mandatory</option>
-                  <option value="preferred">preferred</option>
-                </select>
-                <input type="number" min="0.1" max="5" step="0.1" value={c.weight} onChange={(e) => setCriterion(i, "weight", e.target.value)} title="Weight" />
-                <input value={c.description} placeholder="Measurable description" onChange={(e) => setCriterion(i, "description", e.target.value)} />
-                {form.criteria.length > 3 && (
-                  <button type="button" className="btn ghost small" onClick={() => setForm((f) => ({ ...f, criteria: f.criteria.filter((_, j) => j !== i) }))}>✕</button>
-                )}
+      {user?.role === "recruiter" && (
+        <details className="create-job">
+          <summary>Create a new job</summary>
+          <div className="create-body">
+            <form onSubmit={submit} className="stack">
+              <div className="grid-2">
+                <label>Job title
+                  <input required minLength={3} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Junior Python Backend Developer" />
+                </label>
+                <label>Required skills
+                  <input value={form.required_skills} onChange={(e) => setForm({ ...form, required_skills: e.target.value })} placeholder="Python, SQL, Git" />
+                </label>
               </div>
-            ))}
-            <div className="row">
-              {form.criteria.length < 5 && (
-                <button type="button" className="btn ghost" onClick={() => setForm((f) => ({ ...f, criteria: [...f.criteria, blankCriterion()] }))}>+ Add criterion</button>
-              )}
-              <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create job"}</button>
-            </div>
-            <p className="muted small">
-              Deterministic policy checks reject protected attributes. Wording warnings are advisory;
-              the approved criteria are frozen into a version for each screening run.
-            </p>
-          </form>
-        </section>
+              <label>Job description
+                <textarea rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What the person will do, in job-related terms." />
+              </label>
+              <div className="grid-2">
+                <label>Responsibilities
+                  <textarea rows={2} value={form.responsibilities} onChange={(e) => setForm({ ...form, responsibilities: e.target.value })} />
+                </label>
+                <label>Preferred skills
+                  <input value={form.preferred_skills} onChange={(e) => setForm({ ...form, preferred_skills: e.target.value })} placeholder="FastAPI, Docker" />
+                </label>
+              </div>
+              <div className="grid-2">
+                <label>Experience requirements
+                  <input value={form.experience_requirements} onChange={(e) => setForm({ ...form, experience_requirements: e.target.value })} placeholder="Optional, job-related only" />
+                </label>
+                <label>Certifications
+                  <input value={form.certifications} onChange={(e) => setForm({ ...form, certifications: e.target.value })} placeholder="Optional" />
+                </label>
+              </div>
 
-        <section className="panel">
-          <div className="panel-head"><h2>Jobs</h2><button className="btn ghost small" onClick={load}>Refresh</button></div>
-          {!jobs.length && <div className="empty">No jobs yet.</div>}
-          <div className="job-list">
-            {jobs.map((job) => (
+              <div className="section-title">Screening criteria <span className="muted small">(3–5, measurable)</span></div>
+              {form.criteria.map((c, i) => (
+                <div className="criterion-editor" key={i}>
+                  <input required minLength={2} value={c.name} placeholder="Criterion name" onChange={(e) => setCriterion(i, "name", e.target.value)} />
+                  <select value={c.type} onChange={(e) => setCriterion(i, "type", e.target.value)}>
+                    <option value="mandatory">Mandatory</option>
+                    <option value="preferred">Preferred</option>
+                  </select>
+                  <input type="number" min="0.1" max="5" step="0.1" value={c.weight} onChange={(e) => setCriterion(i, "weight", e.target.value)} title="Weight" />
+                  <input value={c.description} placeholder="What evidence would prove this?" onChange={(e) => setCriterion(i, "description", e.target.value)} />
+                  {form.criteria.length > 3 && (
+                    <button type="button" className="btn ghost small" onClick={() => setForm((f) => ({ ...f, criteria: f.criteria.filter((_, j) => j !== i) }))}>✕</button>
+                  )}
+                </div>
+              ))}
+              <div className="row">
+                {form.criteria.length < 5 && (
+                  <button type="button" className="btn ghost" onClick={() => setForm((f) => ({ ...f, criteria: [...f.criteria, blankCriterion()] }))}>+ Add criterion</button>
+                )}
+                <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create job"}</button>
+              </div>
+              <p className="muted small mb-0">
+                Deterministic policy checks reject protected attributes (age, gender, caste, marital
+                status, nationality, disability). Wording warnings are advisory.
+              </p>
+            </form>
+          </div>
+        </details>
+      )}
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>All jobs</h2>
+            <p className="muted small mb-0">Open a job to see its pipeline, candidates and decisions.</p>
+          </div>
+          <button className="btn ghost small" onClick={load}>Refresh</button>
+        </div>
+        {!jobs.length && <div className="empty">No jobs yet.</div>}
+        <div className="job-grid">
+          {jobs.map((job) => {
+            const runs = runsFor(job.id);
+            const pending = runs.filter((r) => r.stage === "awaiting_review").length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "reject"].includes(r.stage)).length;
+            return (
               <article className="job-card" key={job.id}>
                 <div className="row space-between">
-                  <div>
-                    <h3>{job.title}</h3>
-                    <div className="muted small">Job #{job.id} · criteria v{job.version}</div>
-                  </div>
+                  <h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3>
                   <StatusBadge value={job.approval_status} />
+                </div>
+                <div className="job-meta">
+                  Job #{job.id} · criteria v{job.version} · {runs.length} candidate{runs.length === 1 ? "" : "s"}
+                  {pending > 0 && <> · <strong>{pending} awaiting review</strong></>}
+                  {decided > 0 && <> · {decided} decided</>}
                 </div>
                 <ul className="criteria-list">
                   {job.criteria.map((c) => (
                     <li key={c.id}>
                       <span className={`dot ${c.type}`} />
-                      <span>{c.name}</span>
-                      <span className="muted small">{c.type} · weight {c.weight}</span>
+                      <span>{c.name} <span className="muted small">· {c.type} · weight {c.weight}</span></span>
                     </li>
                   ))}
                 </ul>
                 {!!job.criteria_warnings?.length && (
-                  <div className="alert warn small">
+                  <div className="alert warn small mb-0">
                     {job.criteria_warnings.map((w, i) => <div key={i}>{w.criterion}: {w.message}</div>)}
                   </div>
                 )}
-                {job.approval_status === "approved" ? (
-                  <div className="muted small">Approved by user #{job.approved_by} at {new Date(job.approved_at).toLocaleString()}</div>
-                ) : user?.role === "hiring_manager" ? (
-                  <button className="btn small" onClick={() => approve(job.id)}>Approve criteria</button>
-                ) : (
-                  <div className="muted small">Awaiting hiring-manager approval.</div>
+                <div className="job-actions">
+                  <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
+                  {job.approval_status !== "approved" && user?.role === "hiring_manager" && (
+                    <button className="btn small" onClick={() => approve(job.id)}>Approve criteria</button>
+                  )}
+                  {job.approval_status !== "approved" && user?.role !== "hiring_manager" && (
+                    <span className="muted small">Awaiting hiring-manager approval</span>
+                  )}
+                  {user?.role === "recruiter" && (
+                    <button className="btn danger small" onClick={() => remove(job)}>Delete</button>
+                  )}
+                </div>
+                {job.approval_status === "approved" && job.approved_at && (
+                  <div className="muted small">Approved {new Date(job.approved_at).toLocaleString()}</div>
                 )}
               </article>
-            ))}
-          </div>
-        </section>
-      </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
