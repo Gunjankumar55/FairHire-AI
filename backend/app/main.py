@@ -14,7 +14,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Responsible Recruitment Screening Assistant",
+    title="FairHire AI — Responsible Recruitment Screening Assistant",
     version="0.1.0",
     description="Evidence-grounded, bias-aware, human-in-the-loop screening support.",
     lifespan=lifespan,

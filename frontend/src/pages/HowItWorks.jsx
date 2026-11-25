@@ -98,9 +98,9 @@ export default function HowItWorks() {
         <div className="row space-between">
           <div>
             <div className="stat-label">Presentation walkthrough</div>
-            <h1>How RecruitLens reaches a decision — with a citation at every step.</h1>
+            <h1>How FairHire AI reaches a decision — with a citation at every step.</h1>
             <p>
-              RecruitLens is a decision-support tool for responsible recruitment. It retrieves evidence
+              FairHire AI is a decision-support tool for responsible recruitment. It retrieves evidence
               from a resume, asks a language model to assess only that evidence, validates the answer,
               then stops for a human reviewer. This page is the short version you can show in a demo.
             </p>

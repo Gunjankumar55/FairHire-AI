@@ -36,6 +36,56 @@ def test_interrupt_is_persisted_in_sqlite_checkpoint(client, headers_for, db_ses
     assert snapshot.values["assessments"]
 
 
+class _AlwaysFailingClient:
+    provider = "fake"
+    model = "deliberately-failing-client"
+
+    def assess(self, job, criteria, evidence_bundle, repair_note=None):
+        raise RuntimeError("Simulated model outage for the failure-path test.")
+
+
+def test_failed_run_still_reaches_human_review_and_can_be_decided(
+    client, headers_for, monkeypatch
+):
+    """A broken assessment must not dead-end: the run pauses for a real human decision
+    and the report is explicitly marked as a manual review of a failed run."""
+    from app.graph import nodes
+
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload", files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")}
+    ).json()
+
+    monkeypatch.setattr(
+        nodes.assessment_engine, "get_llm_client", lambda: _AlwaysFailingClient()
+    )
+    r = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]})
+    assert r.status_code == 201, r.text
+    run = r.json()
+    assert run["status"] == "awaiting_review"
+    assert run["errors"], "the assessment failure must be recorded"
+    assert run["assessments"] == []
+
+    # No report may exist before the human decision, even for a failed run.
+    assert client.get(f"/screenings/{run['id']}/report").status_code == 409
+
+    r = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("reviewer"),
+        json={"action": "accept", "final_decision": "reject",
+              "rationale": "Model unavailable; reviewed the resume manually and rejected."},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed"
+
+    report = client.get(f"/screenings/{run['id']}/report")
+    assert report.status_code == 200
+    body = report.json()
+    assert body["run_type"] == "manual_review_of_failed_run"
+    assert body["workflow_errors"]
+    assert body["human_decision"]["final_decision"] == "reject"
+
+
 def test_reanalysis_loop_and_retry_cap(client, headers_for):
     job = _approved_job(client, headers_for)
     resume = client.post(

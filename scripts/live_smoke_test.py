@@ -30,7 +30,7 @@ if provider == "google" and not (settings.gemini_api_key or os.getenv("GOOGLE_AP
     raise SystemExit("No Gemini API key found (GEMINI_API_KEY / GOOGLE_API_KEY).")
 settings.llm_provider = provider
 
-tmp = Path(tempfile.mkdtemp(prefix="recruitlens-live-"))
+tmp = Path(tempfile.mkdtemp(prefix="fairhire-live-"))
 settings.chroma_dir = tmp / "chroma"
 settings.upload_dir = tmp / "uploads"
 settings.upload_dir.mkdir(parents=True)

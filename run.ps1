@@ -1,4 +1,4 @@
-# Start RecruitLens: backend (FastAPI) + frontend (Vite) in two new PowerShell windows.
+# Start FairHire AI: backend (FastAPI) + frontend (Vite) in two new PowerShell windows.
 # Usage:  .\run.ps1
 # Stop:   close the two windows, or press CTRL+C in each.
 

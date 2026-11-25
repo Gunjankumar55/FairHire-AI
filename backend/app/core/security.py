@@ -1,4 +1,4 @@
-"""Demo authentication for the RecruitLens prototype.
+"""Demo authentication for the FairHire AI prototype.
 
 This is intentionally simple and is NOT production authentication:
   * demo users sign in by e-mail only (no password)
@@ -30,9 +30,9 @@ TOKEN_TTL_SECONDS = int(os.getenv("TOKEN_TTL_SECONDS", "43200"))  # 12h demo ses
 ROLES = ("recruiter", "hiring_manager", "reviewer")
 
 DEMO_USERS = [
-    {"name": "Riya Recruiter", "email": "recruiter@recruitlens.demo", "role": "recruiter"},
-    {"name": "Mohan Hiring Manager", "email": "manager@recruitlens.demo", "role": "hiring_manager"},
-    {"name": "Neha Reviewer", "email": "reviewer@recruitlens.demo", "role": "reviewer"},
+    {"name": "Riya Recruiter", "email": "recruiter@fairhire.demo", "role": "recruiter"},
+    {"name": "Mohan Hiring Manager", "email": "manager@fairhire.demo", "role": "hiring_manager"},
+    {"name": "Neha Reviewer", "email": "reviewer@fairhire.demo", "role": "reviewer"},
 ]
 
 

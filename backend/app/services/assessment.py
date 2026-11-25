@@ -180,17 +180,30 @@ class GeminiLLMClient:
 
 _STOPWORDS = {
     "the", "and", "for", "with", "development", "developer", "programming", "experience",
-    "skills", "skill", "knowledge", "ability", "using", "work", "role", "required", "good",
+    "skills", "skill", "knowledge", "ability", "using", "use", "used", "work", "role",
+    "required", "good", "build", "design", "implement", "implemented", "implementing",
+    "application", "applications", "environment", "service", "services", "system", "systems",
+    "engineer", "engineering", "practice", "practices", "tool", "tools",
 }
+_NEGATION = re.compile(
+    r"\b(not|without|never|no|none|lack(?:s|ing)?|except|excluding|missing|absent)\b",
+    re.IGNORECASE,
+)
 _SYNONYMS = {
     "python": ["python"],
-    "rest": ["rest", "api", "endpoint", "http", "web service", "fastapi", "flask", "django"],
-    "api": ["api", "endpoint", "rest", "http", "fastapi", "flask"],
+    "rest": ["rest", "api", "apis", "endpoint", "endpoints", "http", "fastapi", "flask", "django"],
+    "api": ["api", "apis", "endpoint", "endpoints", "rest", "http", "fastapi", "flask"],
+    "apis": ["api", "apis", "endpoint", "endpoints", "rest", "http", "fastapi", "flask"],
+    "endpoint": ["endpoint", "endpoints", "api", "apis", "rest", "http"],
+    "http": ["http", "api", "apis", "endpoint", "rest"],
     "fastapi": ["fastapi"],
     "flask": ["flask"],
     "sql": ["sql", "mysql", "sqlite", "postgres", "database", "query", "queries", "join", "schema", "index"],
+    "queries": ["query", "queries", "sql"],
+    "schemas": ["schema", "schemas", "sql", "database"],
     "database": ["database", "sql", "mysql", "sqlite", "postgres", "schema"],
     "cloud": ["cloud", "aws", "ec2", "azure", "gcp", "docker", "deploy", "deployed"],
+    "deploy": ["deploy", "deployed", "aws", "ec2", "docker", "cloud"],
     "deployment": ["deploy", "deployed", "aws", "ec2", "docker", "ci", "cloud"],
     "docker": ["docker", "container"],
     "git": ["git", "github", "version control"],
@@ -205,15 +218,33 @@ _SYNONYMS = {
 
 
 def _terms(text: str) -> list[str]:
-    return [t for t in re.findall(r"[a-z0-9+#]+", text.lower()) if t not in _STOPWORDS and len(t) > 2]
+    seen: list[str] = []
+    for token in re.findall(r"[a-z0-9+#]+", text.lower()):
+        if token not in _STOPWORDS and len(token) > 2 and token not in seen:
+            seen.append(token)
+    return seen
+
+
+def _variant_present(variant: str, text: str) -> bool:
+    """Word-aware matching: 'api' must not match 'capital' and 'http' must not match 'https',
+    while longer stems such as 'deploy' may match 'deployed'."""
+    if " " in variant:
+        return variant in text
+    if len(variant) <= 4:
+        return re.search(rf"(?<![a-z0-9]){re.escape(variant)}(?![a-z0-9])", text) is not None
+    return re.search(rf"(?<![a-z0-9]){re.escape(variant)}", text) is not None
 
 
 def _match_terms(terms: list[str], text: str) -> list[str]:
-    low = text.lower()
+    # Match only in non-negated clauses: "without any HTTP endpoints" must not be read as
+    # positive evidence of API experience. This is a deterministic offline heuristic; the
+    # live Gemini client reads the full retrieved context.
+    clauses = re.split(r"(?<=[.;!?])\s+", re.sub(r"\s+", " ", text))
+    positive = " ".join(c for c in clauses if c and not _NEGATION.search(c)).lower()
     matched = []
     for term in terms:
         for variant in _SYNONYMS.get(term, [term]):
-            if variant in low and term not in matched:
+            if _variant_present(variant, positive) and term not in matched:
                 matched.append(term)
                 break
     return matched
@@ -297,11 +328,14 @@ def get_llm_client() -> LLMClient:
     provider = settings.llm_provider
     if provider == "fake":
         return FakeLLMClient()
-    if provider in ("auto", "google", "gemini"):
+    if provider in ("google", "gemini"):
         key = settings.gemini_api_key or os.getenv("GOOGLE_API_KEY", "")
         if key:
             return GeminiLLMClient()
-        if provider == "auto":
-            return FakeLLMClient()
-        raise LLMError("LLM_PROVIDER=google but no GEMINI_API_KEY is configured.")
-    raise LLMError(f"Unknown LLM_PROVIDER: {provider}")
+        raise LLMError("LLM_PROVIDER=google configured, but GEMINI_API_KEY is missing or empty. Please set GEMINI_API_KEY in .env.")
+    if provider == "auto":
+        key = settings.gemini_api_key or os.getenv("GOOGLE_API_KEY", "")
+        if key:
+            return GeminiLLMClient()
+        raise LLMError("LLM_PROVIDER=auto has no GEMINI_API_KEY. Silent fallback to fake is disabled. Set LLM_PROVIDER=fake explicitly for offline testing.")
+    raise LLMError(f"Unknown LLM_PROVIDER: {provider}. Valid options are 'google' (live Gemini) or 'fake' (offline tests).")

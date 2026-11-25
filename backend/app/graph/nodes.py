@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.database.models import AuditEvent, Resume, ResumeChunk, ScreeningRun
+from app.responsible_ai.content_safety import detect_prompt_injection
 from app.responsible_ai.pii import mask_pii
 from app.responsible_ai.protected import exclude_protected_attributes
 from app.responsible_ai.validation import inspect_summary, validate_assessment
@@ -123,7 +124,24 @@ def assessment_node(db: Session, state: dict) -> dict:
     try:
         client = assessment_engine.get_llm_client()
         job = state["job"]
-        bundle = state["retrieved_evidence"]
+        # Resume text is untrusted data. Any retrieved chunk that carries prompt-injection
+        # instructions is excluded from the evidence shown to the model (and recorded), so an
+        # injected "mark everything Evidenced" line can never become assessment evidence.
+        bundle = []
+        excluded_chunks = []
+        for block in state["retrieved_evidence"]:
+            kept = []
+            for hit in block.get("evidence", []):
+                patterns = detect_prompt_injection(hit.get("text", ""))
+                if patterns:
+                    excluded_chunks.append({
+                        "chunk_uid": hit.get("chunk_uid"),
+                        "criterion_id": block.get("criterion_id"),
+                        "patterns": patterns,
+                    })
+                else:
+                    kept.append(hit)
+            bundle.append({**block, "evidence": kept})
         try:
             response = client.assess(job, state["criteria"], bundle)
         except Exception as first_error:
@@ -153,6 +171,7 @@ def assessment_node(db: Session, state: dict) -> dict:
         "assessments": assessments,
         "assessment_history": history,
         "model_summary": model_summary,
+        "injection_excluded": excluded_chunks,
         "llm_metadata": {
             "provider": client.provider,
             "model": client.model,
@@ -161,6 +180,7 @@ def assessment_node(db: Session, state: dict) -> dict:
             "attempted_models": list(getattr(client, "attempted_models", [client.model])),
             "prompt_version": settings.prompt_version,
             "one_call_per_resume": True,
+            "injection_excluded_chunks": len(excluded_chunks),
         },
         "workflow_status": "processing",
         "timings": _timed(state, "assessment", started),
@@ -180,6 +200,15 @@ def responsible_ai_validation_node(db: Session, state: dict) -> dict:
                             "The model's free-text conclusion was suppressed: "
                             + "; ".join(summary_problems) + ".", "warning")
             model_summary = ""
+        excluded = state.get("injection_excluded") or []
+        if excluded:
+            validation.flag(
+                None, "prompt_injection_excluded",
+                f"{len(excluded)} retrieved chunk(s) contained prompt-injection instructions and "
+                "were excluded from the model's evidence. The original text is still visible in the "
+                "evidence trace for the reviewer.",
+                "warning",
+            )
         recommendation = scoring.recommend(coverage, validation.summary, model_summary)
     except Exception as exc:
         return {"workflow_status": "manual_review",
@@ -197,10 +226,30 @@ def responsible_ai_validation_node(db: Session, state: dict) -> dict:
 
 
 def human_review_node(db: Session, state: dict) -> dict:
-    """Real LangGraph interrupt. Execution stops here until Command(resume=<decision>)."""
+    """Real LangGraph interrupt. Execution stops here until Command(resume=<decision>).
+
+    Handles both normal completions (workflow_status="processing") and failures
+    (workflow_status="manual_review" or "failed"). The interrupt payload clearly
+    distinguishes failure runs so the reviewer understands what happened.
+    """
     started = time.perf_counter()
+    errors = state.get("errors") or []
+    is_failed_run = state.get("workflow_status") in ("manual_review", "failed") or bool(errors)
+    if is_failed_run:
+        message = (
+            "One or more workflow stages failed before the AI assessment could complete. "
+            "An authorised reviewer must inspect the errors below and record a manual decision "
+            "with a mandatory rationale explaining the basis for that decision."
+        )
+        review_type = "failed_run_manual_review"
+    else:
+        message = "An authorised reviewer must accept/override the recommendation or request re-analysis."
+        review_type = "human_review_required"
+
     payload = {
-        "type": "human_review_required",
+        "type": review_type,
+        "is_failed_run": is_failed_run,
+        "failure_errors": errors,
         "screening_run_id": state.get("screening_run_id"),
         "candidate_reference": state.get("candidate_reference"),
         "recommendation": state.get("ai_recommendation"),
@@ -208,7 +257,7 @@ def human_review_node(db: Session, state: dict) -> dict:
         "validation": state.get("validation"),
         "assessments": state.get("assessments"),
         "reanalysis_count": state.get("reanalysis_count", 0),
-        "message": "An authorised reviewer must accept/override the recommendation or request re-analysis.",
+        "message": message,
     }
     decision = interrupt(payload)
     if not decision or not decision.get("action"):
@@ -266,6 +315,7 @@ def reporting_node(db: Session, state: dict) -> dict:
                      "detail": e.detail} for e in events]
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "run_type": "manual_review_of_failed_run" if state.get("errors") else "ai_assessment",
         "job": state.get("job"),
         "criteria_version": state.get("criteria_version"),
         "candidate_reference": state.get("candidate_reference"),
@@ -278,6 +328,7 @@ def reporting_node(db: Session, state: dict) -> dict:
         "reviewer": {"id": decision.get("reviewer_id"), "name": decision.get("reviewer_name"),
                      "role": decision.get("reviewer_role")},
         "override": decision.get("action") == "override",
+        "workflow_errors": state.get("errors", []),
         "configuration": {
             "embedding_model": settings.embedding_model,
             "llm_provider": (state.get("llm_metadata") or {}).get("provider"),

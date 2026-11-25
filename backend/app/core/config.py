@@ -25,16 +25,16 @@ class Settings:
         # fewer extracted characters than this => treat as scanned/empty (no OCR in MVP)
         self.min_text_chars = 50
         # --- LLM assessment ---
-        # LLM_PROVIDER: "google" (Gemini), "fake" (offline/deterministic), or "auto".
-        # "auto" uses Gemini when GEMINI_API_KEY is set, otherwise the fake client.
-        self.llm_provider = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+        # LLM_PROVIDER: "google" (Gemini live) or "fake" (offline/tests).
+        # Live demo requires Google Gemini explicitly with a valid GEMINI_API_KEY.
+        self.llm_provider = os.getenv("LLM_PROVIDER", "google").strip().lower()
         # Primary Gemini model plus ordered free-tier fallbacks. If the primary is overloaded (503)
         # or rate-limited (429), the next model is tried before the run is sent to manual review.
-        self.llm_model = os.getenv("LLM_MODEL", "gemini-3.5-flash")
+        self.llm_model = os.getenv("LLM_MODEL", "gemini-2.0-flash")
         self.llm_fallback_models = [
             m.strip()
             for m in os.getenv(
-                "LLM_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash"
+                "LLM_FALLBACK_MODELS", "gemini-1.5-flash,gemini-2.5-flash"
             ).split(",")
             if m.strip()
         ]

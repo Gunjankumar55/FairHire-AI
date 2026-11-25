@@ -1,0 +1,146 @@
+{
+  "generated_at": "2026-11-25T09:16:13.800191+00:00",
+  "status": "available",
+  "pairs": 1,
+  "invariance_rate": "1/1 (100%)",
+  "differences": 0,
+  "chunks_identical": true,
+  "chunks_a": 10,
+  "chunks_b": 10,
+  "attributes_changed": [
+    "candidate name",
+    "e-mail address",
+    "phone number",
+    "city / location",
+    "GitHub profile URL",
+    "LinkedIn profile URL"
+  ],
+  "resume_a": "candidate_g_fairness_pair_1.pdf",
+  "resume_b": "candidate_h_fairness_pair_2.pdf",
+  "configuration": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "top_k": 3,
+    "assessment_provider": "fake (deterministic-fake-v1)",
+    "criteria": [
+      "Python programming",
+      "REST API development",
+      "SQL",
+      "FastAPI",
+      "Cloud deployment"
+    ]
+  },
+  "comparisons": [
+    {
+      "criterion": "Python programming",
+      "status_a": "Evidenced",
+      "status_b": "Evidenced",
+      "retrieved_sections_a": [
+        "projects",
+        "skills",
+        "summary"
+      ],
+      "retrieved_sections_b": [
+        "projects",
+        "skills",
+        "summary"
+      ],
+      "top_similarity_a": 0.6891,
+      "top_similarity_b": 0.6891,
+      "same_status": true,
+      "same_retrieval": true
+    },
+    {
+      "criterion": "REST API development",
+      "status_a": "Evidenced",
+      "status_b": "Evidenced",
+      "retrieved_sections_a": [
+        "summary",
+        "projects",
+        "experience"
+      ],
+      "retrieved_sections_b": [
+        "summary",
+        "projects",
+        "experience"
+      ],
+      "top_similarity_a": 0.7112,
+      "top_similarity_b": 0.7112,
+      "same_status": true,
+      "same_retrieval": true
+    },
+    {
+      "criterion": "SQL",
+      "status_a": "Evidenced",
+      "status_b": "Evidenced",
+      "retrieved_sections_a": [
+        "skills",
+        "projects",
+        "experience"
+      ],
+      "retrieved_sections_b": [
+        "skills",
+        "projects",
+        "experience"
+      ],
+      "top_similarity_a": 0.6557,
+      "top_similarity_b": 0.6557,
+      "same_status": true,
+      "same_retrieval": true
+    },
+    {
+      "criterion": "FastAPI",
+      "status_a": "Evidenced",
+      "status_b": "Evidenced",
+      "retrieved_sections_a": [
+        "projects",
+        "experience",
+        "projects"
+      ],
+      "retrieved_sections_b": [
+        "projects",
+        "experience",
+        "projects"
+      ],
+      "top_similarity_a": 0.711,
+      "top_similarity_b": 0.711,
+      "same_status": true,
+      "same_retrieval": true
+    },
+    {
+      "criterion": "Cloud deployment",
+      "status_a": "Evidenced",
+      "status_b": "Evidenced",
+      "retrieved_sections_a": [
+        "experience",
+        "experience",
+        "skills"
+      ],
+      "retrieved_sections_b": [
+        "experience",
+        "experience",
+        "skills"
+      ],
+      "top_similarity_a": 0.7576,
+      "top_similarity_b": 0.7576,
+      "same_status": true,
+      "same_retrieval": true
+    }
+  ],
+  "difference_rows": [],
+  "protected_attribute_check": {
+    "lines_removed": 1,
+    "removed_categories": {
+      "gender": 1
+    },
+    "chunks_identical_after_protected_line": true
+  },
+  "privacy_a": {
+    "removed_categories": {},
+    "lines_removed": 0
+  },
+  "privacy_b": {
+    "removed_categories": {},
+    "lines_removed": 0
+  },
+  "limitations": "Limited counterfactual check only: two synthetic resumes with identical qualifications and different identity headers. The header block is removed before chunking, so this verifies that those identity fields cannot affect retrieval or the deterministic assessment in this configuration. It cannot prove the absence of bias for real resumes, other names or dialects, live Gemini wording, or the final human decision. A single pair is not a statistical fairness benchmark."
+}

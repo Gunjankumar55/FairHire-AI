@@ -12,13 +12,13 @@ JOB = {
 
 
 def test_demo_login_and_me(anon_client):
-    r = anon_client.post("/auth/login", json={"email": "recruiter@recruitlens.demo"})
+    r = anon_client.post("/auth/login", json={"email": "recruiter@fairhire.demo"})
     assert r.status_code == 200
     body = r.json()
     assert body["user"]["role"] == "recruiter" and body["token"]
 
     me = anon_client.get("/auth/me", headers={"Authorization": f"Bearer {body['token']}"})
-    assert me.status_code == 200 and me.json()["email"] == "recruiter@recruitlens.demo"
+    assert me.status_code == 200 and me.json()["email"] == "recruiter@fairhire.demo"
 
 
 def test_missing_and_invalid_token_401(anon_client):
@@ -48,7 +48,7 @@ def test_hiring_manager_can_approve(client, headers_for):
 
 def test_frontend_supplied_role_cannot_escalate(client):
     """A body field or frontend dropdown must never grant permission."""
-    r = client.post("/auth/login", json={"email": "recruiter@recruitlens.demo", "role": "reviewer"})
+    r = client.post("/auth/login", json={"email": "recruiter@fairhire.demo", "role": "reviewer"})
     assert r.json()["user"]["role"] == "recruiter"
     job = client.post("/jobs", json=JOB).json()
     r = client.post(f"/jobs/{job['id']}/approve", json={"role": "hiring_manager"})
@@ -56,10 +56,10 @@ def test_frontend_supplied_role_cannot_escalate(client):
 
 
 def test_stale_token_role_rejected(anon_client, db_session_factory):
-    login = anon_client.post("/auth/login", json={"email": "recruiter@recruitlens.demo"}).json()
+    login = anon_client.post("/auth/login", json={"email": "recruiter@fairhire.demo"}).json()
     headers = {"Authorization": f"Bearer {login['token']}"}
     db = db_session_factory()
-    user = db.query(User).filter(User.email == "recruiter@recruitlens.demo").first()
+    user = db.query(User).filter(User.email == "recruiter@fairhire.demo").first()
     user.role = "reviewer"  # simulate a privilege change after the token was issued
     db.commit()
     db.close()

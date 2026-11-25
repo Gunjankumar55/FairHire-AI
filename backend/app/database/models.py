@@ -1,4 +1,4 @@
-"""SQLAlchemy tables for the RecruitLens prototype.
+"""SQLAlchemy tables for the FairHire AI prototype.
 
 Kept deliberately small: User, Job (with versioned + approved criteria), Candidate, Resume,
 ResumeChunk, ScreeningRun, Assessment, HumanDecision and AuditEvent. A screening run stores the

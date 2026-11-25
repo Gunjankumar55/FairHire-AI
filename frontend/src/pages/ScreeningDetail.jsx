@@ -76,7 +76,7 @@ export default function ScreeningDetail({ user }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `recruitlens-report-${id}.json`;
+    a.download = `fairhire-report-${id}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

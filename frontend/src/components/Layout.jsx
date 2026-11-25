@@ -24,7 +24,7 @@ export default function Layout({ user, onLogout, children }) {
         <div className="brand">
           <div className="brand-mark">RL</div>
           <div>
-            <div className="brand-name">RecruitLens</div>
+            <div className="brand-name">FairHire AI</div>
             <div className="brand-tag">Evidence-first screening</div>
           </div>
         </div>

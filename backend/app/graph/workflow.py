@@ -1,4 +1,8 @@
-"""Graph assembly with a SQLite checkpointer so the interrupt survives a backend restart."""
+"""Graph assembly with a SQLite checkpointer so the interrupt survives a backend restart.
+
+All six mandatory BRD nodes are wired. Failure paths (manual_review, failed) now route to
+human_review so every run — including failed ones — can receive an authorised human decision.
+"""
 import sqlite3
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -24,15 +28,28 @@ def build_workflow(db):
     graph.add_node("reporting", lambda state: nodes.reporting_node(db, state))
 
     graph.add_edge(START, "resume_processing")
-    graph.add_conditional_edges("resume_processing", routing.after_resume_processing,
-                                {"retrieval": "retrieval", END: END})
-    graph.add_conditional_edges("retrieval", routing.after_retrieval,
-                                {"assessment": "assessment", END: END})
-    graph.add_conditional_edges("assessment", routing.after_assessment,
-                                {"responsible_ai_validation": "responsible_ai_validation", END: END})
-    graph.add_conditional_edges("responsible_ai_validation", routing.after_validation,
-                                {"human_review": "human_review", END: END})
-    graph.add_conditional_edges("human_review", routing.after_human_review,
-                                {"retrieval": "retrieval", "reporting": "reporting", END: END})
+
+    # Failure paths now include "human_review" so failed runs reach an authorised reviewer.
+    graph.add_conditional_edges(
+        "resume_processing", routing.after_resume_processing,
+        {"retrieval": "retrieval", "human_review": "human_review", END: END},
+    )
+    graph.add_conditional_edges(
+        "retrieval", routing.after_retrieval,
+        {"assessment": "assessment", "human_review": "human_review", END: END},
+    )
+    graph.add_conditional_edges(
+        "assessment", routing.after_assessment,
+        {"responsible_ai_validation": "responsible_ai_validation",
+         "human_review": "human_review", END: END},
+    )
+    graph.add_conditional_edges(
+        "responsible_ai_validation", routing.after_validation,
+        {"human_review": "human_review", END: END},
+    )
+    graph.add_conditional_edges(
+        "human_review", routing.after_human_review,
+        {"retrieval": "retrieval", "reporting": "reporting", END: END},
+    )
     graph.add_conditional_edges("reporting", routing.after_reporting, {END: END})
     return graph.compile(checkpointer=saver)

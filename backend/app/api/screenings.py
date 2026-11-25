@@ -334,7 +334,7 @@ def review_screening(
     run = db.get(ScreeningRun, screening_id)
     if not run:
         raise _err(404, "screening_not_found", "Screening run not found.")
-    if run.status != "awaiting_review":
+    if run.status not in ("awaiting_review", "manual_review"):
         raise _err(409, "invalid_workflow_state",
                    f"Screening is '{run.status}', not awaiting human review.")
     rationale = payload.rationale.strip()

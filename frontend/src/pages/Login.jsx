@@ -37,7 +37,7 @@ export default function Login({ onLogin }) {
       <div className="login-hero">
         <div className="login-brand">
           <div className="brand-mark large">RL</div>
-          <h1>RecruitLens</h1>
+          <h1>FairHire AI</h1>
         </div>
         <p className="login-tag">
           Evidence-first screening. Every status has a citation; every decision has a human.

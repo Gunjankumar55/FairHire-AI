@@ -1,22 +1,22 @@
 const BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 export function getToken() {
-  return localStorage.getItem("recruitlens_token") || "";
+  return localStorage.getItem("fairhire_token") || "";
 }
 
 export function setSession(token, user) {
-  if (token) localStorage.setItem("recruitlens_token", token);
-  if (user) localStorage.setItem("recruitlens_user", JSON.stringify(user));
+  if (token) localStorage.setItem("fairhire_token", token);
+  if (user) localStorage.setItem("fairhire_user", JSON.stringify(user));
 }
 
 export function clearSession() {
-  localStorage.removeItem("recruitlens_token");
-  localStorage.removeItem("recruitlens_user");
+  localStorage.removeItem("fairhire_token");
+  localStorage.removeItem("fairhire_user");
 }
 
 export function getUser() {
   try {
-    return JSON.parse(localStorage.getItem("recruitlens_user") || "null");
+    return JSON.parse(localStorage.getItem("fairhire_user") || "null");
   } catch {
     return null;
   }
