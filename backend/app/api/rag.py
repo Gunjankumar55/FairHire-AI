@@ -46,7 +46,7 @@ def list_chunks(resume_id: int, user: User = Depends(get_current_user),
 @router.get("/evidence")
 def get_evidence(resume_id: int = Query(...), job_id: int = Query(...),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Top-3 retrieved chunks (with page + similarity) for every criterion of the job."""
+    """Final top-3 evidence and the wider deduplicated candidate pool per criterion."""
     job = db.get(Job, job_id)
     if not job:
         raise _err(404, "job_not_found", "Job not found.")

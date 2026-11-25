@@ -62,7 +62,7 @@ class BatchOut(BaseModel):
 
 
 class LinkIn(BaseModel):
-    type: str = Field(pattern="^(github|linkedin|portfolio)$")
+    type: str = Field(pattern="^(github|linkedin|leetcode|portfolio)$")
     url: str = Field(min_length=8, max_length=500)
 
 
@@ -74,11 +74,42 @@ def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
+_NAME_RE = re.compile(r"^[A-Z][a-zA-Z'.-]+(?:\s+[A-Z][a-zA-Z'.-]+){1,3}$")
+_CONTACT_HINTS = re.compile(r"@|http|www|linkedin|github|leetcode|phone|email|mob|contact|address|location|india|\+?\d{3}", re.I)
+_RESUME_HEADINGS = {
+    "about me", "achievements", "academic projects", "awards", "career objective", "certificates",
+    "certifications", "contact", "contact details", "core skills", "education", "experience",
+    "internship", "internships", "key skills", "objective", "personal projects", "professional experience",
+    "professional summary", "profile", "projects", "resume", "skills", "summary", "technical skills",
+    "work experience",
+}
+
+
 def _label_from_filename(filename: str) -> str:
     stem = Path(filename).stem
     cleaned = re.sub(r"[_\-]+", " ", stem).strip()
     cleaned = re.sub(r"(?i)\b(resume|cv)\b", "", cleaned).strip()
-    return (cleaned.title() or "Synthetic Candidate")[:200]
+    return (cleaned.title() or "Candidate")[:200]
+
+
+def _infer_candidate_name(text: str | None, filename: str) -> str:
+    """Best-effort name from resume text; falls back to filename. Never guesses beyond text."""
+    if text:
+        for raw in text.splitlines()[:12]:
+            line = re.sub(r"\s+", " ", raw).strip(" -|•\t")
+            if not line or len(line) < 4 or len(line) > 60:
+                continue
+            if _CONTACT_HINTS.search(line):
+                continue
+            normalized = re.sub(r"[^a-z ]+", "", line.lower()).strip()
+            if normalized in _RESUME_HEADINGS:
+                continue
+            if _NAME_RE.match(line):
+                # Avoid section headings while still accepting a genuine all-caps name.
+                if line.upper() == line and len(line.split()) > 3:
+                    continue
+                return line[:200]
+    return _label_from_filename(filename)
 
 
 def _payload(resume: Resume) -> dict:
@@ -127,7 +158,8 @@ async def _read_and_store(
     stored_path = settings.upload_dir / f"{uuid.uuid4().hex}.pdf"  # never use the user's filename on disk
     stored_path.write_bytes(data)
 
-    label = (candidate_label or "").strip() or _label_from_filename(filename)
+    supplied = (candidate_label or "").strip()
+    label = supplied or _infer_candidate_name(parsed.full_text, filename)
     candidate = Candidate(display_name=label[:200])
     resume = Resume(
         candidate=candidate,

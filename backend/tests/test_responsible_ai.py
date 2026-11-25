@@ -68,6 +68,23 @@ def test_invalid_evidence_id_is_fatal():
     assert any(f["type"] == "invalid_evidence_id" for f in result.flags)
 
 
+def test_duplicate_evidence_ids_are_fatal():
+    result = validate_assessment(
+        [_assessment(evidence_chunk_ids=["r1_c0", "r1_c0"])], CRITERIA, EVIDENCE
+    )
+    assert result.fatal
+    assert any(flag["type"] == "duplicate_evidence_id" for flag in result.flags)
+
+
+def test_contradictory_evidence_is_visible_as_a_warning():
+    result = validate_assessment(
+        [_assessment(contradictory_evidence=True)], CRITERIA, EVIDENCE
+    )
+    assert not result.fatal
+    assert any(flag["type"] == "contradictory_evidence"
+               and flag["severity"] == "warning" for flag in result.flags)
+
+
 def test_supporting_text_must_come_from_cited_chunk():
     result = validate_assessment([_assessment(supporting_text="Led a team of ten engineers.")],
                                  CRITERIA, EVIDENCE)
@@ -125,6 +142,32 @@ def test_coverage_formula_and_mandatory_gap():
     rec = scoring.recommend(cov, {"fatal": False, "warning_count": 0})
     assert "reject" not in rec["text"].lower() and "hire" not in rec["text"].lower()
     assert rec["is_hiring_decision"] is False
+
+
+def test_coverage_reports_mandatory_and_preferred_separately():
+    criteria = [
+        {"id": 1, "name": "Python", "type": "mandatory", "weight": 1.0},
+        {"id": 2, "name": "REST API", "type": "mandatory", "weight": 1.0},
+        {"id": 3, "name": "SQL", "type": "preferred", "weight": 0.5},
+    ]
+    assessments = [
+        {"criterion_id": 1, "status": "Evidenced"},
+        {"criterion_id": 2, "status": "Not Evidenced"},
+        {"criterion_id": 3, "status": "Evidenced"},
+    ]
+    first = scoring.evidence_coverage(assessments, criteria)
+    assert first["percentage"] == 60.0
+    assert first["mandatory"]["percentage"] == 50.0
+    assert first["preferred"]["percentage"] == 100.0
+    assert first["mandatory"]["status_counts"]["Not Evidenced"] == 1
+    assert first["mandatory"]["not_evidenced"] == ["REST API"]
+
+    assessments[1]["status"] = "Evidenced"
+    assessments[2]["status"] = "Partially Evidenced"
+    second = scoring.evidence_coverage(assessments, criteria)
+    assert second["percentage"] == 90.0
+    assert second["mandatory"]["percentage"] == 100.0
+    assert second["preferred"]["percentage"] == 50.0
 
 
 def test_fatal_validation_recommends_manual_review():

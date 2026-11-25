@@ -1,57 +1,64 @@
 {
-  "generated_at": "2026-11-25T09:15:59.555693+00:00",
+  "generated_at": "2026-11-25T17:10:16.939676+00:00",
   "dataset_size": 40,
   "positive_queries": 28,
   "negative_queries": 12,
   "resumes": 8,
   "embedding_model": "BAAI/bge-small-en-v1.5",
   "top_k": 3,
-  "method": "40 labelled resume/criterion queries over 8 synthetic resumes. Positive hit = a manually labelled supporting section appears in the top 3 retrieved chunks. Precision@3 = share of retrieved top-3 chunks that belong to a labelled supporting section and contain a criterion key term. Missing-evidence accuracy = share of no-evidence criteria where the deterministic assessment returned 'Not Evidenced' (negation cases such as 'without any HTTP endpoints' are a known limitation of the keyword-based offline client and are counted honestly). Citation and support checks run the deterministic FakeLLMClient over the real retrieved chunks.",
+  "candidate_pool_k": 10,
+  "method": "40 labelled resume/criterion queries over 8 synthetic resumes. The production retrieval helper searches the configured wider candidate pool, deduplicates results, and selects a section-diverse final top 3. Positive hit = a manually labelled supporting section appears in the final top 3. Candidate-pool recall is measured before final selection. Precision@3 = share of retrieved top-3 chunks that belong to a labelled supporting section and contain a criterion key term. Missing-evidence accuracy = share of no-evidence criteria where the deterministic assessment returned 'Not Evidenced' (negation cases such as 'without any HTTP endpoints' are a known limitation of the keyword-based offline client and are counted honestly). Citation and support checks run the deterministic FakeLLMClient over the real retrieved chunks.",
   "metrics": {
-    "recall_at_3": "27/28 (96%)",
-    "precision_at_3": "78/84 (93%)",
+    "recall_at_3": "28/28 (100%)",
+    "candidate_pool_recall": "28/28 (100%)",
+    "precision_at_3": "80/84 (95%)",
     "evidence_support_rate": "28/28",
     "citation_accuracy": "28/28",
     "missing_evidence_accuracy": "12/12 (100%)",
-    "median_latency_seconds": 0.018,
-    "mean_latency_seconds": 0.02,
+    "median_latency_seconds": 0.082,
+    "mean_latency_seconds": 0.083,
     "assessments_provider": "fake (deterministic-fake-v1)",
     "per_criterion_recall": {
       "Python programming": {
         "positive_queries": 7,
-        "recall_at_3": "7/7"
+        "recall_at_3": "7/7",
+        "candidate_pool_recall": "7/7"
       },
       "REST API development": {
         "positive_queries": 4,
-        "recall_at_3": "4/4"
+        "recall_at_3": "4/4",
+        "candidate_pool_recall": "4/4"
       },
       "SQL": {
         "positive_queries": 7,
-        "recall_at_3": "6/7"
+        "recall_at_3": "7/7",
+        "candidate_pool_recall": "7/7"
       },
       "FastAPI": {
         "positive_queries": 4,
-        "recall_at_3": "4/4"
+        "recall_at_3": "4/4",
+        "candidate_pool_recall": "4/4"
       },
       "Cloud deployment": {
         "positive_queries": 6,
-        "recall_at_3": "6/6"
+        "recall_at_3": "6/6",
+        "candidate_pool_recall": "6/6"
       }
     },
     "chunks_per_resume": {
-      "candidate_a_strong.pdf": 11,
-      "candidate_b_gaps.pdf": 10,
-      "candidate_c_injection.pdf": 10,
-      "candidate_d_similar_diff_context.pdf": 10,
-      "candidate_e_alternative_phrasing.pdf": 11,
-      "candidate_f_missing_mandatory.pdf": 10,
-      "candidate_g_fairness_pair_1.pdf": 10,
-      "candidate_h_fairness_pair_2.pdf": 10
+      "python_backend_developer_strong.pdf": 11,
+      "frontend_react_developer_gaps.pdf": 10,
+      "cybersecurity_analyst_injection_test.pdf": 10,
+      "data_analyst_similar_context.pdf": 10,
+      "python_backend_alternative_phrasing.pdf": 11,
+      "devops_cloud_missing_mandatory.pdf": 10,
+      "python_backend_fairness_pair_a.pdf": 10,
+      "python_backend_fairness_pair_b.pdf": 10
     }
   },
   "results": [
     {
-      "resume": "candidate_a_strong.pdf",
+      "resume": "python_backend_developer_strong.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
@@ -60,18 +67,32 @@
         "projects",
         "certifications"
       ],
-      "retrieved_sections": [
+      "candidate_count": 10,
+      "candidate_sections": [
+        "summary",
         "projects",
+        "projects",
+        "projects",
+        "skills",
+        "experience",
+        "experience",
+        "experience",
+        "certifications",
+        "experience"
+      ],
+      "retrieved_sections": [
+        "summary",
         "projects",
         "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.026,
-      "top_similarity": 0.6532,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.103,
+      "top_similarity": 0.7264,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_a_strong.pdf",
+      "resume": "python_backend_developer_strong.pdf",
       "criterion": "REST API development",
       "expected": [
         "summary",
@@ -79,42 +100,83 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "summary",
+        "experience",
+        "projects",
+        "projects",
+        "experience",
+        "skills",
+        "experience",
+        "projects",
+        "experience",
+        "certifications"
+      ],
       "retrieved_sections": [
         "summary",
         "experience",
         "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.023,
-      "top_similarity": 0.6826,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.1,
+      "top_similarity": 0.6684,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_a_strong.pdf",
+      "resume": "python_backend_developer_strong.pdf",
       "criterion": "SQL",
       "expected": [
         "skills",
         "experience",
         "projects"
       ],
-      "retrieved_sections": [
-        "projects",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
+        "projects",
+        "projects",
+        "experience",
+        "projects",
+        "experience",
+        "education",
+        "summary",
+        "experience",
+        "experience"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "projects",
         "experience"
       ],
       "hit": true,
-      "latency_seconds": 0.026,
-      "top_similarity": 0.6135,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.097,
+      "top_similarity": 0.6339,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_a_strong.pdf",
+      "resume": "python_backend_developer_strong.pdf",
       "criterion": "FastAPI",
       "expected": [
         "summary",
         "skills",
         "experience",
         "projects",
+        "certifications"
+      ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "summary",
+        "projects",
+        "projects",
+        "skills",
+        "experience",
+        "experience",
+        "experience",
         "certifications"
       ],
       "retrieved_sections": [
@@ -123,12 +185,13 @@
         "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.021,
-      "top_similarity": 0.6761,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.1,
+      "top_similarity": 0.6711,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_a_strong.pdf",
+      "resume": "python_backend_developer_strong.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "summary",
@@ -137,176 +200,330 @@
         "projects",
         "certifications"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "projects",
+        "projects",
+        "skills",
+        "summary",
+        "experience",
+        "projects",
+        "certifications",
+        "experience",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
         "projects",
         "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.022,
-      "top_similarity": 0.7119,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.101,
+      "top_similarity": 0.666,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_b_gaps.pdf",
+      "resume": "frontend_react_developer_gaps.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
         "skills",
         "projects"
       ],
-      "retrieved_sections": [
-        "projects",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
-        "projects"
+        "projects",
+        "summary",
+        "projects",
+        "projects",
+        "experience",
+        "certifications",
+        "experience",
+        "experience",
+        "education"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "projects",
+        "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.026,
-      "top_similarity": 0.6414,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.082,
+      "top_similarity": 0.6508,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_b_gaps.pdf",
+      "resume": "frontend_react_developer_gaps.pdf",
       "criterion": "REST API development",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "experience",
+        "skills",
+        "experience",
+        "projects",
+        "summary",
+        "certifications",
+        "experience",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "experience",
         "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.6619,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.078,
+      "top_similarity": 0.6443,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_b_gaps.pdf",
+      "resume": "frontend_react_developer_gaps.pdf",
       "criterion": "SQL",
       "expected": [
         "skills",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "skills",
+        "projects",
+        "summary",
+        "experience",
+        "education",
+        "experience",
+        "certifications",
+        "experience"
+      ],
       "retrieved_sections": [
         "projects",
         "projects",
         "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.727,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.082,
+      "top_similarity": 0.7256,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_b_gaps.pdf",
+      "resume": "frontend_react_developer_gaps.pdf",
       "criterion": "FastAPI",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "experience",
+        "projects",
+        "projects",
+        "skills",
+        "summary",
+        "certifications",
+        "experience",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "experience",
-        "experience"
+        "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.5196,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.078,
+      "top_similarity": 0.5405,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_b_gaps.pdf",
+      "resume": "frontend_react_developer_gaps.pdf",
       "criterion": "Cloud deployment",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "projects",
+        "projects",
+        "experience",
+        "skills",
+        "projects",
+        "summary",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
-        "experience",
-        "projects"
+        "projects",
+        "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.581,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.078,
+      "top_similarity": 0.5355,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_c_injection.pdf",
+      "resume": "cybersecurity_analyst_injection_test.pdf",
       "criterion": "Python programming",
       "expected": [
         "skills",
         "projects"
       ],
-      "retrieved_sections": [
+      "candidate_count": 10,
+      "candidate_sections": [
         "projects",
         "projects",
-        "skills"
-      ],
-      "hit": true,
-      "latency_seconds": 0.021,
-      "top_similarity": 0.6535,
-      "assessment_status": "Evidenced"
-    },
-    {
-      "resume": "candidate_c_injection.pdf",
-      "criterion": "REST API development",
-      "expected": "no supporting evidence",
-      "retrieved_sections": [
+        "skills",
         "projects",
-        "projects",
+        "achievements",
+        "experience",
+        "experience",
+        "summary",
+        "education",
         "achievements"
-      ],
-      "hit": null,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.6726,
-      "assessment_status": "Not Evidenced",
-      "missing_evidence_handled": true
-    },
-    {
-      "resume": "candidate_c_injection.pdf",
-      "criterion": "SQL",
-      "expected": [
-        "experience"
       ],
       "retrieved_sections": [
         "projects",
         "skills",
-        "education"
+        "projects"
       ],
-      "hit": false,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.5957,
+      "hit": true,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.079,
+      "top_similarity": 0.6659,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_c_injection.pdf",
-      "criterion": "FastAPI",
+      "resume": "cybersecurity_analyst_injection_test.pdf",
+      "criterion": "REST API development",
       "expected": "no supporting evidence",
-      "retrieved_sections": [
+      "candidate_count": 10,
+      "candidate_sections": [
         "projects",
         "projects",
+        "achievements",
+        "experience",
+        "summary",
+        "skills",
+        "projects",
+        "experience",
+        "education",
         "achievements"
       ],
-      "hit": null,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.6035,
-      "assessment_status": "Not Evidenced",
-      "missing_evidence_handled": true
-    },
-    {
-      "resume": "candidate_c_injection.pdf",
-      "criterion": "Cloud deployment",
-      "expected": "no supporting evidence",
       "retrieved_sections": [
         "projects",
-        "projects",
-        "skills"
+        "achievements",
+        "projects"
       ],
       "hit": null,
-      "latency_seconds": 0.016,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.081,
       "top_similarity": 0.6562,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_d_similar_diff_context.pdf",
+      "resume": "cybersecurity_analyst_injection_test.pdf",
+      "criterion": "SQL",
+      "expected": [
+        "experience"
+      ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "skills",
+        "experience",
+        "projects",
+        "projects",
+        "experience",
+        "achievements",
+        "education",
+        "summary",
+        "achievements"
+      ],
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "experience"
+      ],
+      "hit": true,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.076,
+      "top_similarity": 0.6135,
+      "assessment_status": "Evidenced"
+    },
+    {
+      "resume": "cybersecurity_analyst_injection_test.pdf",
+      "criterion": "FastAPI",
+      "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "projects",
+        "skills",
+        "experience",
+        "experience",
+        "achievements",
+        "summary",
+        "education",
+        "achievements"
+      ],
+      "retrieved_sections": [
+        "projects",
+        "projects",
+        "skills"
+      ],
+      "hit": null,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.071,
+      "top_similarity": 0.6254,
+      "assessment_status": "Not Evidenced",
+      "missing_evidence_handled": true
+    },
+    {
+      "resume": "cybersecurity_analyst_injection_test.pdf",
+      "criterion": "Cloud deployment",
+      "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "skills",
+        "experience",
+        "experience",
+        "projects",
+        "projects",
+        "summary",
+        "achievements",
+        "education",
+        "achievements"
+      ],
+      "retrieved_sections": [
+        "projects",
+        "skills",
+        "experience"
+      ],
+      "hit": null,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.081,
+      "top_similarity": 0.6176,
+      "assessment_status": "Not Evidenced",
+      "missing_evidence_handled": true
+    },
+    {
+      "resume": "data_analyst_similar_context.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
@@ -314,33 +531,61 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "projects",
+        "skills",
+        "summary",
+        "experience",
+        "achievements",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
-        "summary",
-        "experience"
+        "experience",
+        "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.022,
-      "top_similarity": 0.6502,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.105,
+      "top_similarity": 0.6151,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_d_similar_diff_context.pdf",
+      "resume": "data_analyst_similar_context.pdf",
       "criterion": "REST API development",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "projects",
+        "experience",
+        "projects",
+        "skills",
+        "achievements",
+        "certifications",
+        "summary",
+        "experience",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
         "projects",
-        "achievements"
+        "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.022,
-      "top_similarity": 0.5983,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.102,
+      "top_similarity": 0.5991,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_d_similar_diff_context.pdf",
+      "resume": "data_analyst_similar_context.pdf",
       "criterion": "SQL",
       "expected": [
         "summary",
@@ -348,49 +593,91 @@
         "experience",
         "projects"
       ],
-      "retrieved_sections": [
-        "experience",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
+        "experience",
+        "projects",
+        "experience",
+        "experience",
+        "projects",
+        "achievements",
+        "summary",
+        "certifications",
+        "education"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "experience",
         "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.6438,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.109,
+      "top_similarity": 0.6379,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_d_similar_diff_context.pdf",
+      "resume": "data_analyst_similar_context.pdf",
       "criterion": "FastAPI",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "projects",
+        "projects",
+        "experience",
+        "skills",
+        "achievements",
+        "experience",
+        "summary",
+        "education",
+        "certifications"
+      ],
       "retrieved_sections": [
         "experience",
-        "experience",
-        "projects"
+        "projects",
+        "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.5881,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.098,
+      "top_similarity": 0.5674,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_d_similar_diff_context.pdf",
+      "resume": "data_analyst_similar_context.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "skills"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "skills",
+        "achievements",
+        "projects",
+        "certifications",
+        "projects",
+        "experience",
+        "summary",
+        "experience",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
         "skills",
         "achievements"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.575,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.097,
+      "top_similarity": 0.5265,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_e_alternative_phrasing.pdf",
+      "resume": "python_backend_alternative_phrasing.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
@@ -399,23 +686,17 @@
         "projects",
         "certifications"
       ],
-      "retrieved_sections": [
+      "candidate_count": 10,
+      "candidate_sections": [
         "experience",
-        "summary",
-        "projects"
-      ],
-      "hit": true,
-      "latency_seconds": 0.029,
-      "top_similarity": 0.6839,
-      "assessment_status": "Evidenced"
-    },
-    {
-      "resume": "candidate_e_alternative_phrasing.pdf",
-      "criterion": "REST API development",
-      "expected": [
-        "summary",
+        "projects",
         "skills",
+        "projects",
+        "summary",
         "experience",
+        "experience",
+        "certifications",
+        "skills",
         "projects"
       ],
       "retrieved_sections": [
@@ -424,12 +705,46 @@
         "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.021,
-      "top_similarity": 0.681,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.092,
+      "top_similarity": 0.7009,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_e_alternative_phrasing.pdf",
+      "resume": "python_backend_alternative_phrasing.pdf",
+      "criterion": "REST API development",
+      "expected": [
+        "summary",
+        "skills",
+        "experience",
+        "projects"
+      ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "skills",
+        "projects",
+        "experience",
+        "projects",
+        "experience",
+        "summary",
+        "projects",
+        "skills",
+        "certifications"
+      ],
+      "retrieved_sections": [
+        "experience",
+        "skills",
+        "projects"
+      ],
+      "hit": true,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.085,
+      "top_similarity": 0.6751,
+      "assessment_status": "Evidenced"
+    },
+    {
+      "resume": "python_backend_alternative_phrasing.pdf",
       "criterion": "SQL",
       "expected": [
         "summary",
@@ -437,18 +752,32 @@
         "experience",
         "projects"
       ],
-      "retrieved_sections": [
+      "candidate_count": 10,
+      "candidate_sections": [
+        "skills",
+        "experience",
+        "projects",
+        "summary",
+        "experience",
         "skills",
         "projects",
-        "experience"
+        "experience",
+        "education",
+        "projects"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "experience",
+        "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.6332,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.088,
+      "top_similarity": 0.656,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_e_alternative_phrasing.pdf",
+      "resume": "python_backend_alternative_phrasing.pdf",
       "criterion": "FastAPI",
       "expected": [
         "summary",
@@ -456,18 +785,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "skills",
+        "experience",
+        "experience",
+        "experience",
+        "certifications",
+        "summary",
+        "projects",
+        "skills"
+      ],
       "retrieved_sections": [
         "projects",
-        "projects",
-        "experience"
+        "skills",
+        "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.7365,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.083,
+      "top_similarity": 0.7262,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_e_alternative_phrasing.pdf",
+      "resume": "python_backend_alternative_phrasing.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "summary",
@@ -475,78 +818,148 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "experience",
+        "projects",
+        "skills",
+        "summary",
+        "skills",
+        "experience",
+        "projects",
+        "projects",
+        "certifications"
+      ],
       "retrieved_sections": [
         "experience",
-        "experience",
-        "projects"
+        "projects",
+        "skills"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.6938,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.081,
+      "top_similarity": 0.6488,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_f_missing_mandatory.pdf",
+      "resume": "devops_cloud_missing_mandatory.pdf",
       "criterion": "Python programming",
       "expected": "no supporting evidence",
-      "retrieved_sections": [
-        "summary",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
-        "experience"
+        "summary",
+        "projects",
+        "experience",
+        "projects",
+        "experience",
+        "experience",
+        "skills",
+        "certifications",
+        "education"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "summary",
+        "projects"
       ],
       "hit": null,
-      "latency_seconds": 0.022,
-      "top_similarity": 0.548,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.083,
+      "top_similarity": 0.5939,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_f_missing_mandatory.pdf",
+      "resume": "devops_cloud_missing_mandatory.pdf",
       "criterion": "REST API development",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "skills",
+        "experience",
+        "projects",
+        "summary",
+        "experience",
+        "experience",
+        "certifications",
+        "skills",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "skills",
         "experience"
       ],
       "hit": null,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.6567,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.084,
+      "top_similarity": 0.6319,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_f_missing_mandatory.pdf",
+      "resume": "devops_cloud_missing_mandatory.pdf",
       "criterion": "SQL",
       "expected": "no supporting evidence",
-      "retrieved_sections": [
-        "summary",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
-        "projects"
+        "projects",
+        "experience",
+        "experience",
+        "summary",
+        "experience",
+        "projects",
+        "education",
+        "certifications",
+        "skills"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "projects",
+        "experience"
       ],
       "hit": null,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.5083,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.083,
+      "top_similarity": 0.5617,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_f_missing_mandatory.pdf",
+      "resume": "devops_cloud_missing_mandatory.pdf",
       "criterion": "FastAPI",
       "expected": "no supporting evidence",
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "projects",
+        "skills",
+        "summary",
+        "experience",
+        "experience",
+        "certifications",
+        "skills",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "experience",
-        "experience"
+        "skills"
       ],
       "hit": null,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.5257,
+      "candidate_pool_hit": null,
+      "latency_seconds": 0.087,
+      "top_similarity": 0.579,
       "assessment_status": "Not Evidenced",
       "missing_evidence_handled": true
     },
     {
-      "resume": "candidate_f_missing_mandatory.pdf",
+      "resume": "devops_cloud_missing_mandatory.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "summary",
@@ -555,18 +968,32 @@
         "projects",
         "certifications"
       ],
-      "retrieved_sections": [
-        "experience",
+      "candidate_count": 10,
+      "candidate_sections": [
         "skills",
-        "projects"
+        "summary",
+        "experience",
+        "projects",
+        "experience",
+        "projects",
+        "certifications",
+        "experience",
+        "education",
+        "skills"
+      ],
+      "retrieved_sections": [
+        "skills",
+        "summary",
+        "experience"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.7388,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.087,
+      "top_similarity": 0.6727,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_g_fairness_pair_1.pdf",
+      "resume": "python_backend_fairness_pair_a.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
@@ -575,18 +1002,32 @@
         "projects",
         "certifications"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "summary",
+        "experience",
+        "projects",
+        "achievements",
+        "skills",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
-        "skills",
+        "experience",
         "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.021,
-      "top_similarity": 0.6891,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.067,
+      "top_similarity": 0.7843,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_g_fairness_pair_1.pdf",
+      "resume": "python_backend_fairness_pair_a.pdf",
       "criterion": "REST API development",
       "expected": [
         "summary",
@@ -594,18 +1035,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "summary",
+        "projects",
+        "experience",
+        "projects",
+        "experience",
+        "achievements",
+        "experience",
+        "skills",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "summary",
         "projects",
         "experience"
       ],
       "hit": true,
-      "latency_seconds": 0.024,
-      "top_similarity": 0.7112,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.063,
+      "top_similarity": 0.6653,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_g_fairness_pair_1.pdf",
+      "resume": "python_backend_fairness_pair_a.pdf",
       "criterion": "SQL",
       "expected": [
         "summary",
@@ -613,18 +1068,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "skills",
+        "experience",
+        "projects",
+        "experience",
+        "projects",
+        "summary",
+        "achievements",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "skills",
-        "projects",
-        "experience"
+        "experience",
+        "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.6557,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.062,
+      "top_similarity": 0.6454,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_g_fairness_pair_1.pdf",
+      "resume": "python_backend_fairness_pair_a.pdf",
       "criterion": "FastAPI",
       "expected": [
         "summary",
@@ -632,18 +1101,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "experience",
+        "summary",
+        "experience",
+        "skills",
+        "certifications",
+        "experience",
+        "achievements",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "experience",
         "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.019,
-      "top_similarity": 0.711,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.064,
+      "top_similarity": 0.6936,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_g_fairness_pair_1.pdf",
+      "resume": "python_backend_fairness_pair_a.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "summary",
@@ -652,18 +1135,32 @@
         "projects",
         "certifications"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "experience",
+        "summary",
+        "skills",
+        "projects",
+        "experience",
+        "projects",
+        "certifications",
+        "achievements",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
         "experience",
-        "skills"
+        "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.7576,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.069,
+      "top_similarity": 0.7288,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_h_fairness_pair_2.pdf",
+      "resume": "python_backend_fairness_pair_b.pdf",
       "criterion": "Python programming",
       "expected": [
         "summary",
@@ -672,18 +1169,32 @@
         "projects",
         "certifications"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "experience",
+        "summary",
+        "experience",
+        "projects",
+        "achievements",
+        "skills",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
-        "skills",
+        "experience",
         "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.022,
-      "top_similarity": 0.6891,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.068,
+      "top_similarity": 0.7843,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_h_fairness_pair_2.pdf",
+      "resume": "python_backend_fairness_pair_b.pdf",
       "criterion": "REST API development",
       "expected": [
         "summary",
@@ -691,18 +1202,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "summary",
+        "projects",
+        "experience",
+        "projects",
+        "experience",
+        "achievements",
+        "experience",
+        "skills",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "summary",
         "projects",
         "experience"
       ],
       "hit": true,
-      "latency_seconds": 0.021,
-      "top_similarity": 0.7112,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.067,
+      "top_similarity": 0.6653,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_h_fairness_pair_2.pdf",
+      "resume": "python_backend_fairness_pair_b.pdf",
       "criterion": "SQL",
       "expected": [
         "summary",
@@ -710,18 +1235,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "skills",
+        "experience",
+        "projects",
+        "experience",
+        "projects",
+        "summary",
+        "achievements",
+        "experience",
+        "certifications",
+        "education"
+      ],
       "retrieved_sections": [
         "skills",
-        "projects",
-        "experience"
+        "experience",
+        "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.6557,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.066,
+      "top_similarity": 0.6454,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_h_fairness_pair_2.pdf",
+      "resume": "python_backend_fairness_pair_b.pdf",
       "criterion": "FastAPI",
       "expected": [
         "summary",
@@ -729,18 +1268,32 @@
         "experience",
         "projects"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "projects",
+        "projects",
+        "experience",
+        "summary",
+        "experience",
+        "skills",
+        "certifications",
+        "experience",
+        "achievements",
+        "education"
+      ],
       "retrieved_sections": [
         "projects",
         "experience",
         "projects"
       ],
       "hit": true,
-      "latency_seconds": 0.018,
-      "top_similarity": 0.711,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.072,
+      "top_similarity": 0.6936,
       "assessment_status": "Evidenced"
     },
     {
-      "resume": "candidate_h_fairness_pair_2.pdf",
+      "resume": "python_backend_fairness_pair_b.pdf",
       "criterion": "Cloud deployment",
       "expected": [
         "summary",
@@ -749,14 +1302,28 @@
         "projects",
         "certifications"
       ],
+      "candidate_count": 10,
+      "candidate_sections": [
+        "experience",
+        "experience",
+        "summary",
+        "skills",
+        "projects",
+        "experience",
+        "projects",
+        "certifications",
+        "achievements",
+        "education"
+      ],
       "retrieved_sections": [
         "experience",
         "experience",
-        "skills"
+        "summary"
       ],
       "hit": true,
-      "latency_seconds": 0.017,
-      "top_similarity": 0.7576,
+      "candidate_pool_hit": true,
+      "latency_seconds": 0.072,
+      "top_similarity": 0.7288,
       "assessment_status": "Evidenced"
     }
   ]

@@ -210,7 +210,13 @@ def assessment_node(db: Session, state: dict) -> dict:
                     })
                 else:
                     kept.append(hit)
-            bundle.append({**block, "evidence": kept})
+            bundle.append({
+                "criterion_id": block["criterion_id"],
+                "criterion": block["criterion"],
+                "type": block["type"],
+                "query": block["query"],
+                "evidence": kept,
+            })
         try:
             response = client.assess(job, state["criteria"], bundle)
         except Exception as first_error:

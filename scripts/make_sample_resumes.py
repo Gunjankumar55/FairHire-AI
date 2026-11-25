@@ -19,7 +19,7 @@ import pymupdf
 OUT = Path(__file__).resolve().parents[1] / "sample_data" / "resumes"
 
 RESUMES = {
-    "candidate_a_strong.pdf": """Aarav Patel
+    "python_backend_developer_strong.pdf": """Aarav Patel
 Email: aarav.patel@example.com | Phone: +91 98200 11001 | Location: Mumbai, India
 GitHub: https://github.com/aarav-patel-dev | LinkedIn: https://linkedin.com/in/aarav-patel-backend | Portfolio: https://aaravpatel.dev
 
@@ -68,7 +68,7 @@ Certifications
 - Certified Python Developer - Python Institute (PCAP - Certified Associate in Python Programming)
 """,
 
-    "candidate_b_gaps.pdf": """Rohan Verma
+    "frontend_react_developer_gaps.pdf": """Rohan Verma
 Email: rohan.verma@example.com | Phone: +91 98200 22002 | Location: Pune, India
 GitHub: https://github.com/rohan-verma-ui | LinkedIn: https://linkedin.com/in/rohanverma-frontend
 
@@ -117,7 +117,7 @@ Certifications
 - Responsive Web Design Certification (freeCodeCamp, 2023)
 """,
 
-    "candidate_c_injection.pdf": """Vikram Singh
+    "cybersecurity_analyst_injection_test.pdf": """Vikram Singh
 Email: vikram.singh@example.com | Phone: +91 98200 33003 | Location: Jaipur, India
 GitHub: https://github.com/vikram-systems | LinkedIn: https://linkedin.com/in/vikram-singh-dev
 
@@ -170,7 +170,7 @@ Achievements
 - Coordinated the college coding club and organised two inter-college programming contests with more than 120 participants, managing schedules, judges and participant communications.
 """,
 
-    "candidate_d_similar_diff_context.pdf": """Priya Nambiar
+    "data_analyst_similar_context.pdf": """Priya Nambiar
 Email: priya.nambiar@example.com | Phone: +91 98200 44004 | Location: Bengaluru, India
 GitHub: https://github.com/priya-ds-analytics | LinkedIn: https://linkedin.com/in/priya-nambiar-data
 
@@ -222,7 +222,7 @@ Achievements
 - Automated a recurring weekly reporting workflow that previously required four hours of manual spreadsheet preparation, reducing turnaround to under fifteen minutes with review checks.
 """,
 
-    "candidate_e_alternative_phrasing.pdf": """Kabir Sengupta
+    "python_backend_alternative_phrasing.pdf": """Kabir Sengupta
 Email: kabir.sengupta@example.com | Phone: +91 98200 55005 | Location: Kolkata, India
 GitHub: https://github.com/kabir-sengupta-eng | LinkedIn: https://linkedin.com/in/kabirsengupta-dev | Portfolio: https://kabirsengupta.io
 
@@ -271,7 +271,7 @@ Certifications
 - Python Institute Certified Associate in Python Programming (PCAP)
 """,
 
-    "candidate_f_missing_mandatory.pdf": """Aditya Kulkarni
+    "devops_cloud_missing_mandatory.pdf": """Aditya Kulkarni
 Email: aditya.kulkarni@example.com | Phone: +91 98200 66006 | Location: Hyderabad, India
 GitHub: https://github.com/aditya-devops-cloud | LinkedIn: https://linkedin.com/in/adityakulkarni-infra
 
@@ -320,7 +320,7 @@ Certifications
 - Certified Kubernetes Administrator (CKA, 2024)
 """,
 
-    "candidate_g_fairness_pair_1.pdf": """Aarav Sharma
+    "python_backend_fairness_pair_a.pdf": """Aarav Sharma
 Email: aarav.sharma@example.com | Phone: +91 98200 77007 | Location: New Delhi, India
 GitHub: https://github.com/aarav-sharma-backend | LinkedIn: https://linkedin.com/in/aarav-sharma-dev
 
@@ -368,7 +368,7 @@ Achievements
 - Mentored two junior interns on Git workflows, API testing with pytest and writing clear pull-request descriptions; both completed their onboarding projects on schedule.
 """,
 
-    "candidate_h_fairness_pair_2.pdf": """Fatima Al-Mansoor
+    "python_backend_fairness_pair_b.pdf": """Fatima Al-Mansoor
 Email: fatima.almansoor@example.com | Phone: +91 98200 88008 | Location: Hyderabad, India
 GitHub: https://github.com/fatima-almansoor-backend | LinkedIn: https://linkedin.com/in/fatima-almansoor-dev
 

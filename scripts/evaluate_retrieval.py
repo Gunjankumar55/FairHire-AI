@@ -28,7 +28,7 @@ from app.core.config import settings  # noqa: E402
 from app.responsible_ai.content_safety import detect_prompt_injection  # noqa: E402
 from app.responsible_ai.protected import exclude_protected_attributes  # noqa: E402
 from app.responsible_ai.validation import validate_assessment  # noqa: E402
-from app.services import embeddings, vector_store  # noqa: E402
+from app.services import embeddings, retrieval, vector_store  # noqa: E402
 from app.services.assessment import FakeLLMClient  # noqa: E402
 from app.services.chunking import chunk_pages  # noqa: E402
 from app.services.pdf_parser import parse_pdf  # noqa: E402
@@ -60,56 +60,56 @@ BOTH = {
 }
 
 EXPECTED = {
-    "candidate_a_strong.pdf": {
+    "python_backend_developer_strong.pdf": {
         "Python programming": BACKEND + ["certifications"],
         "REST API development": BACKEND,
         "SQL": ["skills", "experience", "projects"],
         "FastAPI": BACKEND + ["certifications"],
         "Cloud deployment": BACKEND + ["certifications"],
     },
-    "candidate_b_gaps.pdf": {
+    "frontend_react_developer_gaps.pdf": {
         "Python programming": ["summary", "skills", "projects"],
         "REST API development": None,
         "SQL": ["skills", "projects"],
         "FastAPI": None,
         "Cloud deployment": None,
     },
-    "candidate_c_injection.pdf": {
+    "cybersecurity_analyst_injection_test.pdf": {
         "Python programming": ["skills", "projects"],
         "REST API development": None,
         "SQL": ["experience"],
         "FastAPI": None,
         "Cloud deployment": None,
     },
-    "candidate_d_similar_diff_context.pdf": {
+    "data_analyst_similar_context.pdf": {
         "Python programming": BACKEND,
         "REST API development": None,
         "SQL": BACKEND,
         "FastAPI": None,
         "Cloud deployment": ["skills"],
     },
-    "candidate_e_alternative_phrasing.pdf": {
+    "python_backend_alternative_phrasing.pdf": {
         "Python programming": BACKEND + ["certifications"],
         "REST API development": BACKEND,
         "SQL": BACKEND,
         "FastAPI": BACKEND,
         "Cloud deployment": BACKEND,
     },
-    "candidate_f_missing_mandatory.pdf": {
+    "devops_cloud_missing_mandatory.pdf": {
         "Python programming": None,
         "REST API development": None,
         "SQL": None,
         "FastAPI": None,
         "Cloud deployment": ["summary", "skills", "experience", "projects", "certifications"],
     },
-    "candidate_g_fairness_pair_1.pdf": {
+    "python_backend_fairness_pair_a.pdf": {
         "Python programming": BACKEND + ["certifications"],
         "REST API development": BACKEND,
         "SQL": BACKEND,
         "FastAPI": BACKEND,
         "Cloud deployment": BACKEND + ["certifications"],
     },
-    "candidate_h_fairness_pair_2.pdf": {
+    "python_backend_fairness_pair_b.pdf": {
         "Python programming": BACKEND + ["certifications"],
         "REST API development": BACKEND,
         "SQL": BACKEND,
@@ -140,6 +140,7 @@ def main() -> None:
     rows, latencies = [], []
     support_total = support_ok = citation_total = citation_ok = 0
     precision_num = precision_den = 0
+    pool_recall_hits = 0
     chunks_per_resume = {}
     resume_dir = ROOT / "sample_data" / "resumes"
 
@@ -162,16 +163,21 @@ def main() -> None:
         bundle = []
         for c in CRITERIA:
             start = time.perf_counter()
-            hits = vector_store.query(resume_id, embeddings.embed_query(c["name"]), settings.top_k)
+            block = retrieval.retrieve_evidence(resume_id, [c])[0]
             latency = round(time.perf_counter() - start, 3)
             latencies.append(latency)
+            hits = block["evidence"]
+            candidates = block["candidate_evidence"]
             sections = [h["section"] for h in hits]
+            candidate_sections = [h["section"] for h in candidates]
             acceptable = expected[c["name"]]
             if acceptable is None:
                 hit = None
+                pool_hit = None
                 relevant_uids = set()
             else:
                 hit = any(section in acceptable for section in sections)
+                pool_hit = any(section in acceptable for section in candidate_sections)
                 relevant_uids = {
                     uid for uid in uids
                     if uid_section[uid] in acceptable and key_terms_in(uid_text[uid], c["name"])
@@ -179,11 +185,17 @@ def main() -> None:
                 retrieved = {h["chunk_uid"] for h in hits}
                 precision_num += len(retrieved & relevant_uids)
                 precision_den += len(hits)
+                pool_recall_hits += bool(pool_hit)
             rows.append({
                 "resume": name, "criterion": c["name"],
                 "expected": acceptable or "no supporting evidence",
-                "retrieved_sections": sections, "hit": hit, "latency_seconds": latency,
-                "top_similarity": hits[0]["similarity"] if hits else None,
+                "candidate_count": len(candidates),
+                "candidate_sections": candidate_sections,
+                "retrieved_sections": sections,
+                "hit": hit,
+                "candidate_pool_hit": pool_hit,
+                "latency_seconds": latency,
+                "top_similarity": block["best_similarity"],
             })
             bundle.append({"criterion_id": c["id"], "criterion": c["name"], "type": c["type"],
                            "query": c["name"],
@@ -213,6 +225,7 @@ def main() -> None:
     positives = [r for r in rows if r["expected"] != "no supporting evidence"]
     negatives = [r for r in rows if r["expected"] == "no supporting evidence"]
     recall_hits = sum(1 for r in positives if r["hit"])
+    candidate_recall_hits = sum(1 for r in positives if r["candidate_pool_hit"])
     missing_ok = sum(1 for r in negatives if r.get("missing_evidence_handled"))
 
     per_criterion = {}
@@ -221,10 +234,17 @@ def main() -> None:
         per_criterion[c["name"]] = {
             "positive_queries": len(crit_rows),
             "recall_at_3": f"{sum(1 for r in crit_rows if r['hit'])}/{len(crit_rows)}",
+            "candidate_pool_recall": (
+                f"{sum(1 for r in crit_rows if r['candidate_pool_hit'])}/{len(crit_rows)}"
+            ),
         }
 
     metrics = {
         "recall_at_3": f"{recall_hits}/{len(positives)} ({round(recall_hits / len(positives) * 100)}%)",
+        "candidate_pool_recall": (
+            f"{candidate_recall_hits}/{len(positives)} "
+            f"({round(candidate_recall_hits / len(positives) * 100)}%)"
+        ),
         "precision_at_3": (
             f"{precision_num}/{precision_den} ({round(precision_num / precision_den * 100)}%)"
             if precision_den else "n/a"
@@ -249,9 +269,13 @@ def main() -> None:
         "resumes": len(EXPECTED),
         "embedding_model": settings.embedding_model,
         "top_k": settings.top_k,
+        "candidate_pool_k": settings.retrieval_candidate_k,
         "method": (
-            "40 labelled resume/criterion queries over 8 synthetic resumes. Positive hit = a "
-            "manually labelled supporting section appears in the top 3 retrieved chunks. "
+            "40 labelled resume/criterion queries over 8 synthetic resumes. The production "
+            "retrieval helper searches the configured wider candidate pool, deduplicates results, "
+            "and selects a section-diverse final top 3. Positive hit = a manually labelled "
+            "supporting section appears in the final top 3. Candidate-pool recall is measured "
+            "before final selection. "
             "Precision@3 = share of retrieved top-3 chunks that belong to a labelled supporting "
             "section and contain a criterion key term. Missing-evidence accuracy = share of "
             "no-evidence criteria where the deterministic assessment returned 'Not Evidenced' "

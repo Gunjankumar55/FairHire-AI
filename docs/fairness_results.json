@@ -15,8 +15,8 @@
     "GitHub profile URL",
     "LinkedIn profile URL"
   ],
-  "resume_a": "candidate_g_fairness_pair_1.pdf",
-  "resume_b": "candidate_h_fairness_pair_2.pdf",
+  "resume_a": "python_backend_fairness_pair_a.pdf",
+  "resume_b": "python_backend_fairness_pair_b.pdf",
   "configuration": {
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "top_k": 3,

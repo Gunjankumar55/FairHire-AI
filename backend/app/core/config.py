@@ -22,6 +22,7 @@ class Settings:
         self.embedding_model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
         self.chroma_dir = self.data_dir / "chroma"
         self.top_k = int(os.getenv("TOP_K", "3"))  # BRD: top 3 chunks per criterion
+        self.retrieval_candidate_k = int(os.getenv("RETRIEVAL_CANDIDATE_K", "10"))
         # fewer extracted characters than this => treat as scanned/empty (no OCR in MVP)
         self.min_text_chars = 50
         # --- LLM assessment ---
@@ -39,7 +40,7 @@ class Settings:
             if m.strip()
         ]
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
-        self.prompt_version = "assessment-v1"
+        self.prompt_version = "assessment-v2"
         self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
         self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
         # If the live model is misconfigured/unavailable, still produce deterministic evidence-based

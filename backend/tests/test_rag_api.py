@@ -25,6 +25,8 @@ def test_evidence_top3_with_provenance(client):
     assert body["job_version"] == 1 and len(body["results"]) == 5
     rest = next(x for x in body["results"] if x["criterion"] == "REST API development")
     assert len(rest["evidence"]) <= 3
+    assert rest["candidate_count"] >= len(rest["evidence"])
+    assert len(rest["candidate_evidence"]) >= len(rest["evidence"])
     top = rest["evidence"][0]
     assert "REST" in top["text"] and top["section"] == "projects" and top["page"] == 1
     fastapi = next(x for x in body["results"] if x["criterion"] == "FastAPI")

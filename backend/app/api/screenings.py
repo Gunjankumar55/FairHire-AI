@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_user, require_roles
+from app.core.security import get_current_user, require_roles, user_roles
 from app.database.connection import get_db
 from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HumanDecision, Job,
                                  Resume, ScreeningRun, User)
@@ -34,7 +34,8 @@ STAGES = [
     ("screening", "Screening"),
     ("awaiting_review", "Awaiting review"),
     ("manual_review", "Needs attention"),
-    ("shortlist", "Shortlisted"),
+    ("assessment", "Assessment given"),
+    ("shortlist", "Shortlist for next round"),
     ("interview", "Interview"),
     ("hold", "On hold"),
     ("reject", "Rejected"),
@@ -44,15 +45,17 @@ ALL_ROLES = ["recruiter", "hiring_manager", "compliance", "system_admin"]
 
 
 def _stage(run: ScreeningRun) -> str:
-    if run.status in ("created", "processing"):
-        return "screening"
-    if run.status == "awaiting_review":
-        return "awaiting_review"
-    if run.status in ("manual_review", "failed"):
-        return "manual_review"
     if run.decision:
         return run.decision.final_decision if run.decision.final_decision in (
             "shortlist", "interview", "hold", "reject") else "awaiting_review"
+    if run.status in ("created", "processing"):
+        return "screening"
+    if run.status in ("manual_review", "failed"):
+        return "manual_review"
+    if run.pipeline_stage == "assessment":
+        return "assessment"
+    if run.status == "awaiting_review":
+        return "awaiting_review"
     return "awaiting_review"
 
 
@@ -63,6 +66,8 @@ def _audit_visible_to(action: str) -> list[str]:
     records the decision, HR Compliance and the System Administrator. Operational events
     (job creation, approvals, uploads, workflow runs) remain visible to every role.
     """
+    if action.startswith(("admin.", "audit.")):
+        return ["system_admin"]
     if action.startswith(("screening.human_decision", "screening.accept", "screening.override",
                           "screening.hold", "screening.review", "screening.reanalysis",
                           "screening.communication")):
@@ -79,6 +84,9 @@ class ReviewIn(BaseModel):
     action: str = Field(pattern="^(accept|override|request_reanalysis)$")
     final_decision: str | None = None
     rationale: str = Field(min_length=1, max_length=4000)
+
+class AssessmentGivenIn(BaseModel):
+    notes: str = Field(min_length=1, max_length=2000)
 
 
 def _err(status: int, code: str, message: str) -> HTTPException:
@@ -167,6 +175,7 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
                 confidence=a.get("confidence", 0.0),
                 explanation=a.get("explanation", ""),
                 missing_or_uncertain=a.get("missing_or_uncertain", False),
+                contradictory_evidence=a.get("contradictory_evidence", False),
                 validation_flags=[f for f in (run.validation or {}).get("flags", [])
                                   if f.get("criterion_id") == a["criterion_id"]],
             ))
@@ -230,12 +239,17 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
             "confidence": a.confidence,
             "explanation": a.explanation,
             "missing_or_uncertain": a.missing_or_uncertain,
+            "contradictory_evidence": a.contradictory_evidence,
             "validation_flags": a.validation_flags,
             "evidence": [hits[i] for i in a.evidence_chunk_ids if i in hits],
         })
     return {
         "id": run.id,
         "status": run.status,
+        "pipeline_stage": run.pipeline_stage,
+        "pipeline_stage_note": run.pipeline_stage_note,
+        "stage": _stage(run),
+        "stage_label": STAGE_LABELS.get(_stage(run), run.status),
         "job": {
             "id": job.id,
             "title": job.title,
@@ -271,6 +285,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
             "llm_model": run.llm_model,
             "prompt_version": run.prompt_version,
             "top_k": run.top_k,
+            "retrieval_candidate_k": run.retrieval_candidate_k,
             "fallback_used": bool(llm_metadata.get("fallback_used")),
         },
         "human_decision": {
@@ -312,6 +327,7 @@ def start_screening(
         llm_provider=settings.llm_provider,
         llm_model=settings.llm_model,
         prompt_version=settings.prompt_version, top_k=settings.top_k,
+        retrieval_candidate_k=settings.retrieval_candidate_k,
         correlation_id=f"corr-{uuid.uuid4().hex[:12]}",
         timings={}, errors=[],
     )
@@ -400,7 +416,7 @@ def get_screening(screening_id: int, user: User = Depends(get_current_user),
 def review_screening(
     screening_id: int,
     payload: ReviewIn,
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", allow_admin=False)),
     db: Session = Depends(get_db),
 ):
     run = db.get(ScreeningRun, screening_id)
@@ -446,6 +462,7 @@ def review_screening(
             final_decision=payload.final_decision,
             original_recommendation=recommendation, rationale=rationale,
         ))
+        run.pipeline_stage = payload.final_decision
     audit.record(db, user=user, action=f"screening.{payload.action}", entity_type="screening_run",
                  entity_id=run.id, correlation_id=run.correlation_id,
                  detail={"final_decision": payload.final_decision,
@@ -455,6 +472,39 @@ def review_screening(
     interrupted = bool(snapshot.next)
     state = dict(snapshot.values) if snapshot.values else {}
     _sync(db, run, state, interrupted)
+    db.refresh(run)
+    return _run_detail(run, db)
+
+
+@router.post("/screenings/{screening_id}/assessment")
+def record_assessment_given(
+    screening_id: int,
+    payload: AssessmentGivenIn,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    """Record an assessment step completed outside FairHire; this does not send a test."""
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if run.status != "awaiting_review" or not run.assessments:
+        raise _err(409, "assessment_stage_unavailable",
+                   "A completed evidence review is required before recording an assessment.")
+    if run.pipeline_stage == "assessment":
+        raise _err(409, "assessment_already_recorded",
+                   "An assessment has already been recorded for this screening.")
+    notes = payload.notes.strip()
+    if not notes:
+        raise _err(422, "assessment_details_required",
+                   "Describe the assessment that was given.")
+    run.pipeline_stage = "assessment"
+    run.pipeline_stage_note = notes
+    audit.record(
+        db, user=user, action="screening.assessment_given", entity_type="screening_run",
+        entity_id=run.id, correlation_id=run.correlation_id,
+        detail={"notes": notes},
+    )
+    db.commit()
     db.refresh(run)
     return _run_detail(run, db)
 
@@ -608,6 +658,7 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "decision": decision.final_decision if decision else None,
             "decision_action": decision.action if decision else None,
             "decision_rationale": decision.rationale if decision else None,
+            "pipeline_stage_note": run.pipeline_stage_note,
             "reviewer_name": reviewer.name if reviewer else None,
             "reanalysis_count": run.reanalysis_count,
             "report_available": run.report is not None,
@@ -664,7 +715,8 @@ def _visible_audit_rows(user: User, db: Session, *, action: str | None = None,
     if end:
         query = query.filter(AuditEvent.created_at <= end)
     rows = query.order_by(AuditEvent.id.desc()).limit(limit).all()
-    return [e for e in rows if user.role in _audit_visible_to(e.action)]
+    roles = set(user_roles(user))
+    return [e for e in rows if roles.intersection(_audit_visible_to(e.action))]
 
 
 @router.get("/audit-logs")
@@ -699,6 +751,19 @@ def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
     return out
+
+
+@router.delete("/audit-logs")
+def clear_audit_logs(user: User = Depends(require_roles("system_admin")),
+                     db: Session = Depends(get_db)):
+    deleted_count = db.query(AuditEvent).count()
+    db.query(AuditEvent).delete(synchronize_session=False)
+    audit.record(
+        db, user=user, action="audit.logs_cleared", entity_type="audit_log",
+        detail={"deleted_count": deleted_count},
+    )
+    db.commit()
+    return {"deleted_count": deleted_count}
 
 
 @router.get("/audit-logs/export")

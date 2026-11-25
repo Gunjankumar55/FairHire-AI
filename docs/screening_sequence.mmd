@@ -6,6 +6,7 @@ sequenceDiagram
     participant VD as ChromaDB
     participant GM as Gemini
     participant Comp as HR Compliance
+    participant Admin as System Administrator
 
     Rec->>FE: create job + 3-5 criteria
     FE->>BE: POST /jobs (recruiter token)
@@ -14,7 +15,7 @@ sequenceDiagram
     FE->>BE: POST /jobs/{id}/approve (manager token)
     BE->>DB: approval_status=approved, version frozen
 
-    Rec->>FE: upload candidate_a_strong.pdf
+    Rec->>FE: upload python_backend_developer_strong.pdf
     FE->>BE: POST /resumes/upload
     BE->>BE: PyMuPDF parse + Presidio PII mask + protected exclusion
     BE->>DB: store resume
@@ -22,8 +23,10 @@ sequenceDiagram
     FE->>BE: POST /screenings (job_id, resume_id)
     BE->>BE: LangGraph invoke (thread_id)
     BE->>VD: index chunks + embeddings
-    BE->>VD: top-3 retrieval per criterion
-    BE->>GM: ONE assessment call (evidence block)
+    BE->>VD: candidate pool retrieval per criterion (default 10)
+    VD-->>BE: ranked passages with source metadata
+    BE->>BE: deduplicate + prefer source-section diversity
+    BE->>GM: ONE assessment call (final top-3 evidence only)
     GM-->>BE: structured JSON per criterion
     BE->>BE: Responsible-AI validation + coverage
     BE-->>FE: 201 awaiting_review (human-review interrupt)
@@ -31,7 +34,12 @@ sequenceDiagram
 
     Rec->>FE: open run, inspect cited evidence + authenticated PDF
     FE->>BE: GET /screenings/{id}, GET /resumes/{id}/file
-    Rec->>FE: accept/override + shortlist/interview/hold/reject + rationale
+    opt Assessment given outside FairHire
+        Rec->>FE: record assessment details
+        FE->>BE: POST /screenings/{id}/assessment
+        BE->>DB: pipeline stage + audit event (no test sent)
+    end
+    Rec->>FE: accept/override + shortlist-next-round/interview/hold/reject + rationale
     FE->>BE: POST /screenings/{id}/review (recruiter token)
     BE->>BE: Command(resume=decision), graph resumes
     BE->>DB: HumanDecision + original recommendation preserved
@@ -47,5 +55,9 @@ sequenceDiagram
     Comp->>FE: compliance dashboard
     FE->>BE: GET /compliance/dashboard
     BE-->>FE: fairness, incidents, governance, decision mix
+
+    Admin->>FE: clear stored audit events (explicit confirmation)
+    FE->>BE: DELETE /audit-logs
+    BE->>DB: delete stored rows + record audit.logs_cleared
 
     note over BE,GM: LLM_PROVIDER=fake => deterministic offline client.<br/>google => live Gemini.<br/>React never calls Gemini.

@@ -66,7 +66,36 @@ def test_stale_token_role_rejected(anon_client, db_session_factory):
     assert anon_client.get("/auth/me", headers=headers).status_code == 401
 
 
-def test_users_requires_auth(anon_client, client):
+def test_users_requires_auth(anon_client, client, headers_for):
     assert anon_client.get("/users").status_code == 401
-    users = client.get("/users").json()
+    assert client.get("/users").status_code == 403
+    users = client.get("/users", headers=headers_for("system_admin")).json()
     assert {u["role"] for u in users} == {"recruiter", "hiring_manager", "compliance", "system_admin"}
+
+
+def test_multiple_roles_combine_permissions(client, headers_for, anon_client):
+    job = client.post("/jobs", json=JOB).json()
+    recruiter = client.get("/users", headers=headers_for("system_admin")).json()
+    recruiter_id = next(row["id"] for row in recruiter if row["role"] == "recruiter")
+    updated = client.patch(
+        f"/admin/users/{recruiter_id}",
+        headers=headers_for("system_admin"),
+        json={"roles": ["recruiter", "hiring_manager"]},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["user"]["roles"] == ["recruiter", "hiring_manager"]
+    assert updated.json()["user"]["effective_permissions"]["jobs_criteria"] == [
+        "delete", "read", "write"
+    ]
+
+    login = anon_client.post("/auth/login", json={"email": "recruiter@fairhire.demo"}).json()
+    token_headers = {"Authorization": f"Bearer {login['token']}"}
+    assert login["user"]["roles"] == ["recruiter", "hiring_manager"]
+    approved = client.post(f"/jobs/{job['id']}/approve", headers=token_headers)
+    assert approved.status_code == 200
+
+
+def test_crud_permissions_are_enforced_by_resource(client, headers_for):
+    response = client.post("/jobs", headers=headers_for("compliance"), json=JOB)
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "permission_denied"

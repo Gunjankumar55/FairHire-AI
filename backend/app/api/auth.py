@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.core.security import DEMO_USERS, create_token, get_current_user
+from app.core.security import DEMO_USERS, create_token, get_current_user, require_roles
 from app.database.connection import get_db
 from app.database.models import User
 from app.services import audit
@@ -23,6 +23,7 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: str
+    roles: list[str]
 
 
 class LoginOut(BaseModel):
@@ -51,7 +52,7 @@ def me(user: User = Depends(get_current_user)):
 
 
 @router.get("/users", response_model=list[UserOut])
-def list_users(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_users(user: User = Depends(require_roles("system_admin")), db: Session = Depends(get_db)):
     return db.query(User).order_by(User.id).all()
 
 

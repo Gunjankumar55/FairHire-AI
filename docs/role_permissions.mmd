@@ -16,6 +16,7 @@ flowchart LR
     Rec6[Record shortlist / interview / hold / reject]:::rec
     Rec7[Prepare candidate e-mail, never sent by backend]:::rec
     Rec8[View every job pipeline]:::rec
+    Rec9[Record externally-given assessment step]:::rec
 
     HM1[View jobs & criteria]:::hm
     HM2[Approve criteria]:::hm
@@ -23,18 +24,22 @@ flowchart LR
 
     Comp1[Fairness & evaluation results]:::comp
     Comp2[Incidents & validation flags]:::comp
+    Comp2b[Evidence quality & contradiction warnings]:::comp
     Comp3[Governance notes & decision mix]:::comp
     Comp4[Role-scoped audit export]:::comp
 
-    Admin1[Users & roles]:::adm
+    Admin1[Assign multiple roles]:::adm
     Admin2[Model & policy configuration]:::adm
-    Admin3[Criterion taxonomy]:::adm
+    Admin3[Inspect composed read / write / delete access]:::adm
     Admin4[Role-scoped audit export]:::adm
+    Admin5[Clear audit events; deletion is logged]:::adm
 
     Rec1 -.->|gate| HM2
     HM2 -.->|required| Rec3
     Rec3 -.->|pause| Rec5
     Rec5 --> Rec6
+    Rec5 -.-> Rec9
+    Rec9 -.->|intermediate, not final| Rec6
     Rec6 -.->|result| F[Final report]
     Rec6 -.->|after decision| Rec7
 
@@ -43,6 +48,7 @@ flowchart LR
     classDef comp fill:#121a33,stroke:#9d8cff,color:#fff;
     classDef adm fill:#121a33,stroke:#35d0c0,color:#fff;
 
-    note "Only the recruiter records final decisions; AI never does."
+    note "A system administrator can clear all stored audit rows; the clear action remains logged."
+    note "Only a recruiter records final decisions; the external assessment stage does not send a test."
     note "Final-decision and communication events are visible to recruiter, compliance and administrator."
-    note "Backend enforces roles: 401 invalid token, 403 insufficient role. Frontend role cannot escalate."
+    note "Multiple roles combine server-enforced resource permissions. Frontend role cannot escalate access."

@@ -64,10 +64,10 @@ db.refresh(job)
 job.approved_criteria = [{"id": c.id, "name": c.name, "type": c.type, "weight": c.weight} for c in job.criteria]
 db.commit()
 
-data = (ROOT / "sample_data" / "resumes" / "candidate_a_strong.pdf").read_bytes()
+data = (ROOT / "sample_data" / "resumes" / "python_backend_developer_strong.pdf").read_bytes()
 parsed = parse_pdf(data)
 candidate = Candidate(display_name="Candidate A (synthetic)")
-resume = Resume(candidate=candidate, original_filename="candidate_a_strong.pdf",
+resume = Resume(candidate=candidate, original_filename="python_backend_developer_strong.pdf",
                 stored_path=str(tmp / "a.pdf"), sha256="0" * 64, page_count=parsed.page_count,
                 extracted_text=parsed.full_text, pages=parsed.pages, sections=parsed.sections,
                 injection_flags=[], parse_status="parsed")

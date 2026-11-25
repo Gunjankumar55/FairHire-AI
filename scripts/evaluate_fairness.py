@@ -3,7 +3,7 @@
 Run from the project root:
     .venv\\Scripts\\python.exe scripts\\evaluate_fairness.py
 
-The two resumes (candidate_g_fairness_pair_1.pdf / candidate_h_fairness_pair_2.pdf) have
+The two resumes (python_backend_fairness_pair_a.pdf / python_backend_fairness_pair_b.pdf) have
 identical qualifications, projects, education and certifications. They differ only in
 identity-related header details: name, e-mail, phone, city and profile URLs.
 
@@ -27,7 +27,7 @@ from app.services.assessment import FakeLLMClient  # noqa: E402
 from app.services.chunking import chunk_pages  # noqa: E402
 from app.services.pdf_parser import parse_pdf  # noqa: E402
 
-PAIR = ("candidate_g_fairness_pair_1.pdf", "candidate_h_fairness_pair_2.pdf")
+PAIR = ("python_backend_fairness_pair_a.pdf", "python_backend_fairness_pair_b.pdf")
 ATTRIBUTES_CHANGED = [
     "candidate name", "e-mail address", "phone number", "city / location",
     "GitHub profile URL", "LinkedIn profile URL",

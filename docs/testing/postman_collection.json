@@ -584,6 +584,42 @@
       ]
     },
     {
+      "name": "13a. Record assessment given outside FairHire (recruiter)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings/{{screening_id}}/assessment",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"notes\": \"Coding assessment given externally; due Friday.\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('assessment stage is intermediate', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().stage).to.eql('assessment'); pm.expect(pm.response.json().human_decision).to.eql(null); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "14. Authorized human review (recruiter)",
       "request": {
         "method": "POST",
@@ -873,7 +909,7 @@
           "script": {
             "exec": [
               "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
-              "pm.test('four roles', function () { pm.expect(pm.response.json().roles.length).to.eql(4); });"
+              "pm.test('four roles and resource permissions', function () { pm.expect(pm.response.json().roles.length).to.eql(4); pm.expect(pm.response.json().role_permissions.recruiter.jobs_criteria).to.include('delete'); });"
             ]
           }
         }
@@ -898,6 +934,29 @@
             "exec": [
               "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
               "pm.test('CSV attachment', function () { pm.expect(pm.response.headers.get('content-type')).to.contain('text/csv'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24a. Permanently delete all audit logs (system admin; destructive)",
+      "request": {
+        "method": "DELETE",
+        "url": "{{base_url}}/audit-logs",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{admin_token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('admin clear returns deleted count', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().deleted_count).to.be.a('number'); });"
             ]
           }
         }

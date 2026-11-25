@@ -29,6 +29,40 @@ TOKEN_TTL_SECONDS = int(os.getenv("TOKEN_TTL_SECONDS", "43200"))  # 12h demo ses
 
 ROLES = ("recruiter", "hiring_manager", "compliance", "system_admin")
 
+RESOURCES = {
+    "users_settings": "Users & settings",
+    "jobs_criteria": "Jobs & criteria",
+    "candidates_resumes": "Candidates & resumes",
+    "screenings_reports": "Screenings & reports",
+    "audit_logs": "Audit logs",
+    "compliance_governance": "Compliance & governance",
+}
+ROLE_PERMISSIONS = {
+    "recruiter": {
+        "jobs_criteria": ("read", "write", "delete"),
+        "candidates_resumes": ("read", "write"),
+        "screenings_reports": ("read", "write"),
+        "audit_logs": ("read",),
+    },
+    "hiring_manager": {
+        "jobs_criteria": ("read", "write"),
+        "candidates_resumes": ("read",),
+        "screenings_reports": ("read",),
+        "audit_logs": ("read",),
+        "compliance_governance": ("read",),
+    },
+    "compliance": {
+        "jobs_criteria": ("read",),
+        "candidates_resumes": ("read",),
+        "screenings_reports": ("read",),
+        "audit_logs": ("read",),
+        "compliance_governance": ("read", "write"),
+    },
+    "system_admin": {
+        resource: ("read", "write", "delete") for resource in RESOURCES
+    },
+}
+
 DEMO_USERS = [
     {"name": "Riya Recruiter", "email": "recruiter@fairhire.demo", "role": "recruiter"},
     {"name": "Mohan Hiring Manager", "email": "manager@fairhire.demo", "role": "hiring_manager"},
@@ -49,6 +83,7 @@ def create_token(user: User) -> str:
     payload = {
         "sub": user.id,
         "role": user.role,
+        "roles": user_roles(user),
         "email": user.email,
         "exp": int(time.time()) + TOKEN_TTL_SECONDS,
     }
@@ -78,6 +113,50 @@ def _unauthorized(message: str = "Valid bearer token required.") -> HTTPExceptio
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+def user_roles(user: User) -> list[str]:
+    roles = list(user.roles or []) if hasattr(user, "roles") else []
+    if not roles and user.role:
+        roles = [user.role]
+    return list(dict.fromkeys(role for role in roles if role in ROLES))
+
+
+def has_role(user: User, role: str) -> bool:
+    return role in user_roles(user)
+
+
+def effective_permissions(user: User) -> dict[str, list[str]]:
+    permissions = {resource: set() for resource in RESOURCES}
+    for role in user_roles(user):
+        for resource, actions in ROLE_PERMISSIONS[role].items():
+            permissions[resource].update(actions)
+    return {resource: sorted(actions) for resource, actions in permissions.items()}
+
+
+def _request_resource(path: str) -> str | None:
+    if path.startswith(("/admin", "/users")):
+        return "users_settings"
+    if path.startswith("/jobs"):
+        return "jobs_criteria"
+    if path.startswith(("/resumes", "/rag")):
+        return "candidates_resumes"
+    if path.startswith(("/screenings", "/dashboard")):
+        return "screenings_reports"
+    if path.startswith("/audit-logs"):
+        return "audit_logs"
+    if path.startswith("/compliance"):
+        return "compliance_governance"
+    return None
+
+
+def _request_action(method: str) -> str | None:
+    if method in ("GET", "HEAD"):
+        return "read"
+    if method in ("POST", "PUT", "PATCH"):
+        return "write"
+    if method == "DELETE":
+        return "delete"
+    return None
+
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     header = request.headers.get("Authorization", "")
@@ -89,22 +168,38 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, payload.get("sub"))
     if not user or not user.active:
         raise _unauthorized("User no longer exists or is inactive.")
-    # The role is re-read from the DB, so a tampered/stale token cannot escalate privileges.
-    if user.role != payload.get("role"):
-        raise _unauthorized("Token role is stale. Please sign in again.")
+    # Roles are re-read from the DB, so a stale token cannot keep revoked permissions.
+    token_roles = payload.get("roles", [payload.get("role")])
+    if user.role != payload.get("role") or set(user_roles(user)) != set(token_roles or []):
+        raise _unauthorized("Token roles are stale. Please sign in again.")
+    resource = _request_resource(request.url.path)
+    action = _request_action(request.method)
+    if resource and action not in effective_permissions(user)[resource]:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "permission_denied",
+                "message": f"Your assigned roles do not allow {action} access to "
+                           f"{RESOURCES[resource]}.",
+            },
+        )
     return user
 
 
-def require_roles(*roles: str):
+def require_roles(*roles: str, allow_admin: bool = True):
     """FastAPI dependency factory. Missing/invalid token -> 401, wrong role -> 403."""
 
     def dependency(user: User = Depends(get_current_user)) -> User:
-        if user.role not in roles:
+        assigned = user_roles(user)
+        if not any(role in assigned for role in roles) and not (
+            allow_admin and "system_admin" in assigned
+        ):
             raise HTTPException(
                 status_code=403,
                 detail={
                     "code": "forbidden",
-                    "message": f"Role '{user.role}' is not allowed. Required: {', '.join(roles)}.",
+                    "message": f"None of the assigned roles ({', '.join(assigned)}) is allowed. "
+                               f"Required: {', '.join(roles)}.",
                 },
             )
         return user

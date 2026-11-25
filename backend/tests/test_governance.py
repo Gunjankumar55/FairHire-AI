@@ -110,10 +110,32 @@ def test_recruiter_links_are_optional_and_validated(client, headers_for):
 
 def test_compliance_and_admin_dashboards_are_role_gated(client, headers_for):
     assert client.get("/admin/overview").status_code == 403
-    assert client.get("/compliance/dashboard").status_code == 200
+    assert client.get("/compliance/dashboard").status_code == 403
+    assert client.get("/compliance/dashboard", headers=headers_for("compliance")).status_code == 200
     assert client.get("/admin/overview", headers=headers_for("system_admin")).status_code == 200
     overview = client.get("/admin/overview", headers=headers_for("system_admin")).json()
     assert {u["role"] for u in overview["users"]} == {
         "recruiter", "hiring_manager", "compliance", "system_admin"}
     assert len(overview["roles"]) == 4
     assert overview["model_configuration"]["embedding_model"]
+
+
+def test_audit_delete_is_admin_only_and_logs_the_clear(client, headers_for):
+    client.post("/jobs", json={
+        "title": "Audit test role",
+        "criteria": [
+            {"name": "Python", "type": "mandatory"},
+            {"name": "SQL", "type": "mandatory"},
+            {"name": "REST API", "type": "preferred"},
+        ],
+    })
+    initial_count = len(client.get("/audit-logs").json())
+
+    denied = client.delete("/audit-logs", headers=headers_for("recruiter"))
+    assert denied.status_code == 403
+
+    cleared = client.delete("/audit-logs", headers=headers_for("system_admin"))
+    assert cleared.status_code == 200
+    assert cleared.json()["deleted_count"] == initial_count
+    remaining = client.get("/audit-logs", headers=headers_for("system_admin")).json()
+    assert [event["action"] for event in remaining] == ["audit.logs_cleared"]

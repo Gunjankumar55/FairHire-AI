@@ -14,6 +14,8 @@ RESUME_WITH_LINKS = SAMPLE_RESUME + """
 Contact
 github.com/aarav-dev
 linkedin.com/in/aarav-dev
+leetcode.com/u/aarav-dev
+aarav@example.dev
 https://aarav.example.dev
 """
 
@@ -50,8 +52,85 @@ def test_profile_links_are_extracted_from_resume_text(client):
     assert r.status_code == 201, r.text
     links = r.json()["links"]
     kinds = {link["type"] for link in links}
-    assert {"github", "linkedin", "portfolio"} <= kinds
+    assert {"github", "linkedin", "leetcode", "portfolio"} <= kinds
     assert all(link["url"].startswith("http") for link in links)
+    # The domain part of an e-mail address is not a portfolio link.
+    assert "https://example.dev" not in {link["url"] for link in links}
+
+
+def test_degree_abbreviation_is_not_extracted_as_portfolio(client):
+    response = client.post(
+        "/resumes/upload",
+        files={"file": ("candidate.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["links"] == []
+
+
+def test_job_details_edit_retains_approval(client, headers_for):
+    job = _job(client, headers_for)
+    current = client.get(f"/jobs/{job['id']}").json()
+    payload = {
+        "title": current["title"],
+        "description": "Updated role description without changing the approved criteria.",
+        "responsibilities": current["responsibilities"],
+        "required_skills": current["required_skills"],
+        "preferred_skills": current["preferred_skills"],
+        "experience_requirements": current["experience_requirements"],
+        "certifications": current["certifications"],
+        "criteria": [
+            {"name": c["name"], "type": c["type"], "description": c["description"], "weight": c["weight"]}
+            for c in current["criteria"]
+        ],
+    }
+    r = client.put(f"/jobs/{job['id']}", json=payload)
+    assert r.status_code == 200, r.text
+    updated = r.json()
+    assert updated["description"] == payload["description"]
+    assert updated["version"] == 1
+    assert updated["approval_status"] == "approved"
+    assert updated["approved_by"]
+
+
+def test_revision_invalidates_approval_and_preserves_run_criteria_snapshot(client, headers_for):
+    job = _job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    original_description = run["job"]["criteria"][0]["description"]
+
+    current = client.get(f"/jobs/{job['id']}").json()
+    criteria = [
+        {"name": c["name"], "type": c["type"], "description": c["description"], "weight": c["weight"]}
+        for c in current["criteria"]
+    ]
+    criteria[0]["description"] = "Updated evidence definition."
+    payload = {
+        "title": current["title"],
+        "description": current["description"],
+        "responsibilities": current["responsibilities"],
+        "required_skills": current["required_skills"],
+        "preferred_skills": current["preferred_skills"],
+        "experience_requirements": current["experience_requirements"],
+        "certifications": current["certifications"],
+        "criteria": criteria,
+    }
+    revised = client.put(f"/jobs/{job['id']}", json=payload)
+    assert revised.status_code == 200, revised.text
+    body = revised.json()
+    assert body["version"] == 2
+    assert body["approval_status"] == "pending"
+    assert body["approved_by"] is None
+    assert body["approved_at"] is None
+
+    historical = client.get(f"/screenings/{run['id']}").json()
+    assert historical["criteria_version"] == 1
+    assert historical["job"]["criteria_version"] == 1
+    assert historical["job"]["criteria"][0]["description"] == original_description
+    assert historical["job"]["current_job_version"] == 2
 
 
 def test_job_pipeline_tracks_stage_and_human_decision(client, headers_for):

@@ -15,7 +15,7 @@ Status is updated only when something is implemented AND verified by a test run.
 | Chunking with page/section metadata, stable ids (5.0, 5.3) | `services/chunking.py`, `ResumeChunk` | `test_chunking.py` | done |
 | Embeddings BAAI/bge-small-en-v1.5, configurable (5.0, 5.3) | `services/embeddings.py` | `test_rag_api.py`, integration test | done |
 | ChromaDB, one collection per resume, re-index replaces (5.0, 5.3) | `services/vector_store.py`, `rag_pipeline.py` | `test_reindex_replaces_old_chunks` | done |
-| Top-3 retrieval per criterion with provenance (5.0, 5.3) | `retrieval.py`, `GET /rag/evidence` | `test_evidence_top3_with_provenance`, evaluation results | done |
+| Wide evidence retrieval, deduplication, diverse final top-3 with provenance (5.0, 5.3) | `retrieval.py`, `GET /rag/evidence`, screening evidence view | `test_wide_retrieval_deduplicates_and_selects_diverse_top_three`, top-3 API and assessment-input tests | done |
 | Contextual skill matching (synonyms), no keyword-only (7.6) | `assessment.py` FakeLLM synonyms + Gemini | `test_full_screening_workflow`, evaluation | done |
 | Assessment statuses Evidenced/Partially/Not Evidenced (5.0, 8.2) | `assessment.py` CriterionAssessment | `test_full_screening_workflow` | done |
 | One LLM call per resume; fake + Gemini clients (8.5) | `assessment.py` | `test_screening_workflow`, live smoke test | done |
@@ -24,7 +24,7 @@ Status is updated only when something is implemented AND verified by a test run.
 | PII masking Presidio; category+count metadata only (5.5, 10.1) | `responsible_ai/pii.py` | `test_pii_masking_*` | done |
 | Protected-attribute exclusion before embedding (5.5, 10.2) | `responsible_ai/protected.py` | `test_protected_attributes_removed_without_values` | done |
 | Unsupported-claim detection (10.3) | `responsible_ai/validation.py` | `test_unsupported_negative_claim_is_fatal` | done |
-| Prompt-injection resistance; untrusted resume data (7.7, 10.4) | `content_safety.py`, `<EVIDENCE>` block | `candidate_c_injection.pdf`, `test_upload_injection...` | done |
+| Prompt-injection resistance; untrusted resume data (7.7, 10.4) | `content_safety.py`, `<EVIDENCE>` block | `cybersecurity_analyst_injection_test.pdf`, `test_upload_injection...` | done |
 | LangGraph six nodes with exact names (5.0, 12) | `graph/nodes.py` | `test_all_six_mandatory_nodes_exist` | done |
 | Real interrupt + SQLite checkpoint + pause/resume (12) | `graph/workflow.py`, `SqliteSaver` | `test_interrupt_is_persisted_in_sqlite_checkpoint` | done |
 | No reporting without human decision; HTTP 409 (13.4, 14) | `api/screenings.py` reporting_node | `test_full_screening_workflow` | done |
@@ -35,6 +35,11 @@ Status is updated only when something is implemented AND verified by a test run.
 | Re-analysis loop capped at 2 (12) | `routing.py`, `human_review_node` | `test_reanalysis_loop_and_retry_cap` | done |
 | Audit timeline in report (5.7, 13.4) | `AuditEvent`, `reporting_node` | `test_full_screening_workflow` | done |
 | Evidence coverage formula, not hiring probability (9) | `services/scoring.py` | `test_coverage_formula_and_mandatory_gap` | done |
+| Separate mandatory/preferred coverage, counts and gap warnings | `services/scoring.py`, `ScreeningDetail.jsx` | `test_coverage_reports_mandatory_and_preferred_separately` | done |
+| Duplicate citations and contradictory evidence validation | `responsible_ai/validation.py`, assessment reviewer view | `test_duplicate_evidence_ids_are_fatal`, `test_contradictory_evidence_is_visible_as_a_warning` | done |
+| Multi-role assignments with composed resource permissions | `core/security.py`, `api/admin.py`, Admin page | `test_multiple_roles_combine_permissions`, `test_crud_permissions_are_enforced_by_resource` | done |
+| Intermediate assessment stage without replacing final human decision | `/screenings/{id}/assessment`, job pipeline | `test_assessment_is_an_intermediate_pipeline_stage` | done |
+| Admin-only permanent audit deletion with retained deletion event | `DELETE /audit-logs`, Audit Logs page | `test_audit_delete_is_admin_only_and_logs_the_clear` | done |
 | HTTP 401/403/404/409/422 structured errors (14) | `api/` error helpers | auth + workflow tests | done |
 | Postman collection (17) | `docs/testing/postman_collection.json` | manual | done |
 | React frontend connects to real APIs (15) | `frontend/src/` | `npm run build` | done |

@@ -150,6 +150,9 @@ def validate_assessment(
             result.flag(cid, "invalid_confidence", "Confidence must be between 0 and 1.", "error")
 
         ids = a.get("evidence_chunk_ids") or []
+        if len(ids) != len(set(ids)):
+            result.flag(cid, "duplicate_evidence_id",
+                        "A retrieved chunk was cited more than once for the same criterion.", "error")
         cited = []
         for chunk_id in ids:
             if chunk_id not in allowed.get(cid, {}):
@@ -178,6 +181,13 @@ def validate_assessment(
                             "Supporting text does not appear in the cited chunk(s).", "error")
 
         text_to_check = f"{support} {a.get('explanation', '')}"
+        if a.get("contradictory_evidence"):
+            result.flag(
+                cid,
+                "contradictory_evidence",
+                "The assessment identified conflicting statements in the resume; reviewer verification is required.",
+                "warning",
+            )
         for pat in _NEG:
             if pat.search(text_to_check):
                 result.flag(cid, "unsupported_negative_claim",

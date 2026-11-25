@@ -36,6 +36,35 @@ def test_interrupt_is_persisted_in_sqlite_checkpoint(client, headers_for, db_ses
     assert snapshot.values["assessments"]
 
 
+def test_assessment_receives_only_final_selected_evidence(client, headers_for, monkeypatch):
+    from app.graph import nodes
+    from app.services.assessment import FakeLLMClient
+
+    captured = []
+
+    class CaptureClient:
+        provider = "fake"
+        model = "capture-test"
+
+        def assess(self, job, criteria, evidence_bundle, repair_note=None):
+            captured.extend(evidence_bundle)
+            return FakeLLMClient().assess(job, criteria, evidence_bundle, repair_note)
+
+    monkeypatch.setattr(nodes.assessment_engine, "get_llm_client", lambda: CaptureClient())
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload", files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")}
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+
+    assert run["status"] == "awaiting_review"
+    assert all(len(block["evidence"]) <= 3 for block in captured)
+    assert all("candidate_evidence" not in block for block in captured)
+    rest = next(block for block in run["retrieved_evidence"]
+                if block["criterion"] == "REST API development")
+    assert len(rest["candidate_evidence"]) >= len(rest["evidence"])
+
+
 class _AlwaysFailingClient:
     provider = "fake"
     model = "deliberately-failing-client"

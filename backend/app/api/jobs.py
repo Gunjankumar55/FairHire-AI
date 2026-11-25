@@ -38,6 +38,17 @@ class JobIn(BaseModel):
     criteria: list[CriterionIn] = Field(min_length=3, max_length=5)  # BRD: 3 to 5 criteria
 
 
+class JobUpdateIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(default="", max_length=5000)
+    responsibilities: str = Field(default="", max_length=3000)
+    required_skills: str = Field(default="", max_length=2000)
+    preferred_skills: str = Field(default="", max_length=2000)
+    experience_requirements: str = Field(default="", max_length=1000)
+    certifications: str = Field(default="", max_length=1000)
+    criteria: list[CriterionIn] | None = Field(default=None, min_length=3, max_length=5)
+
+
 class CriteriaIn(BaseModel):
     criteria: list[CriterionIn] = Field(min_length=3, max_length=5)
 
@@ -209,6 +220,60 @@ def approve_job(
     job.criteria_warnings = review["warnings"]
     audit.record(db, user=user, action="job.approve", entity_type="job", entity_id=job.id,
                  detail={"version": job.version})
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.put("/{job_id}", response_model=JobOut)
+def update_job(
+    job_id: int,
+    payload: JobUpdateIn,
+    user: User = Depends(require_roles("recruiter")),
+    db: Session = Depends(get_db),
+):
+    """Edit job details. If criteria are provided and changed, bump version and clear approval."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+
+    job.title = payload.title
+    job.description = payload.description
+    job.responsibilities = payload.responsibilities
+    job.required_skills = payload.required_skills
+    job.preferred_skills = payload.preferred_skills
+    job.experience_requirements = payload.experience_requirements
+    job.certifications = payload.certifications
+
+    criteria_changed = False
+    if payload.criteria is not None:
+        new_payload = _criteria_payload(payload.criteria)
+        old_payload = [{"name": c.name, "type": c.type, "description": c.description, "weight": c.weight} for c in job.criteria]
+        normalized_new = [{k: (float(v) if k == "weight" else v) for k, v in c.items()} for c in new_payload]
+        normalized_old = [{k: (float(v) if k == "weight" else v) for k, v in c.items()} for c in old_payload]
+        criteria_changed = normalized_new != normalized_old
+        if criteria_changed:
+            review = review_criteria(new_payload)
+            if review["violations"]:
+                raise _err(422, "criteria_policy_violation", "Criteria contain prohibited attributes.",
+                           violations=review["violations"])
+            job.version += 1
+            job.approval_status = "pending"
+            job.approved_by = None
+            job.approved_at = None
+            job.approved_criteria = None
+            job.criteria_warnings = review["warnings"]
+            job.criteria = [
+                Criterion(name=c.name, type=c.type, description=c.description,
+                          weight=c.weight, job_version=job.version)
+                for c in payload.criteria
+            ]
+        else:
+            # Still refresh warnings from current criteria in case policy logic changes.
+            job.criteria_warnings = review_criteria(_snapshot(job))["warnings"]
+
+    audit.record(db, user=user, action="job.update", entity_type="job", entity_id=job.id,
+                 detail={"version": job.version, "criteria_changed": criteria_changed})
     db.commit()
     db.refresh(job)
     return job

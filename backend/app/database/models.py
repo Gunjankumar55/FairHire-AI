@@ -26,6 +26,7 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     role: Mapped[str] = mapped_column(String(30))  # recruiter | hiring_manager | compliance | system_admin
+    roles: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -130,13 +131,16 @@ class ScreeningRun(Base):
     resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id"))
     criteria_version: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(24), default="created", index=True)
+    pipeline_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    pipeline_stage_note: Mapped[str] = mapped_column(Text, default="")
     graph_thread_id: Mapped[str] = mapped_column(String(80), unique=True)
 
     embedding_model: Mapped[str] = mapped_column(String(120), default="")
     llm_provider: Mapped[str] = mapped_column(String(40), default="")
     llm_model: Mapped[str] = mapped_column(String(120), default="")
-    prompt_version: Mapped[str] = mapped_column(String(40), default="assessment-v1")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="assessment-v2")
     top_k: Mapped[int] = mapped_column(Integer, default=3)
+    retrieval_candidate_k: Mapped[int] = mapped_column(Integer, default=10)
 
     retrieved_evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)
     assessment_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -186,6 +190,7 @@ class Assessment(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     explanation: Mapped[str] = mapped_column(Text, default="")
     missing_or_uncertain: Mapped[bool] = mapped_column(Boolean, default=False)
+    contradictory_evidence: Mapped[bool] = mapped_column(Boolean, default=False)
     validation_flags: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
