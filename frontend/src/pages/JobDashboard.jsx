@@ -3,13 +3,15 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
+import { canRecordDecision, canRecruit } from "../utils/access.js";
 
-const PHASES = ["Screening & AI assessment", "Human review", "Final decision"];
+const PHASES = ["Evidence assessment", "Human review", "Assessment step", "Final decision"];
 
 function phaseFor(stage) {
   if (stage === "screening") return 0;
   if (stage === "awaiting_review" || stage === "manual_review") return 1;
-  return 2;
+  if (stage === "assessment") return 2;
+  return 3;
 }
 
 export default function JobDashboard({ user }) {
@@ -19,6 +21,8 @@ export default function JobDashboard({ user }) {
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("all");
   const [decisionFor, setDecisionFor] = useState(null);
+  const [assessmentFor, setAssessmentFor] = useState(null);
+  const [assessmentNotes, setAssessmentNotes] = useState("");
   const [review, setReview] = useState({ final_decision: "interview", action: "accept", rationale: "" });
   const [busy, setBusy] = useState(false);
 
@@ -51,6 +55,21 @@ export default function JobDashboard({ user }) {
     finally { setBusy(false); }
   };
 
+  const recordAssessment = async (screeningId) => {
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      await api(`/screenings/${screeningId}/assessment`, {
+        method: "POST",
+        body: { notes: assessmentNotes },
+      });
+      setNotice("Assessment step recorded. No test or message was sent by FairHire.");
+      setAssessmentFor(null);
+      setAssessmentNotes("");
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
   if (!data) {
     return <div className="panel empty">{error || "Loading job pipeline…"}</div>;
   }
@@ -72,7 +91,7 @@ export default function JobDashboard({ user }) {
         </div>
         <div className="row">
           <Link className="btn ghost" to="/jobs">Job settings</Link>
-          <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>
+          {canRecruit(user) && <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>}
         </div>
       </header>
 
@@ -82,7 +101,8 @@ export default function JobDashboard({ user }) {
       <div className="pipeline-summary">
         <div className="stage-card"><div className="n">{data.total_candidates}</div><div className="l">Total candidates</div></div>
         <div className="stage-card"><div className="n">{counts.awaiting_review || 0}</div><div className="l">Awaiting review</div></div>
-        <div className="stage-card"><div className="n">{counts.shortlist || 0}</div><div className="l">Shortlisted</div></div>
+        <div className="stage-card"><div className="n">{counts.assessment || 0}</div><div className="l">Assessment given</div></div>
+        <div className="stage-card"><div className="n">{counts.shortlist || 0}</div><div className="l">Shortlist for next round</div></div>
         <div className="stage-card"><div className="n">{counts.interview || 0}</div><div className="l">Interview</div></div>
         <div className="stage-card"><div className="n">{counts.reject || 0}</div><div className="l">Rejected</div></div>
       </div>
@@ -121,6 +141,8 @@ export default function JobDashboard({ user }) {
           {candidates.map((c) => {
             const phase = phaseFor(c.stage);
             const decided = ["shortlist", "interview", "hold", "reject"].includes(c.stage);
+            const canReview = canRecordDecision(user) &&
+              ["awaiting_review", "manual_review", "assessment"].includes(c.stage);
             return (
               <article className="pipeline-row" key={c.screening_id}>
                 <div>
@@ -149,6 +171,9 @@ export default function JobDashboard({ user }) {
                   </div>
                   <div style={{ marginTop: 8 }}>
                     <StatusBadge value={c.stage} />
+                    {c.pipeline_stage_note && (
+                      <div className="muted small" style={{ marginTop: 4 }}>{c.pipeline_stage_note}</div>
+                    )}
                     {c.validation_flags > 0 && (
                       <span className="muted small" style={{ marginLeft: 8 }}>
                         {c.validation_flags} validation flag{c.validation_flags === 1 ? "" : "s"}
@@ -176,7 +201,7 @@ export default function JobDashboard({ user }) {
 
                 <div className="pipeline-actions row">
                   <Link className="btn ghost small" to={`/screening/${c.screening_id}`}>Open</Link>
-                  {c.stage === "awaiting_review" && user?.role === "recruiter" && (
+                  {canReview && (
                     <button
                       className="btn small"
                       onClick={() => {
@@ -184,17 +209,52 @@ export default function JobDashboard({ user }) {
                         setReview({ final_decision: "interview", action: "accept", rationale: "" });
                       }}
                     >
-                      {decisionFor === c.screening_id ? "Close" : "Decide"}
+                      {decisionFor === c.screening_id ? "Close" : "Final decision"}
+                    </button>
+                  )}
+                  {canRecruit(user) && c.stage === "awaiting_review" && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() => {
+                        setAssessmentFor(assessmentFor === c.screening_id ? null : c.screening_id);
+                        setAssessmentNotes("");
+                      }}
+                    >
+                      {assessmentFor === c.screening_id ? "Close" : "Give assessment"}
                     </button>
                   )}
                 </div>
+
+                {assessmentFor === c.screening_id && (
+                  <div className="decision-inline" style={{ gridColumn: "1 / -1" }}>
+                    <h3>Record an assessment step</h3>
+                    <p className="muted small">
+                      This records an assessment given outside FairHire. It does not send a test or message.
+                    </p>
+                    <label>Assessment details
+                      <textarea
+                        rows={2}
+                        value={assessmentNotes}
+                        onChange={(e) => setAssessmentNotes(e.target.value)}
+                        placeholder="For example: coding assessment sent on 12 June; due date 16 June."
+                      />
+                    </label>
+                    <button
+                      className="btn"
+                      disabled={busy || !assessmentNotes.trim()}
+                      onClick={() => recordAssessment(c.screening_id)}
+                    >
+                      {busy ? "Recording…" : "Mark assessment given"}
+                    </button>
+                  </div>
+                )}
 
                 {decisionFor === c.screening_id && (
                   <div className="decision-inline" style={{ gridColumn: "1 / -1" }}>
                     <div className="grid-2">
                       <label>Final decision
                         <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
-                          <option value="shortlist">Shortlist</option>
+                          <option value="shortlist">Shortlist for next round</option>
                           <option value="interview">Interview</option>
                           <option value="hold">On hold</option>
                           <option value="reject">Reject</option>
@@ -260,11 +320,13 @@ export default function JobDashboard({ user }) {
           <ul className="plain-list">
             <li><strong>Screening &amp; AI assessment</strong> — the resume is parsed, chunked and searched; the model proposes evidence only.</li>
             <li><strong>Human review</strong> — the workflow pauses. The recruiter inspects the cited chunks and the validation flags.</li>
-            <li><strong>Final decision</strong> — the recruiter records shortlist, interview, hold or reject with a mandatory rationale.</li>
+            <li><strong>Assessment step</strong> — the recruiter may record that an assessment was given externally; FairHire does not send one.</li>
+            <li><strong>Final decision</strong> — the recruiter records shortlist for next round, interview, hold or reject with a mandatory rationale.</li>
           </ul>
           <div className="callout-note">
             <strong>No automatic rejection.</strong> “Not Evidenced” means the resume did not contain the
-            evidence; it is not a claim that the candidate lacks the skill.
+            evidence; it is not a claim that the candidate lacks the skill. HR Compliance reviews
+            fairness and governance, while the recruiter remains responsible for the final decision.
           </div>
         </section>
       </div>

@@ -1,6 +1,6 @@
 import React from "react";
 
-const LABELS = { github: "GitHub", linkedin: "LinkedIn", portfolio: "Portfolio" };
+const LABELS = { github: "GitHub", linkedin: "LinkedIn", leetcode: "LeetCode", portfolio: "Portfolio" };
 
 export default function ProfileLinks({ links = [], compact = false }) {
   if (!links || !links.length) return null;
@@ -14,6 +14,7 @@ export default function ProfileLinks({ links = [], compact = false }) {
           target="_blank"
           rel="noreferrer noopener"
           title={link.url}
+          onClick={(e) => e.stopPropagation()}
         >
           {LABELS[link.type] || "Link"}
           {!compact && <span className="arrow">↗</span>}

@@ -5,6 +5,7 @@ const colors = {
   "Partially Evidenced": "amber",
   "Not Evidenced": "red",
   awaiting_review: "amber",
+  assessment: "blue",
   completed: "green",
   processing: "blue",
   manual_review: "red",
@@ -26,7 +27,8 @@ const colors = {
 const labels = {
   awaiting_review: "Awaiting review",
   manual_review: "Needs attention",
-  shortlist: "Shortlisted",
+  shortlist: "Shortlist for next round",
+  assessment: "Assessment given",
   reject: "Rejected",
   interview: "Interview",
   hold: "On hold",

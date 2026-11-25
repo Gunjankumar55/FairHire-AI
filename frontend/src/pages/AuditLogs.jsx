@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, fetchBlob } from "../api.js";
+import { hasRole, rolesFor } from "../utils/access.js";
 
 const ROLE_LABEL = {
   recruiter: "Recruiter",
@@ -23,7 +24,9 @@ export default function AuditLogs({ user }) {
   const [filters, setFilters] = useState(EMPTY);
   const [applied, setApplied] = useState(EMPTY);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const isAdmin = hasRole(user, "system_admin");
 
   useEffect(() => {
     setBusy(true);
@@ -54,26 +57,41 @@ export default function AuditLogs({ user }) {
     } catch (e) { setError(e.message); }
   };
 
+  const clearLogs = async () => {
+    if (!window.confirm("Permanently delete all stored audit events? This cannot be undone. The deletion itself will be logged.")) return;
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const result = await api("/audit-logs", { method: "DELETE" });
+      setRows(await api(`/audit-logs${queryString(applied)}`));
+      setNotice(`${result.deleted_count} stored event${result.deleted_count === 1 ? "" : "s"} deleted. The deletion event remains in the audit log.`);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
   return (
     <div>
       <header className="page-head">
         <div>
           <h1>Audit logs</h1>
           <p>
-            Append-only trail of every meaningful action. Each row shows the actor, role, entity and
-            who is allowed to see it. Your view is filtered by your role.
+            Review meaningful actions with role-scoped visibility. Only a system administrator can
+            permanently clear stored events.
           </p>
         </div>
-        <button className="btn ghost" onClick={exportCsv}>Export CSV</button>
+        <div className="row">
+          <button className="btn ghost" onClick={exportCsv}>Export CSV</button>
+          {isAdmin && <button className="btn danger" disabled={busy} onClick={clearLogs}>Delete all audit logs</button>}
+        </div>
       </header>
 
       {error && <div className="alert error">{error}</div>}
+      {notice && <div className="alert success">{notice}</div>}
 
       <div className="callout-note" style={{ marginBottom: 18 }}>
         <strong>Access policy:</strong> operational events (job creation, approvals, uploads, workflow
         steps) are visible to every role. Final-decision and candidate-communication events are visible
-        to the recruiter, HR compliance and the system administrator. You are signed in as{" "}
-        {ROLE_LABEL[user?.role] || user?.role}.
+        to the recruiter, HR compliance and the system administrator. You are signed in with{" "}
+        {rolesFor(user).map((role) => ROLE_LABEL[role] || role).join(", ")} access.
       </div>
 
       <section className="panel">

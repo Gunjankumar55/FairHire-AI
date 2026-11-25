@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
+import { highlightSegments } from "../utils/highlight.js";
+import { canRecordDecision, canRecruit, rolesFor } from "../utils/access.js";
 
 const tabs = [
   ["assessment", "Assessment"],
@@ -17,6 +19,24 @@ const statusClass = {
   "Partially Evidenced": "partial",
   "Not Evidenced": "missing",
 };
+
+const STOP = new Set(["the","and","for","with","development","developer","programming","experience","skills","skill","knowledge","ability","using","use","used","work","role","required","good","build","design","implement","implemented","implementing","application","applications","service","services","system","systems","engineer","engineering","tool","tools","from","that","this","have","has","into","years","year"]);
+function termsFor(criterionName = "", description = "") {
+  const raw = `${criterionName} ${description}`.toLowerCase().match(/[a-z0-9+#]+/g) || [];
+  return [...new Set(raw.filter((t) => t.length > 2 && !STOP.has(t)))];
+}
+function Highlight({ text = "", terms = [] }) {
+  if (!text) return null;
+  return (
+    <>
+      {highlightSegments(text, terms).map((segment, index) =>
+        segment.highlighted
+          ? <mark key={index} className="evidence-hit">{segment.text}</mark>
+          : <React.Fragment key={index}>{segment.text}</React.Fragment>
+      )}
+    </>
+  );
+}
 
 function Confidence({ value }) {
   const pct = Math.round((value || 0) * 100);
@@ -33,16 +53,27 @@ export default function ScreeningDetail({ user }) {
   const [report, setReport] = useState(null);
   const [reportError, setReportError] = useState("");
   const [review, setReview] = useState({ action: "accept", final_decision: "interview", rationale: "" });
+  const [assessmentNotes, setAssessmentNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfError, setPdfError] = useState("");
+  const [profileLinks, setProfileLinks] = useState({ github: "", leetcode: "", portfolio: "", linkedin: "" });
+  const [profileLinksBusy, setProfileLinksBusy] = useState(false);
   const [outreach, setOutreach] = useState({ recipient: "", note: "" });
   const [draft, setDraft] = useState(null);
   const [outreachMsg, setOutreachMsg] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [outreachBusy, setOutreachBusy] = useState(false);
 
-  const load = () => api(`/screenings/${id}`).then(setRun).catch((e) => setError(e.message));
+  const load = () => api(`/screenings/${id}`).then((data) => {
+    setRun(data);
+    setProfileLinks(Object.fromEntries(
+      ["github", "leetcode", "portfolio", "linkedin"].map((type) => [
+        type,
+        data.links?.find((link) => link.type === type && link.supplied_by === "recruiter")?.url || "",
+      ]),
+    ));
+  }).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]);
 
   const submitReview = async (action) => {
@@ -55,6 +86,20 @@ export default function ScreeningDetail({ user }) {
       setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "Human decision recorded and final report generated.");
       setReview((r) => ({ ...r, rationale: "" }));
       setTab(action === "request_reanalysis" ? "assessment" : "report");
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const recordAssessment = async () => {
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const updated = await api(`/screenings/${id}/assessment`, {
+        method: "POST",
+        body: { notes: assessmentNotes },
+      });
+      setRun(updated);
+      setAssessmentNotes("");
+      setNotice("Assessment step recorded. FairHire did not send a test or message.");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -110,7 +155,27 @@ export default function ScreeningDetail({ user }) {
     finally { setOutreachBusy(false); }
   };
 
+  const saveProfileLinks = async (event) => {
+    event.preventDefault();
+    if (!run?.resume_id) return;
+    setError(""); setNotice(""); setProfileLinksBusy(true);
+    try {
+      const links = Object.entries(profileLinks)
+        .filter(([, url]) => url.trim())
+        .map(([type, url]) => ({ type, url: url.trim() }));
+      const updatedResume = await api(`/resumes/${run.resume_id}/links`, { method: "PUT", body: { links } });
+      setRun((current) => current ? { ...current, links: updatedResume.links } : current);
+      setNotice("Profile links saved for manual verification only; they are not used in screening.");
+    } catch (e) { setError(e.message); }
+    finally { setProfileLinksBusy(false); }
+  };
+
   const evidenceBlocks = run?.retrieved_evidence || [];
+  const criteriaById = useMemo(() => {
+    const map = {};
+    (run?.job?.criteria || []).forEach((c) => { map[c.id] = c; });
+    return map;
+  }, [run]);
   const citedIds = useMemo(() => {
     const map = {};
     (run?.assessments || []).forEach((a) => { map[a.criterion_id] = new Set(a.evidence_chunk_ids || []); });
@@ -122,7 +187,10 @@ export default function ScreeningDetail({ user }) {
   const coverage = run.evidence_coverage || {};
   const rec = run.ai_recommendation || {};
   const flags = run.validation?.flags || [];
-  const globalFlags = flags.filter((f) => f.criterion_id == null);
+  const finalDecision = run.human_decision?.final_decision || null;
+  const llmMetadata = run.llm_metadata || {};
+  const fallbackUsed = Boolean(llmMetadata.fallback_used || llmMetadata.fallback_reason);
+  const reviewable = ["awaiting_review", "manual_review"].includes(run.status);
 
   const download = () => {
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
@@ -140,58 +208,117 @@ export default function ScreeningDetail({ user }) {
         <Link to={`/jobs/${run.job?.id}`}>← All candidates for {run.job?.title}</Link>
       </div>
 
-      <header className="page-head">
-        <div>
-          <h1>{run.candidate_label || run.candidate_reference}</h1>
-          <p>
-            {run.candidate_reference} · {run.job?.title} · criteria v{run.criteria_version} ·{" "}
-            {run.resume_filename} · {run.page_count} page(s)
-          </p>
-          <div style={{ marginTop: 8 }}><ProfileLinks links={run.links} /></div>
+      <header className="candidate-header panel">
+        <div className="candidate-header-main">
+          <div className="candidate-avatar">{(run.candidate_label || "C").slice(0, 1).toUpperCase()}</div>
+          <div>
+            <div className="eyebrow">{run.job?.title || "Job"} · Criteria v{run.criteria_version}</div>
+            <h1 className="candidate-name-title">{run.candidate_label || run.candidate_reference}</h1>
+            <div className="candidate-meta">
+              <span>{run.candidate_reference}</span>
+              <span>•</span>
+              <span>{run.resume_filename}</span>
+              <span>•</span>
+              <span>{run.page_count} page{run.page_count === 1 ? "" : "s"}</span>
+            </div>
+            <div style={{ marginTop: 10 }}><ProfileLinks links={run.links} /></div>
+            {canRecruit(user) && (
+              <details className="profile-link-editor">
+                <summary>Missing a profile link? Add it manually</summary>
+                <p className="muted small">Paste a public URL. These links are for manual verification and never affect screening.</p>
+                <form onSubmit={saveProfileLinks}>
+                  {[
+                    ["github", "GitHub"],
+                    ["leetcode", "LeetCode"],
+                    ["portfolio", "Portfolio"],
+                    ["linkedin", "LinkedIn"],
+                  ].map(([type, label]) => (
+                    <label className="profile-link-field" key={type}>
+                      {label}
+                      <input
+                        type="url"
+                        value={profileLinks[type]}
+                        onChange={(event) => setProfileLinks((current) => ({ ...current, [type]: event.target.value }))}
+                        placeholder={`https://${type === "portfolio" ? "example.com" : `${type}.com`}/...`}
+                      />
+                    </label>
+                  ))}
+                  <button className="btn btn-small" type="submit" disabled={profileLinksBusy}>
+                    {profileLinksBusy ? "Saving..." : "Save profile links"}
+                  </button>
+                </form>
+              </details>
+            )}
+          </div>
         </div>
-        <div className="row">
-          <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
+        <div className="candidate-header-side">
+          <div className="muted small">Review status</div>
+          <StatusBadge value={run.status === "completed" ? (finalDecision || "completed") : run.status} />
+          {finalDecision && <div className="muted small">Recorded by recruiter</div>}
         </div>
       </header>
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
+      {!!run.errors?.length && (
+        <div className="alert warn">
+          <strong>This run needs attention.</strong>{" "}
+          {run.errors.map((item) => item.message || item.code).join(" · ")}
+        </div>
+      )}
 
       <div className="summary-grid">
         <div className="panel tight">
           <div className="stat-label">Evidence coverage</div>
           <div className="coverage-value">{coverage.percentage == null ? "—" : `${coverage.percentage}%`}</div>
-          <div className="muted small">Weighted evidence found, not a hiring probability.</div>
+          <div className="muted small">Weighted evidence found across criteria.</div>
         </div>
         <div className="panel tight">
-          <div className="stat-label">AI advisory</div>
+          <div className="stat-label">AI recommendation</div>
           <div className="rec-code">{rec.code || "—"}</div>
-          <div className="muted small">{rec.text || "No advisory text."}</div>
+          <div className="muted small">{rec.text || "No advisory text available."}</div>
         </div>
         <div className="panel tight">
-          <div className="stat-label">AI conclusion · advisory only</div>
-          <div style={{ fontSize: 14.5, color: "var(--text-soft)", marginTop: 6 }}>
+          <div className="stat-label">AI conclusion</div>
+          <div style={{ fontSize: 14, color: "var(--text-soft)", marginTop: 8, lineHeight: 1.55 }}>
             {rec.model_conclusion || <span className="muted">No model conclusion was returned for this run.</span>}
           </div>
         </div>
         <div className="panel tight">
-          <div className="stat-label">Responsible-AI validation</div>
+          <div className="stat-label">Validation status</div>
           <div className="coverage-value small-value">{run.validation?.error_count || 0} errors · {run.validation?.warning_count || 0} warnings</div>
           <div className="muted small">{run.validation?.fatal ? "Manual review required" : "Validated before display"}</div>
         </div>
       </div>
 
-      <div className="panel tight privacy-strip">
-        <span><strong>Privacy:</strong> PII masked — {run.privacy?.pii?.entities_masked ?? 0} entities</span>
-        <span>Protected categories removed — {Object.keys(run.privacy?.protected_attributes?.removed_categories || {}).join(", ") || "none"}</span>
-        <span>Prompt-injection flags — {run.privacy?.injection_flags?.length || 0}</span>
-        <span><strong>Model:</strong> {run.configuration.llm_provider} · {run.configuration.llm_model || "—"}</span>
-        <span>Embeddings: {run.configuration.embedding_model} · top-{run.configuration.top_k}</span>
+      <div className="panel tight metadata-strip">
+        <div className="meta-item"><span className="meta-k">Privacy</span><span className="meta-v">PII masked · {run.privacy?.pii?.entities_masked ?? 0} entities</span></div>
+        <div className="meta-item"><span className="meta-k">Protected data</span><span className="meta-v">{Object.keys(run.privacy?.protected_attributes?.removed_categories || {}).join(", ") || "None removed"}</span></div>
+        <div className="meta-item"><span className="meta-k">Prompt injection</span><span className="meta-v">{run.privacy?.injection_flags?.length || 0} flags</span></div>
+        <div className="meta-item">
+          <span className="meta-k">Model used</span>
+          <span className="meta-v">{llmMetadata.provider || run.configuration.llm_provider} · {llmMetadata.model || run.configuration.llm_model || "—"}</span>
+        </div>
+        {llmMetadata.primary_model && (
+          <div className="meta-item">
+            <span className="meta-k">Primary model</span>
+            <span className="meta-v">{llmMetadata.primary_model}</span>
+          </div>
+        )}
+        <div className="meta-item"><span className="meta-k">Retrieval</span><span className="meta-v">{run.configuration.embedding_model} · {run.configuration.retrieval_candidate_k} candidates → {run.configuration.top_k} selected</span></div>
+        {fallbackUsed && (
+          <div className="meta-item warn" title={llmMetadata.fallback_reason || ""}>
+            <span className="meta-k">Assessment mode</span>
+            <span className="meta-v">Deterministic evidence fallback used — live model unavailable</span>
+          </div>
+        )}
       </div>
 
-      <div className="tabs">
+      <div className="tabs modern-tabs">
         {tabs.map(([key, label]) => (
-          <button key={key} className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>{label}</button>
+          <button key={key} className={`tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>
+            <span className="tab-dot" />{label}
+          </button>
         ))}
       </div>
 
@@ -232,12 +359,14 @@ export default function ScreeningDetail({ user }) {
                     </div>
                   </div>
 
-                  <p className="assessment-explain">{a.explanation}</p>
+                  <p className="assessment-explain">
+                    <Highlight text={a.explanation} terms={termsFor(a.criterion_name, criteriaById[a.criterion_id]?.description || "")} />
+                  </p>
 
                   {a.supporting_text && (
                     <details className="quote">
                       <summary>Why? See the exact quoted evidence</summary>
-                      <blockquote>{a.supporting_text}</blockquote>
+                      <blockquote><Highlight text={a.supporting_text} terms={termsFor(a.criterion_name, criteriaById[a.criterion_id]?.description || "")} /></blockquote>
                       <div className="source-line">
                         Source: resume page {a.page_refs?.join(", ") || "—"} · section {a.section_refs?.join(", ") || "—"} · chunk {a.evidence_chunk_ids?.join(", ")}
                       </div>
@@ -247,6 +376,11 @@ export default function ScreeningDetail({ user }) {
                   {a.missing_or_uncertain && a.status !== "Not Evidenced" && (
                     <div className="muted small" style={{ marginTop: 6 }}>
                       Partial or uncertain evidence — recruiter attention recommended. This is not a negative claim.
+                    </div>
+                  )}
+                  {a.contradictory_evidence && (
+                    <div className="alert warn" style={{ marginTop: 8 }}>
+                      Conflicting resume statements were flagged. Verify both cited passages before relying on this assessment.
                     </div>
                   )}
                   {a.status === "Not Evidenced" && (
@@ -272,6 +406,40 @@ export default function ScreeningDetail({ user }) {
 
           {!!coverage.contributions?.length && (
             <div className="coverage-block">
+              <div className="summary-grid">
+                <div className="stat-card">
+                  <div className="stat-value">{coverage.percentage}%</div>
+                  <div className="stat-label">Overall evidence coverage</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-value">{coverage.mandatory?.percentage == null ? "—" : `${coverage.mandatory.percentage}%`}</div>
+                  <div className="stat-label">Mandatory coverage</div>
+                  <div className="muted small">
+                    {coverage.mandatory?.status_counts?.Evidenced || 0} evidenced ·{" "}
+                    {coverage.mandatory?.status_counts?.["Partially Evidenced"] || 0} partial ·{" "}
+                    {coverage.mandatory?.status_counts?.["Not Evidenced"] || 0} not evidenced
+                  </div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-value">{coverage.preferred?.percentage == null ? "—" : `${coverage.preferred.percentage}%`}</div>
+                  <div className="stat-label">Preferred coverage</div>
+                  <div className="muted small">
+                    {coverage.preferred?.status_counts?.Evidenced || 0} evidenced ·{" "}
+                    {coverage.preferred?.status_counts?.["Partially Evidenced"] || 0} partial ·{" "}
+                    {coverage.preferred?.status_counts?.["Not Evidenced"] || 0} not evidenced
+                  </div>
+                </div>
+              </div>
+              {!!coverage.mandatory?.not_evidenced?.length && (
+                <p className="alert warn">
+                  Mandatory evidence gaps: {coverage.mandatory.not_evidenced.join(", ")}.
+                </p>
+              )}
+              {!!coverage.mandatory?.partial?.length && (
+                <p className="alert warn">
+                  Mandatory criteria with partial evidence: {coverage.mandatory.partial.join(", ")}.
+                </p>
+              )}
               <h3>How coverage was calculated</h3>
               <p className="muted small">{coverage.formula}</p>
               <div className="table-wrap">
@@ -306,36 +474,61 @@ export default function ScreeningDetail({ user }) {
         <section className="panel">
           <h2>Evidence &amp; source</h2>
           <p className="muted">
-            For every criterion the resume was searched and the top {run.configuration.top_k} chunks were kept.
-            This is the exact source behind each status — chunk id, page, section and similarity.
+            Each criterion searches a wider candidate pool, then deduplicates and diversifies the final{" "}
+            {run.configuration.top_k} chunks sent to the model. Additional retrieved passages are visible separately.
           </p>
           {!evidenceBlocks.length && <div className="empty">No retrieval evidence is stored for this run.</div>}
-          {evidenceBlocks.map((block) => (
-            <details className="evidence-block" key={block.criterion_id} open>
+          {evidenceBlocks.map((block) => {
+            const terms = termsFor(block.criterion, criteriaById[block.criterion_id]?.description || "");
+            const selectedIds = new Set((block.evidence || []).map((hit) => hit.chunk_uid));
+            const otherCandidates = (block.candidate_evidence || [])
+              .filter((hit) => !selectedIds.has(hit.chunk_uid));
+            return (
+            <details className="evidence-block modern-evidence" key={block.criterion_id} open>
               <summary>
-                <strong>{block.criterion}</strong>
-                <span className={`tag ${block.type}`}>{block.type}</span>
-                <span className="muted small">query: “{block.query}”</span>
+                <div className="evidence-summary-main">
+                  <strong>{block.criterion}</strong>
+                  <span className={`tag ${block.type}`}>{block.type}</span>
+                </div>
+                <div className="evidence-summary-meta">
+                  <span className="meta-chip">Query: {block.query}</span>
+                  <span className="meta-chip">{block.evidence?.length || 0} sent to assessment</span>
+                </div>
               </summary>
               <div className="evidence-hits">
-                {block.evidence.map((hit) => (
-                  <article className="hit" key={hit.chunk_uid}>
+                {block.evidence.map((hit) => {
+                  const cited = citedIds[block.criterion_id]?.has(hit.chunk_uid);
+                  return (
+                  <article className={`hit ${cited ? "cited" : ""}`} key={hit.chunk_uid}>
                     <div className="row space-between">
-                      <span className="chunk-id">
-                        {hit.chunk_uid}
-                        {citedIds[block.criterion_id]?.has(hit.chunk_uid) && (
-                          <span className="badge green" style={{ marginLeft: 8 }}>cited in assessment</span>
-                        )}
-                      </span>
-                      <span className="muted small">page {hit.page} · {hit.section} · similarity {hit.similarity}</span>
+                      <span className="chunk-id">{hit.chunk_uid}{cited && <span className="badge green" style={{ marginLeft: 8 }}>Cited</span>}</span>
+                      <span className="muted small">Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%</span>
                     </div>
-                    <p className="hit-text">{hit.text}</p>
+                    <p className="hit-text"><Highlight text={hit.text} terms={terms} /></p>
                   </article>
-                ))}
+                );})}
                 {!block.evidence.length && <div className="empty">No chunks retrieved for this criterion.</div>}
               </div>
+              {!!otherCandidates.length && (
+                <details className="reviewer-note">
+                  <summary>Other retrieved candidates ({otherCandidates.length}) — not sent to the model</summary>
+                  <div className="evidence-hits">
+                    {otherCandidates.map((hit) => (
+                      <article className="hit" key={hit.chunk_uid}>
+                        <div className="row space-between">
+                          <span className="chunk-id">{hit.chunk_uid}</span>
+                          <span className="muted small">
+                            Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%
+                          </span>
+                        </div>
+                        <p className="hit-text"><Highlight text={hit.text} terms={terms} /></p>
+                      </article>
+                    ))}
+                  </div>
+                </details>
+              )}
             </details>
-          ))}
+          );})}
         </section>
       )}
 
@@ -370,13 +563,38 @@ export default function ScreeningDetail({ user }) {
           <div className="review-banner">
             <div>
               <div className="stat-label">AI advisory — decision support only</div>
-              <strong>{rec.code}</strong>
-              <p style={{ margin: "6px 0" }}>{rec.text}</p>
+              <strong>{rec.code || (run.status === "manual_review" ? "Manual review required" : "No advisory available")}</strong>
+              <p style={{ margin: "6px 0" }}>{rec.text || "The assessment did not complete. Inspect the workflow errors and source resume before deciding."}</p>
               {rec.model_conclusion && <p className="muted small">Model conclusion: {rec.model_conclusion}</p>}
-              <p className="muted small mb-0">{rec.disclaimer}</p>
+              <p className="muted small mb-0">{rec.disclaimer || "The human reviewer remains accountable for the final decision."}</p>
             </div>
             <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
           </div>
+
+          {run.stage === "assessment" && (
+            <div className="callout-note">
+              <strong>Assessment given.</strong> {run.pipeline_stage_note} FairHire does not send an assessment or message.
+            </div>
+          )}
+          {canRecruit(user) && run.status === "awaiting_review" && run.stage !== "assessment" && !run.human_decision && (
+            <div className="decision-box">
+              <h3>Give assessment</h3>
+              <p className="muted small">
+                Record an assessment given through your existing process. This action only updates the pipeline; it does not send a test.
+              </p>
+              <label>Assessment details
+                <textarea
+                  rows={2}
+                  value={assessmentNotes}
+                  onChange={(e) => setAssessmentNotes(e.target.value)}
+                  placeholder="For example: coding assessment given on 12 June; due date 16 June."
+                />
+              </label>
+              <button className="btn" disabled={busy || !assessmentNotes.trim()} onClick={recordAssessment}>
+                {busy ? "Recording…" : "Mark assessment given"}
+              </button>
+            </div>
+          )}
 
           {run.human_decision ? (
             <div className="decision-box">
@@ -390,12 +608,12 @@ export default function ScreeningDetail({ user }) {
               </dl>
               <blockquote>{run.human_decision.rationale}</blockquote>
             </div>
-          ) : run.status !== "awaiting_review" ? (
+          ) : !reviewable ? (
             <div className="empty">This run is not awaiting a human decision (status: {run.status}).</div>
-          ) : user?.role !== "recruiter" ? (
+          ) : !canRecordDecision(user) ? (
             <div className="empty">
               Only the recruiter records the final decision. You are signed in as{" "}
-              {user?.role?.replace("_", " ")}. You can still inspect every cited source.
+              {rolesFor(user).join(", ").replaceAll("_", " ")}. You can still inspect every cited source.
             </div>
           ) : (
             <div className="stack review-form">
@@ -408,7 +626,7 @@ export default function ScreeningDetail({ user }) {
                 </label>
                 <label>Final decision
                   <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
-                    <option value="shortlist">Shortlist</option>
+                    <option value="shortlist">Shortlist for next round</option>
                     <option value="interview">Interview</option>
                     <option value="hold">On hold</option>
                     <option value="reject">Reject</option>
@@ -484,7 +702,7 @@ export default function ScreeningDetail({ user }) {
 
               <div className="decision-box">
                 <h3>Post-decision candidate e-mail</h3>
-                {user?.role !== "recruiter" ? (
+                {!canRecruit(user) ? (
                   <p className="muted small mb-0">
                     Only the recruiter prepares and sends candidate communication. You can still read
                     the full decision record above.

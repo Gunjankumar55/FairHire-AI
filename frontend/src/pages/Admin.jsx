@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api, fetchBlob } from "../api.js";
+import { hasRole } from "../utils/access.js";
 
 const ROLES = ["recruiter", "hiring_manager", "compliance", "system_admin"];
 const ROLE_LABEL = {
@@ -41,7 +42,7 @@ export default function Admin({ user }) {
     } catch (e) { setError(e.message); }
   };
 
-  if (user?.role !== "system_admin") {
+  if (!hasRole(user, "system_admin")) {
     return (
       <div>
         <header className="page-head"><h1>Administration</h1></header>
@@ -59,7 +60,7 @@ export default function Admin({ user }) {
       <header className="page-head">
         <div>
           <h1>Administration</h1>
-          <p>Users and roles, model configuration, policy and criterion taxonomy.</p>
+          <p>Manage user roles, their combined access, and read-only system settings.</p>
         </div>
         <button className="btn ghost" onClick={exportAudit}>Export audit CSV</button>
       </header>
@@ -81,17 +82,46 @@ export default function Admin({ user }) {
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Decisions</th><th>Active</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Assigned roles</th><th>Effective access</th><th>Decisions</th><th>Active</th><th></th></tr></thead>
             <tbody>
               {data.users.map((u) => (
                 <tr key={u.id}>
                   <td>{u.name}</td>
                   <td className="small">{u.email}</td>
                   <td>
-                    <select value={u.role} disabled={busy === String(u.id)}
-                            onChange={(e) => saveUser(u, { role: e.target.value })}>
-                      {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-                    </select>
+                    <details>
+                      <summary>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</summary>
+                      <div className="stack" style={{ marginTop: 8 }}>
+                        {ROLES.map((r) => (
+                          <label key={r} className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}>
+                            <input
+                              type="checkbox"
+                              checked={u.roles.includes(r)}
+                              disabled={busy === String(u.id) || (u.roles.length === 1 && u.roles.includes(r))}
+                              onChange={(e) => {
+                                const roles = e.target.checked
+                                  ? [...u.roles, r]
+                                  : u.roles.filter((assigned) => assigned !== r);
+                                saveUser(u, { roles });
+                              }}
+                            />
+                            {ROLE_LABEL[r]}
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  </td>
+                  <td>
+                    <details>
+                      <summary>View permissions</summary>
+                      <ul className="plain-list small">
+                        {Object.entries(u.effective_permissions)
+                          .filter(([, actions]) => actions.length)
+                          .map(([resource, actions]) => (
+                            <li key={resource}>{data.resources[resource]}: {actions.join(", ")}</li>
+                          ))}
+                      </ul>
+                    </details>
                   </td>
                   <td>{u.decisions_recorded}</td>
                   <td>
@@ -110,17 +140,20 @@ export default function Admin({ user }) {
       <div className="two-col">
         <section className="panel">
           <h2>Model configuration</h2>
-          <p className="muted small">Read-only view of the environment this process started with.</p>
+          <p className="muted small">Read-only settings loaded when the backend started.</p>
           <dl className="facts">
-            <div><dt>Provider</dt><dd>{model.llm_provider}</dd></div>
-            <div><dt>Model</dt><dd>{model.llm_model}</dd></div>
-            <div><dt>Fallbacks</dt><dd>{model.llm_fallback_models.join(", ") || "none"}</dd></div>
-            <div><dt>Prompt version</dt><dd>{model.prompt_version}</dd></div>
-            <div><dt>Embeddings</dt><dd>{model.embedding_model}</dd></div>
-            <div><dt>Top-k</dt><dd>{model.top_k}</dd></div>
-            <div><dt>PII engine</dt><dd>{model.pii_engine}</dd></div>
-            <div><dt>Upload limits</dt><dd>{model.max_upload_mb} MB · {model.max_pages} pages</dd></div>
-            <div><dt>Re-analysis cap</dt><dd>{model.max_reanalysis}</dd></div>
+            <div><dt>Provider</dt><dd>{model.llm_provider}<small className="muted"> · AI service used for assessment.</small></dd></div>
+            <div><dt>Model</dt><dd>{model.llm_model}<small className="muted"> · Primary model for evidence summaries.</small></dd></div>
+            <div><dt>Fallbacks</dt><dd>{model.llm_fallback_models.join(", ") || "none"}<small className="muted"> · Tried if the primary model is unavailable.</small></dd></div>
+            <div><dt>Provider fallback</dt><dd>{model.llm_fallback_on_error ? "Enabled" : "Disabled"}<small className="muted"> · Keeps failed provider runs reviewable.</small></dd></div>
+            <div><dt>Gemini API key</dt><dd>{model.gemini_api_key_configured ? "Configured (value hidden)" : "Not configured"}<small className="muted"> · Secret value is never displayed.</small></dd></div>
+            <div><dt>Prompt version</dt><dd>{model.prompt_version}<small className="muted"> · Identifies the instructions used by this run.</small></dd></div>
+            <div><dt>Embeddings</dt><dd>{model.embedding_model}<small className="muted"> · Local model used to find similar resume passages.</small></dd></div>
+            <div><dt>Final evidence</dt><dd>{model.top_k}<small className="muted"> · Maximum passages sent to assessment per criterion.</small></dd></div>
+            <div><dt>Retrieval pool</dt><dd>{model.retrieval_candidate_k}<small className="muted"> · Candidates deduplicated and diversified before final selection.</small></dd></div>
+            <div><dt>PII engine</dt><dd>{model.pii_engine}<small className="muted"> · Masks personal data before model use.</small></dd></div>
+            <div><dt>Upload limits</dt><dd>{model.max_upload_mb} MB · {model.max_pages} pages<small className="muted"> · Maximum accepted resume size.</small></dd></div>
+            <div><dt>Re-analysis cap</dt><dd>{model.max_reanalysis}<small className="muted"> · Limits repeated workflow retries.</small></dd></div>
           </dl>
           <p className="muted small mb-0">{data.notes[0]}</p>
         </section>
@@ -128,7 +161,7 @@ export default function Admin({ user }) {
         <section className="panel">
           <h2>Policy</h2>
           <dl className="facts">
-            <div><dt>Decisions</dt><dd>{data.policy.decision_options.join(", ")}</dd></div>
+            <div><dt>Final decisions</dt><dd>{Object.values(data.policy.decision_options).join(", ")}</dd></div>
             <div><dt>Mandatory rationale</dt><dd>{String(data.policy.mandatory_rationale)}</dd></div>
             <div><dt>Report before decision</dt><dd>{data.policy.report_before_decision}</dd></div>
             <div><dt>Protected attributes removed</dt><dd>{String(data.policy.protected_attributes_removed_before_embedding)}</dd></div>
@@ -141,31 +174,19 @@ export default function Admin({ user }) {
       </div>
 
       <section className="panel">
-        <h2>Criterion taxonomy</h2>
-        {!data.taxonomy.length && <div className="empty">No criteria have been created yet.</div>}
-        {!!data.taxonomy.length && (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Criterion</th><th>Uses</th><th>Mandatory</th><th>Preferred</th></tr></thead>
-              <tbody>
-                {data.taxonomy.map((t) => (
-                  <tr key={t.name}>
-                    <td>{t.name}</td><td>{t.uses}</td><td>{t.mandatory}</td><td>{t.preferred}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="panel">
         <h2>Most frequent audit actions</h2>
         <div className="row" style={{ flexWrap: "wrap" }}>
           {data.audit_actions.map((a) => (
             <span key={a.action} className="pill"><code>{a.action}</code> · {a.count}</span>
           ))}
         </div>
+      </section>
+      <section className="panel">
+        <h2>HR compliance role</h2>
+        <p className="muted mb-0">
+          HR Compliance can review fairness checks, evidence quality, validation incidents, and governance
+          notes. This role does not make the recruiter's final candidate decision.
+        </p>
       </section>
     </div>
   );

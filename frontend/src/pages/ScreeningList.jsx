@@ -3,18 +3,22 @@ import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
+import { canRecordDecision, canRecruit } from "../utils/access.js";
 
 const STAGE_FILTERS = [
   ["all", "All"],
   ["awaiting_review", "Awaiting review"],
   ["manual_review", "Needs attention"],
-  ["shortlist", "Shortlisted"],
+  ["assessment", "Assessment given"],
+  ["shortlist", "Shortlist for next round"],
   ["interview", "Interview"],
   ["hold", "On hold"],
   ["reject", "Rejected"],
 ];
 
 export default function ScreeningList({ user }) {
+  const recruiterAccess = canRecordDecision(user);
+  const canAddCandidates = canRecruit(user);
   const [rows, setRows] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
@@ -45,10 +49,10 @@ export default function ScreeningList({ user }) {
           <h1>Screening runs</h1>
           <p>
             Every run keeps its criteria version, retrieved evidence, validation result and the human
-            decision. {user?.role === "recruiter" ? "You can record decisions from any awaiting run." : "The recruiter records the final decision."}
+            decision. {recruiterAccess ? "You can record the next step from any reviewable run." : "The recruiter records the next step and final decision."}
           </p>
         </div>
-        {user?.role === "recruiter" && <Link className="btn" to="/candidates">Add candidates</Link>}
+        {canAddCandidates && <Link className="btn" to="/candidates">Add candidates</Link>}
       </header>
 
       {error && <div className="alert error">{error}</div>}
@@ -111,7 +115,8 @@ export default function ScreeningList({ user }) {
       <div className="callout-note">
         <strong>Reading the stage:</strong> “Awaiting review” means the AI has prepared evidence and the
         workflow is paused. “Needs attention” means validation or a workflow error requires a closer look.
-        Only the recruiter can move a candidate to Shortlisted, Interview, On hold or Rejected.
+        Only an authorized recruiter records whether an assessment was given and the final
+        Shortlist for next round, Interview, On hold or Reject decision.
       </div>
     </div>
   );

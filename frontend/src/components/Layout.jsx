@@ -1,5 +1,6 @@
 import React from "react";
 import { NavLink } from "react-router-dom";
+import { hasAnyRole, rolesFor } from "../utils/access.js";
 
 const links = [
   { to: "/", label: "Dashboard", end: true },
@@ -9,7 +10,6 @@ const links = [
   { to: "/compliance", label: "Compliance", roles: ["compliance", "system_admin", "hiring_manager"] },
   { to: "/admin", label: "Administration", roles: ["system_admin"] },
   { to: "/how-it-works", label: "How it works" },
-  { to: "/evaluation", label: "Evaluation" },
   { to: "/audit", label: "Audit logs" },
 ];
 
@@ -21,7 +21,11 @@ const roleLabel = {
 };
 
 export default function Layout({ user, onLogout, children }) {
-  const visible = links.filter((l) => !l.roles || l.roles.includes(user?.role));
+  const assignedRoles = rolesFor(user);
+  const visible = links.filter((l) =>
+    !l.roles || hasAnyRole(user, l.roles) || assignedRoles.includes("system_admin")
+  );
+  const roleNames = assignedRoles.map((role) => roleLabel[role] || role).join(" · ");
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -42,12 +46,12 @@ export default function Layout({ user, onLogout, children }) {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <div className="demo-chip">Demo environment · synthetic data</div>
+          <div className="demo-chip">Secure workspace</div>
           <div className="user-card">
             <div className="avatar">{(user?.name || "?").slice(0, 1)}</div>
             <div>
               <div className="user-name">{user?.name}</div>
-              <div className="user-role">{roleLabel[user?.role] || user?.role}</div>
+              <div className="user-role">{roleNames}</div>
             </div>
           </div>
           <button className="btn ghost small" onClick={onLogout}>
@@ -58,9 +62,9 @@ export default function Layout({ user, onLogout, children }) {
       <main className="main">
         <div className="topbar">
           <span className="topbar-note">
-            AI assists. A person records every shortlist, interview, hold or reject decision.
+            AI assists. A person records every shortlist-for-next-round, interview, hold or reject decision.
           </span>
-          <span className={`role-pill role-${user?.role}`}>{roleLabel[user?.role] || user?.role}</span>
+          <span className="role-pill">{roleNames}</span>
         </div>
         {children}
       </main>

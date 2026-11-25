@@ -11,7 +11,8 @@ export async function fetchBlob(path) {
     let message = `Request failed (${res.status})`;
     try {
       const data = await res.json();
-      message = data?.detail?.message || data?.detail || message;
+      const detail = data?.detail;
+      message = detail?.message || (typeof detail === "string" ? detail : message);
     } catch {
       /* binary error body */
     }

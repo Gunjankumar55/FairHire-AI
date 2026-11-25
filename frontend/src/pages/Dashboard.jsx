@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
+import { canRecordDecision, canRecruit } from "../utils/access.js";
 
 export default function Dashboard({ user }) {
   const [stats, setStats] = useState(null);
@@ -20,6 +21,8 @@ export default function Dashboard({ user }) {
   }, []);
 
   const awaiting = screenings.filter((s) => s.stage === "awaiting_review");
+  const attention = screenings.filter((s) => s.stage === "manual_review");
+  const assessmentGiven = screenings.filter((s) => s.stage === "assessment");
   const byJob = (jobId) => screenings.filter((s) => s.job_id === jobId);
   const recent = screenings.slice(0, 6);
   const firstName = (user?.name || "there").split(" ")[0];
@@ -36,7 +39,7 @@ export default function Dashboard({ user }) {
         </div>
         <div className="row">
           <Link className="btn ghost" to="/how-it-works">How it works</Link>
-          <Link className="btn" to="/candidates">Upload resumes</Link>
+          {canRecruit(user) && <Link className="btn" to="/candidates">Upload resumes</Link>}
         </div>
       </header>
 
@@ -64,10 +67,26 @@ export default function Dashboard({ user }) {
       {!!awaiting.length && (
         <div className="alert info">
           <strong>{awaiting.length} candidate{awaiting.length === 1 ? "" : "s"} need a human decision.</strong>{" "}
-          {user?.role === "recruiter"
+          {canRecordDecision(user)
             ? "Open a candidate to inspect the cited evidence and record the final decision."
             : "The recruiter records the decision; you can still inspect every cited source."}{" "}
           <Link to="/screening">View screening runs →</Link>
+        </div>
+      )}
+
+      {!!attention.length && (
+        <div className="alert warn">
+          <strong>{attention.length} screening run{attention.length === 1 ? "" : "s"} need attention.</strong>{" "}
+          A workflow stage did not complete; the recruiter must inspect the failure and record an
+          accountable manual decision. <Link to="/screening">Open screening runs →</Link>
+        </div>
+      )}
+
+      {!!assessmentGiven.length && (
+        <div className="alert info">
+          <strong>{assessmentGiven.length} candidate{assessmentGiven.length === 1 ? "" : "s"} have an assessment recorded.</strong>{" "}
+          The assessment stage is not a final decision. Review the evidence and record the next human decision.
+          {" "}<Link to="/screening">View screening runs →</Link>
         </div>
       )}
 

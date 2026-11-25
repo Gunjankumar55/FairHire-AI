@@ -33,8 +33,9 @@ export default function Compliance() {
         <div>
           <h1>Compliance &amp; responsible AI</h1>
           <p>
-            Fairness results, evidence quality, incidents and governance notes in one place.
-            Numbers come from the real evaluation files and the stored screening records.
+            HR Compliance reviews fairness checks, evidence quality, validation incidents and governance
+            notes. This role can flag concerns and inspect the audit trail, but does not make the recruiter's
+            final candidate decision.
           </p>
         </div>
         <span className="pill">Generated {new Date(data.generated_at).toLocaleString()}</span>

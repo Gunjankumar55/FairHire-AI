@@ -10,7 +10,6 @@ import CandidateIntake from "./pages/CandidateIntake.jsx";
 import ScreeningList from "./pages/ScreeningList.jsx";
 import ScreeningDetail from "./pages/ScreeningDetail.jsx";
 import AuditLogs from "./pages/AuditLogs.jsx";
-import EvaluationLab from "./pages/EvaluationLab.jsx";
 import HowItWorks from "./pages/HowItWorks.jsx";
 import Compliance from "./pages/Compliance.jsx";
 import Admin from "./pages/Admin.jsx";
@@ -43,9 +42,9 @@ export default function App() {
         <Route path="/audit" element={<AuditLogs user={session.user} />} />
         <Route path="/compliance" element={<Compliance user={session.user} />} />
         <Route path="/admin" element={<Admin user={session.user} />} />
-        <Route path="/evaluation" element={<EvaluationLab />} />
         <Route path="/how-it-works" element={<HowItWorks />} />
-        <Route path="/fairness" element={<Navigate to="/evaluation" replace />} />
+        <Route path="/evaluation" element={<Navigate to="/how-it-works" replace />} />
+        <Route path="/fairness" element={<Navigate to="/how-it-works" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>

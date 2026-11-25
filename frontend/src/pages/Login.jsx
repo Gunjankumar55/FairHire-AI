@@ -2,75 +2,116 @@ import React, { useEffect, useState } from "react";
 import { api, setSession } from "../api.js";
 
 const ROLE_CAN = {
-  recruiter: "Create jobs, upload resumes, start screening and record final decisions",
-  hiring_manager: "Approve the criteria that will be used",
-  compliance: "Review fairness, incidents, governance notes and audit exports",
-  system_admin: "Manage users and roles, inspect model/policy configuration and audit",
+  recruiter: "Create jobs, upload resumes, run screening, and record final decisions",
+  hiring_manager: "Approve criteria and review hiring recommendations",
+  compliance: "Review fairness, incidents, governance notes, and audit exports",
+  system_admin: "Manage users, roles, configuration, and audit visibility",
 };
 
 export default function Login({ onLogin }) {
   const [users, setUsers] = useState([]);
+  const [email, setEmail] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api("/auth/demo-users")
-      .then((d) => setUsers(d.users))
-      .catch((e) => setError(e.message));
+      .then((d) => {
+        const list = d.users || [];
+        setUsers(list);
+        setEmail((cur) => cur || list[0]?.email || "");
+      })
+      .catch((e) => setError(e.message || "Unable to load profiles. Is backend running on port 8000?"));
   }, []);
 
-  const login = async (email) => {
-    setBusy(email);
+  const login = async (loginEmail) => {
+    const value = String(loginEmail ?? email ?? "").trim().toLowerCase();
+    if (!value) {
+      setError("Select a profile or enter an email to sign in.");
+      return;
+    }
+    setBusy(true);
     setError("");
     try {
-      const data = await api("/auth/login", { method: "POST", body: { email } });
+      const data = await api("/auth/login", { method: "POST", body: { email: value } });
       setSession(data.token, data.user);
       onLogin({ token: data.token, user: data.user });
     } catch (e) {
-      setError(e.message);
+      setError(e.message || "Unable to sign in. Make sure backend is running.");
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   };
 
+  const selected = users.find((u) => u.email === email);
+
   return (
-    <div className="login-screen">
+    <div className="login-screen login-redesign">
       <div className="login-hero">
         <div className="login-brand">
           <div className="brand-mark large">FH</div>
-          <h1>FairHire AI</h1>
+          <div>
+            <h1>FairHire AI</h1>
+            <p className="brand-sub">Responsible recruitment workspace</p>
+          </div>
         </div>
-        <p className="login-tag">
-          Evidence-first screening. Every status has a citation; every decision has a human.
+        <p className="login-tag">Hire with clarity, evidence, and human control.</p>
+        <p className="muted" style={{ maxWidth: 560 }}>
+          FairHire helps teams screen resumes against approved criteria, trace every assessment to source evidence, and keep final decisions accountable.
         </p>
-        <ul className="hero-points">
-          <li>Retrieves the top-3 resume chunks for each approved criterion.</li>
-          <li>Shows the exact quote, page, section and chunk id behind every status.</li>
-          <li>Masks PII, removes protected attributes and blocks unsupported claims.</li>
-          <li>Pauses for a person to record the decision before any report can exist.</li>
-        </ul>
-        <div className="demo-warning">
-          Demonstration environment · synthetic resumes only · demo login has no password and is not
-          production authentication. The backend still enforces every role permission.
+        <div className="hero-feature-grid">
+          <div className="hero-feature"><strong>Evidence-linked</strong><span>Every status ties to resume quote, page, and source.</span></div>
+          <div className="hero-feature"><strong>Role-based</strong><span>Recruiter, hiring manager, compliance, and admin access.</span></div>
+          <div className="hero-feature"><strong>Responsible AI</strong><span>PII masking, protected-attribute checks, audit trail.</span></div>
+          <div className="hero-feature"><strong>Human decision</strong><span>AI assists; people make the final call.</span></div>
         </div>
       </div>
-      <div className="login-card">
-        <h2>Choose a demo identity</h2>
-        <p className="muted">Each role sees the same evidence with different permissions.</p>
+
+      <div className="login-card login-card-modern">
+        <h2>Sign in</h2>
+        <p className="muted">Choose your profile to continue. Press Enter or click Sign in.</p>
         {error && <div className="alert error">{error}</div>}
-        <div className="demo-users">
+
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); login(); }}>
+          <label>Email / profile
+            <input
+              list="demo-users"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Select a profile or type email"
+              autoFocus
+            />
+            <datalist id="demo-users">
+              {users.map((u) => <option key={u.email} value={u.email}>{u.name} — {u.role.replace("_", " ")}</option>)}
+            </datalist>
+          </label>
+          <p className="muted small mb-0">
+            Demo profiles use email-only sign-in. This is a local prototype identity flow, not production authentication.
+          </p>
+          <button type="submit" className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        </form>
+
+        <div className="login-divider"><span>Quick profiles</span></div>
+        <div className="demo-users compact">
           {users.map((u) => (
-            <button key={u.email} className="demo-user" onClick={() => login(u.email)} disabled={!!busy}>
+            <button
+              key={u.email}
+              type="button"
+              className={`demo-user ${selected?.email === u.email ? "selected" : ""}`}
+              onClick={() => { setEmail(u.email); login(u.email); }}
+              disabled={busy}
+              title={`Sign in as ${u.name} (${u.email})`}
+              aria-label={`Sign in as ${u.name}, ${u.role.replace("_", " ")}`}
+            >
               <span className={`avatar role-${u.role}`}>{u.name.slice(0, 1)}</span>
               <span className="demo-user-text">
                 <strong>{u.name}</strong>
                 <small>{u.role.replace("_", " ")} · {ROLE_CAN[u.role]}</small>
-                <small>{u.email}</small>
               </span>
-              <span className="demo-user-go">{busy === u.email ? "…" : "→"}</span>
+              <span className="demo-user-go">{busy && selected?.email === u.email ? "…" : "→"}</span>
             </button>
           ))}
-          {!users.length && !error && <div className="muted">Loading demo identities…</div>}
+          {!users.length && !error && <div className="muted">Loading profiles…</div>}
         </div>
       </div>
     </div>
