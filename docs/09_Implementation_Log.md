@@ -13,7 +13,7 @@ created; they have been removed rather than back-filled.
 | `27ec265` | 2026-11-24 | `run.ps1` launcher and README setup command fixes |
 | `e3d7c6d` | 2026-11-24 | Checkpoint of the working OpenCode state before handoff |
 | `185df1e` | 2026-11-25 | Rebrand to FairHire AI, real evaluation results, verified docs |
-| `17313a8` | 2026-11-25 | Four-role governance, On Hold, e-mail preparation, PDF viewer, compliance/admin dashboards, audit export |
+| `f997fe8` | 2026-11-25 | Four-role governance, On Hold, e-mail preparation, PDF viewer, compliance/admin dashboards, audit export |
 
 Commit `e3d7c6d` is a checkpoint, not a carefully split feature series: it contains the frontend
 overhaul, the remaining backend workflow, evidence/link extraction, job deletion, the pipeline
