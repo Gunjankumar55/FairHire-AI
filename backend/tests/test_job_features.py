@@ -70,7 +70,7 @@ def test_job_pipeline_tracks_stage_and_human_decision(client, headers_for):
 
     client.post(
         f"/screenings/{run['id']}/review",
-        headers=headers_for("reviewer"),
+        headers=headers_for("recruiter"),
         json={"action": "accept", "final_decision": "interview", "rationale": "Evidence checked."},
     )
     pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
@@ -123,14 +123,20 @@ def test_audit_log_is_role_scoped_for_final_decisions(client, headers_for):
     run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
     client.post(
         f"/screenings/{run['id']}/review",
-        headers=headers_for("reviewer"),
+        headers=headers_for("recruiter"),
         json={"action": "override", "final_decision": "shortlist", "rationale": "Evidence checked."},
     )
 
-    recruiter_actions = {e["action"] for e in client.get("/audit-logs").json()}
-    reviewer_actions = {
-        e["action"] for e in client.get("/audit-logs", headers=headers_for("reviewer")).json()
+    recruiter_actions = {e["action"] for e in client.get(
+        "/audit-logs", headers=headers_for("hiring_manager")).json()}
+    assert "job.create" in recruiter_actions
+    decision_actions = {
+        e["action"] for e in client.get("/audit-logs", headers=headers_for("recruiter")).json()
     }
-    assert "screening.override" in reviewer_actions
+    assert "screening.override" in decision_actions
     assert "screening.override" not in recruiter_actions
+    compliance_actions = {
+        e["action"] for e in client.get("/audit-logs", headers=headers_for("compliance")).json()
+    }
+    assert "screening.override" in compliance_actions
     assert "job.create" in recruiter_actions

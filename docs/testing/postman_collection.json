@@ -32,12 +32,17 @@
       "type": "string"
     },
     {
-      "key": "reviewer_token",
+      "key": "compliance_token",
       "value": "",
       "type": "string"
     },
     {
       "key": "manager_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
       "value": "",
       "type": "string"
     }
@@ -124,7 +129,7 @@
       ]
     },
     {
-      "name": "3. Login as reviewer",
+      "name": "3b. Login as system administrator",
       "request": {
         "method": "POST",
         "url": "{{base_url}}/auth/login",
@@ -136,7 +141,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"email\": \"reviewer@fairhire.demo\"}",
+          "raw": "{\"email\": \"admin@fairhire.demo\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -149,7 +154,40 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.environment.set('reviewer_token', pm.response.json().token);",
+              "pm.environment.set('admin_token', pm.response.json().token);",
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Login as HR compliance",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"email\": \"compliance@fairhire.demo\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.environment.set('compliance_token', pm.response.json().token);",
               "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
             ]
           }
@@ -546,14 +584,14 @@
       ]
     },
     {
-      "name": "14. Authorized human review (reviewer)",
+      "name": "14. Authorized human review (recruiter)",
       "request": {
         "method": "POST",
         "url": "{{base_url}}/screenings/{{screening_id}}/review",
         "header": [
           {
             "key": "Authorization",
-            "value": "Bearer {{reviewer_token}}"
+            "value": "Bearer {{token}}"
           },
           {
             "key": "Content-Type",
@@ -657,7 +695,216 @@
       ]
     },
     {
-      "name": "18. Delete job and its screening data (recruiter)",
+      "name": "18. Prepare post-decision e-mail draft (recruiter)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings/{{screening_id}}/communication/draft",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"recipient\": \"candidate@example.com\", \"note\": \"We would like to arrange two interview slots.\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('draft is explicitly not sent', function () { pm.expect(pm.response.json().status).to.eql('draft_not_sent'); });",
+              "pm.test('mailto link present', function () { pm.expect(pm.response.json().mailto).to.contain('mailto:'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19. Record e-mail as prepared, not sent (explicit confirm)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/screenings/{{screening_id}}/communication/prepare",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"recipient\": \"candidate@example.com\", \"subject\": \"Update on your application\", \"body\": \"Hello, thank you for applying. We will follow up with the next steps.\", \"prepared_confirmed\": true}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('backend did not send it', function () { pm.expect(pm.response.json().sent).to.eql(false); });",
+              "pm.test('recorded as prepared', function () { pm.expect(pm.response.json().status).to.eql('prepared_not_sent'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20. Authenticated resume PDF",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/resumes/{{resume_id}}/file",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('served as PDF', function () { pm.expect(pm.response.headers.get('content-type')).to.contain('application/pdf'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21. Recruiter-supplied profile link (optional)",
+      "request": {
+        "method": "PUT",
+        "url": "{{base_url}}/resumes/{{resume_id}}/links",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"links\": [{\"type\": \"linkedin\", \"url\": \"https://linkedin.com/in/synthetic-demo\"}]}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('link is returned for manual review', function () { pm.expect(pm.response.json().links.length).to.be.above(0); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22. Compliance dashboard (HR compliance)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/compliance/dashboard",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{compliance_token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('governance notes present', function () { pm.expect(pm.response.json().governance_notes.length).to.be.above(0); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23. Administration overview (system admin)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/admin/overview",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{admin_token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('four roles', function () { pm.expect(pm.response.json().roles.length).to.eql(4); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24. Audit CSV export with filters (HR compliance)",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/audit-logs/export?outcome=success",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{compliance_token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('CSV attachment', function () { pm.expect(pm.response.headers.get('content-type')).to.contain('text/csv'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25. Delete job and its screening data (recruiter)",
       "request": {
         "method": "DELETE",
         "url": "{{base_url}}/jobs/{{job_id}}",
@@ -680,7 +927,7 @@
       ]
     },
     {
-      "name": "19. Invalid token (expect 401)",
+      "name": "26. Invalid token (expect 401)",
       "request": {
         "method": "GET",
         "url": "{{base_url}}/auth/me",

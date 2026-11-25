@@ -10,6 +10,7 @@ const STAGE_FILTERS = [
   ["manual_review", "Needs attention"],
   ["shortlist", "Shortlisted"],
   ["interview", "Interview"],
+  ["hold", "On hold"],
   ["reject", "Rejected"],
 ];
 
@@ -44,7 +45,7 @@ export default function ScreeningList({ user }) {
           <h1>Screening runs</h1>
           <p>
             Every run keeps its criteria version, retrieved evidence, validation result and the human
-            decision. {user?.role === "reviewer" ? "You can record decisions from any awaiting run." : "Reviewers record the final decision."}
+            decision. {user?.role === "recruiter" ? "You can record decisions from any awaiting run." : "The recruiter records the final decision."}
           </p>
         </div>
         {user?.role === "recruiter" && <Link className="btn" to="/candidates">Add candidates</Link>}
@@ -110,7 +111,7 @@ export default function ScreeningList({ user }) {
       <div className="callout-note">
         <strong>Reading the stage:</strong> “Awaiting review” means the AI has prepared evidence and the
         workflow is paused. “Needs attention” means validation or a workflow error requires a closer look.
-        Only a reviewer can move a candidate to Shortlisted, Interview or Rejected.
+        Only the recruiter can move a candidate to Shortlisted, Interview, On hold or Rejected.
       </div>
     </div>
   );

@@ -177,7 +177,7 @@ export default function Jobs({ user }) {
           {jobs.map((job) => {
             const runs = runsFor(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
-            const decided = runs.filter((r) => ["shortlist", "interview", "reject"].includes(r.stage)).length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className="job-card" key={job.id}>
                 <div className="row space-between">

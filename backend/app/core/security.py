@@ -27,12 +27,13 @@ load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 _AUTH_SECRET = os.getenv("AUTH_SECRET", "dev-only-insecure-secret-change-me").encode()
 TOKEN_TTL_SECONDS = int(os.getenv("TOKEN_TTL_SECONDS", "43200"))  # 12h demo session
 
-ROLES = ("recruiter", "hiring_manager", "reviewer")
+ROLES = ("recruiter", "hiring_manager", "compliance", "system_admin")
 
 DEMO_USERS = [
     {"name": "Riya Recruiter", "email": "recruiter@fairhire.demo", "role": "recruiter"},
     {"name": "Mohan Hiring Manager", "email": "manager@fairhire.demo", "role": "hiring_manager"},
-    {"name": "Neha Reviewer", "email": "reviewer@fairhire.demo", "role": "reviewer"},
+    {"name": "Priya Compliance", "email": "compliance@fairhire.demo", "role": "compliance"},
+    {"name": "Arun Administrator", "email": "admin@fairhire.demo", "role": "system_admin"},
 ]
 
 

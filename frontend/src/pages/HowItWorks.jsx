@@ -35,12 +35,17 @@ const steps = [
   {
     n: 7,
     title: "Human review interrupt",
-    text: "LangGraph pauses at a real interrupt and persists the state in SQLite. Nothing moves forward until an authorised reviewer records a decision and a mandatory rationale.",
+    text: "LangGraph pauses at a real interrupt and persists the state in SQLite. Nothing moves forward until the recruiter records a decision and a mandatory rationale.",
   },
   {
     n: 8,
     title: "Report & audit trail",
     text: "Only after the human decision does the reporting node build the final report. Every step — actor, role, action and correlation id — is written to the append-only audit log.",
+  },
+  {
+    n: 9,
+    title: "Candidate communication (human sends)",
+    text: "The recruiter can prepare a short post-decision e-mail. FairHire AI never sends it: the recruiter edits it, ticks an explicit confirmation, and the message opens in their own mail client. The audit log records “prepared, not sent”.",
   },
 ];
 
@@ -102,7 +107,7 @@ export default function HowItWorks() {
             <p>
               FairHire AI is a decision-support tool for responsible recruitment. It retrieves evidence
               from a resume, asks a language model to assess only that evidence, validates the answer,
-              then stops for a human reviewer. This page is the short version you can show in a demo.
+              then stops for the recruiter. This page is the short version you can show in a demo.
             </p>
           </div>
           <div className="report-actions">
@@ -129,7 +134,8 @@ export default function HowItWorks() {
           <span className="node hot">Grounded assessment</span><span className="arrow">→</span>
           <span className="node">Validation</span><span className="arrow">→</span>
           <span className="node hot">Human decision</span><span className="arrow">→</span>
-          <span className="node">Report + audit</span>
+          <span className="node">Report + audit</span><span className="arrow">→</span>
+          <span className="node">E-mail prepared (not sent)</span>
         </div>
         <div className="step-grid">
           {steps.map((s) => (
@@ -234,7 +240,7 @@ export default function HowItWorks() {
               is not evidenced but is preferred, not mandatory. Moving to a technical interview.”
             </p>
             <div className="muted small">
-              Reviewer: Neha Reviewer · rationale mandatory · original AI advisory preserved · audit
+              Recruiter: Riya Recruiter · rationale mandatory · original AI advisory preserved · audit
               event written.
             </div>
           </div>
@@ -242,7 +248,7 @@ export default function HowItWorks() {
 
         <div className="callout-note" style={{ marginTop: 16 }}>
           <strong>The important part:</strong> the model did not shortlist or reject anyone. It produced
-          cited evidence. A named reviewer made the decision, and the report shows both the advisory and
+          cited evidence. A named person made the decision, and the report shows both the advisory and
           the human rationale.
         </div>
       </section>
@@ -261,12 +267,14 @@ export default function HowItWorks() {
           <div>
             <div className="callout-note">
               <strong>Role separation is enforced by the backend, not the UI.</strong> A recruiter creates
-              jobs, uploads resumes and starts runs. A hiring manager approves criteria. A reviewer records
-              the final decision. Every request re-checks the token and the role in the database.
+              jobs, uploads resumes, starts runs and records the final decision. A hiring manager approves
+              criteria. HR compliance reviews fairness, incidents and governance notes. The system
+              administrator manages users and roles and inspects the model and policy configuration.
+              Every request re-checks the token and the role in the database.
             </div>
             <div className="callout-note" style={{ marginTop: 12 }}>
               <strong>Audit visibility is role-scoped.</strong> Operational events are visible to everyone;
-              final-decision events are visible to reviewers and hiring managers only. Every row shows the
+              final-decision events are visible to the recruiter, HR compliance and the administrator. Every row shows the
               actor, role, action, entity and who can see it.
             </div>
           </div>
@@ -308,19 +316,23 @@ export default function HowItWorks() {
         <div className="two-col">
           <div>
             <h3>Does the AI reject candidates?</h3>
-            <p className="muted">No. It returns evidence statuses and an advisory code. Only a reviewer can record shortlist, interview or reject, with a rationale.</p>
+            <p className="muted">No. It returns evidence statuses and an advisory code. Only the recruiter can record shortlist, interview, hold or reject, with a rationale.</p>
             <h3>What if the resume has no evidence?</h3>
             <p className="muted">The criterion is marked “Not Evidenced”. That is a statement about the retrieved resume text, not about the person.</p>
             <h3>Can criteria change after screening starts?</h3>
             <p className="muted">Editing criteria creates a new version and clears approval. Each run keeps the exact approved version it used.</p>
+            <h3>Can the system e-mail a candidate?</h3>
+            <p className="muted">No. It prepares a draft after the human decision, and the recruiter reviews it, confirms, and sends it from their own mail client. The audit trail says “prepared, not sent”.</p>
+            <h3>Can I see the original PDF?</h3>
+            <p className="muted">Yes. The “Resume PDF” tab streams the stored file through the authenticated API, so there is no public file URL. Recruiters may also add GitHub, LinkedIn or portfolio links; they are shown for manual verification and never used in scoring.</p>
           </div>
           <div>
             <h3>Why is there a pause in the workflow?</h3>
-            <p className="muted">It is a real LangGraph <span className="kbd">interrupt()</span> persisted in SQLite. The run survives a backend restart and resumes only with an authorised reviewer’s decision.</p>
+            <p className="muted">It is a real LangGraph <span className="kbd">interrupt()</span> persisted in SQLite. The run survives a backend restart and resumes only with the recruiter’s decision.</p>
             <h3>Is the demo login production authentication?</h3>
             <p className="muted">No. It is e-mail-only with an HMAC-signed bearer token for the prototype. Roles are re-read from the database on every request; production would use SSO and real identity proofing.</p>
             <h3>How do I run the demo?</h3>
-            <p className="muted">Start the backend and frontend, sign in as the recruiter, create a job, approve it as the hiring manager, upload the sample resumes, then decide as the reviewer. The README has the exact commands.</p>
+            <p className="muted">Start the backend and frontend, sign in as the recruiter, create a job, approve it as the hiring manager, upload the sample resumes, then decide as the recruiter. The README has the exact commands.</p>
           </div>
         </div>
       </section>
@@ -330,9 +342,10 @@ export default function HowItWorks() {
         <ol className="plain-list">
           <li><Link to="/jobs">Jobs &amp; criteria</Link> — show 3–5 measurable criteria and the hiring-manager approval gate.</li>
           <li><Link to="/candidates">Candidates</Link> — upload all three synthetic resumes in one go.</li>
-          <li><Link to="/jobs">Job pipeline</Link> — show candidates moving through Screening → Human review → Decision.</li>
-          <li><Link to="/screening">A screening run</Link> — open “Why?” on a criterion to show the exact quote, page and chunk.</li>
-          <li><Link to="/audit">Audit logs</Link> — show the role-scoped trail, then <Link to="/evaluation">Evaluation</Link> for measured results.</li>
+          <li><Link to="/jobs">Job pipeline</Link> — show candidates moving through Screening → Human review → Decision, including On hold.</li>
+          <li><Link to="/screening">A screening run</Link> — open “Why?” on a criterion to show the exact quote, page and chunk, then view the authenticated PDF.</li>
+          <li><Link to="/audit">Audit logs</Link> — filter the role-scoped trail and export CSV, then <Link to="/compliance">Compliance</Link> and <Link to="/admin">Administration</Link>.</li>
+          <li><Link to="/evaluation">Evaluation Lab</Link> — show the measured retrieval and fairness results with their limitations.</li>
         </ol>
       </section>
     </div>

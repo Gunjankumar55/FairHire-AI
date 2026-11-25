@@ -54,14 +54,14 @@ def test_full_screening_workflow(client, headers_for):
     # No report before a human decision.
     assert client.get(f"/screenings/{run['id']}/report").status_code == 409
 
-    # Recruiter may not record the decision.
-    r = client.post(f"/screenings/{run['id']}/review",
+    # Hiring managers may not record the decision; the recruiter owns it.
+    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("hiring_manager"),
                     json={"action": "accept", "final_decision": "interview", "rationale": "Looks fine"})
     assert r.status_code == 403
 
-    # Reviewer records the final decision; original AI recommendation is preserved.
+    # The recruiter records the final decision; original AI recommendation is preserved.
     rec = client.get(f"/screenings/{run['id']}").json()["ai_recommendation"]["code"]
-    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                     json={"action": "override", "final_decision": "interview",
                           "rationale": "Evidence inspected; moving to interview."})
     assert r.status_code == 200, r.text
@@ -100,19 +100,19 @@ def test_review_requires_rationale_and_valid_state(client, headers_for):
     ).json()
     run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
 
-    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                     json={"action": "accept", "final_decision": "interview", "rationale": "   "})
     assert r.status_code == 422
 
-    # Hiring manager is not a reviewer.
+    # Hiring managers cannot record the decision.
     r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("hiring_manager"),
                     json={"action": "accept", "final_decision": "interview", "rationale": "ok"})
     assert r.status_code == 403
 
     # A completed run cannot be reviewed twice.
-    first = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+    first = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                         json={"action": "accept", "final_decision": "interview", "rationale": "ok"})
     assert first.status_code == 200
-    second = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+    second = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                          json={"action": "override", "final_decision": "reject", "rationale": "changed"})
     assert second.status_code == 409

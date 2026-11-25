@@ -1,5 +1,25 @@
 const BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
+export { BASE };
+
+export async function fetchBlob(path) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, { headers });
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      message = data?.detail?.message || data?.detail || message;
+    } catch {
+      /* binary error body */
+    }
+    throw new Error(message);
+  }
+  return res.blob();
+}
+
 export function getToken() {
   return localStorage.getItem("fairhire_token") || "";
 }

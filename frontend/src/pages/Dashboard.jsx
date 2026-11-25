@@ -64,9 +64,9 @@ export default function Dashboard({ user }) {
       {!!awaiting.length && (
         <div className="alert info">
           <strong>{awaiting.length} candidate{awaiting.length === 1 ? "" : "s"} need a human decision.</strong>{" "}
-          {user?.role === "reviewer"
+          {user?.role === "recruiter"
             ? "Open a candidate to inspect the cited evidence and record the final decision."
-            : "A reviewer will record the decision; you can still inspect every cited source."}{" "}
+            : "The recruiter records the decision; you can still inspect every cited source."}{" "}
           <Link to="/screening">View screening runs →</Link>
         </div>
       )}
@@ -88,7 +88,7 @@ export default function Dashboard({ user }) {
           {jobs.slice(0, 4).map((job) => {
             const runs = byJob(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
-            const decided = runs.filter((r) => ["shortlist", "interview", "reject"].includes(r.stage)).length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className="job-card" key={job.id}>
                 <div className="row space-between">
@@ -154,7 +154,7 @@ export default function Dashboard({ user }) {
           <i>→</i><span className="flow-accent">Human review pause</span><i>→</i><span>Report + audit trail</span>
         </div>
         <p className="muted small mb-0">
-          A report cannot exist until a reviewer records a decision and a rationale. Missing evidence is
+          A report cannot exist until a person records a decision and a rationale. Missing evidence is
           shown as “Not Evidenced”, never as a negative claim about the candidate.
         </p>
       </section>

@@ -48,7 +48,7 @@ def test_hiring_manager_can_approve(client, headers_for):
 
 def test_frontend_supplied_role_cannot_escalate(client):
     """A body field or frontend dropdown must never grant permission."""
-    r = client.post("/auth/login", json={"email": "recruiter@fairhire.demo", "role": "reviewer"})
+    r = client.post("/auth/login", json={"email": "recruiter@fairhire.demo", "role": "compliance"})
     assert r.json()["user"]["role"] == "recruiter"
     job = client.post("/jobs", json=JOB).json()
     r = client.post(f"/jobs/{job['id']}/approve", json={"role": "hiring_manager"})
@@ -60,7 +60,7 @@ def test_stale_token_role_rejected(anon_client, db_session_factory):
     headers = {"Authorization": f"Bearer {login['token']}"}
     db = db_session_factory()
     user = db.query(User).filter(User.email == "recruiter@fairhire.demo").first()
-    user.role = "reviewer"  # simulate a privilege change after the token was issued
+    user.role = "compliance"  # simulate a privilege change after the token was issued
     db.commit()
     db.close()
     assert anon_client.get("/auth/me", headers=headers).status_code == 401
@@ -69,4 +69,4 @@ def test_stale_token_role_rejected(anon_client, db_session_factory):
 def test_users_requires_auth(anon_client, client):
     assert anon_client.get("/users").status_code == 401
     users = client.get("/users").json()
-    assert {u["role"] for u in users} == {"recruiter", "hiring_manager", "reviewer"}
+    assert {u["role"] for u in users} == {"recruiter", "hiring_manager", "compliance", "system_admin"}

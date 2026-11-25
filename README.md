@@ -2,14 +2,15 @@
 
 Evidence-grounded, bias-aware, human-in-the-loop resume screening support built with RAG + LangGraph.
 
-**The AI assists the recruiter. A human makes every shortlist, reject or interview decision.**
+**The AI assists the recruiter. A human makes every shortlist, interview, hold or reject decision.**
 
 TCS Xplore League semifinals · deadline 1 December 2026
 
 > Status: working end-to-end demo. Job creation → hiring-manager criteria approval → PDF upload →
 > parsing → chunking → embeddings → ChromaDB top-3 retrieval → Gemini structured assessment →
 > Responsible-AI validation → six-node LangGraph workflow with a real `interrupt()` and SQLite
-> checkpoint → human decision → final report + audit timeline → React UI.
+> checkpoint → human decision → final report → recruiter-prepared e-mail (never auto-sent) → audit
+> timeline → React UI.
 
 ---
 
@@ -19,10 +20,10 @@ TCS Xplore League semifinals · deadline 1 December 2026
 |---|---:|---|
 | RAG pipeline and evidence retrieval | 25% | Implemented + measured (Precision@3 and Recall@3) |
 | LangGraph workflow | 20% | Implemented + tested (real interrupt, checkpoint) |
-| Core functional workflow | 15% | Implemented + tested (68 tests) |
+| Core functional workflow | 15% | Implemented + tested (74 tests) |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 68 passed, 1 deselected |
+| Testing and error handling | 10% | 74 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -54,7 +55,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 68 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 74 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -74,9 +75,10 @@ Demo users (no password — **prototype authentication only**, not production):
 
 | Email | Role | Can |
 |---|---|---|
-| recruiter@fairhire.demo | recruiter | create jobs, upload resumes, start screening |
-| manager@fairhire.demo | hiring_manager | approve criteria |
-| reviewer@fairhire.demo | reviewer | accept/override/reanalyse, record the decision + rationale |
+| recruiter@fairhire.demo | recruiter | create jobs, upload resumes, start screening, record the final decision, prepare candidate e-mail |
+| manager@fairhire.demo | hiring_manager | approve criteria and see every job pipeline |
+| compliance@fairhire.demo | compliance | fairness, incidents, governance notes, decisions, audit export |
+| admin@fairhire.demo | system_admin | users and roles, model/policy configuration, taxonomy, audit export |
 
 Backend-issued HMAC bearer tokens; every protected endpoint re-validates the token and the role from
 the database. HTTP 401 = invalid/missing token, HTTP 403 = insufficient role. Changing the role in the
@@ -111,10 +113,14 @@ backend/app/database/models.py      User, Job, Criterion, Candidate, Resume, Res
 backend/app/database/connection.py  SQLAlchemy engine + demo-user seeding
 backend/app/api/auth.py             POST /auth/login, GET /auth/me, /users
 backend/app/api/jobs.py             jobs CRUD, criteria revisions, /jobs/{id}/approve
-backend/app/api/resumes.py          /resumes/upload, /resumes/upload-batch
+backend/app/api/resumes.py          /resumes/upload, /resumes/upload-batch,
+                                    /resumes/{id}/file (authenticated PDF), /resumes/{id}/links
 backend/app/api/rag.py              /rag/index/{id}, /rag/chunks/{id}, /rag/evidence
 backend/app/api/screenings.py       /screenings, /screenings/{id}/review, /report,
-                                    /jobs/{id}/pipeline, /audit-logs, /dashboard
+                                    /communication/draft + /prepare,
+                                    /jobs/{id}/pipeline, /audit-logs (+ /export), /dashboard
+backend/app/api/compliance.py       /compliance/dashboard, /compliance/governance
+backend/app/api/admin.py            /admin/overview, /admin/users/{id}
 backend/app/api/labs.py             GET /evaluation, GET /fairness (read docs/*.json)
 backend/app/services/pdf_parser.py  PyMuPDF extraction, pages + sections
 backend/app/services/chunking.py    section-aware chunking with page metadata
@@ -144,20 +150,21 @@ docs/testing/postman_collection.json API verification
 ## Test results (verified)
 
 ```
-pytest -q               ->  68 passed, 1 deselected (integration marker)
+pytest -q               ->  74 passed, 1 deselected (integration marker)
 pytest -m integration   ->  real embedding model test
 ```
 
 Test files: `test_api.py`, `test_chunking.py`, `test_parser.py`, `test_policy.py`,
 `test_rag_api.py`, `test_auth.py`, `test_responsible_ai.py`, `test_screening_workflow.py`,
-`test_langgraph.py`, `test_job_features.py`. Fake embeddings + fake LLM keep tests fast and
+`test_langgraph.py`, `test_job_features.py`, `test_governance.py`. Fake embeddings + fake LLM keep tests fast and
 deterministic; the real embedding model is behind `-m integration`.
 
 Covered explicitly: unapproved criteria blocked, role enforcement (403), report-before-decision (409),
 prompt-injection resume flagged but not rejected, injection never bypasses human review,
 protected attributes excluded before embedding, missing evidence never a negative claim,
-re-analysis retry cap, job deletion cascade, bulk upload partial failure, and a simulated
-model outage that still reaches human review and produces a decided report.
+re-analysis retry cap, job deletion cascade, bulk upload partial failure, four-role permissions, On Hold,
+role-scoped audit export, authenticated PDF serving, recruiter-supplied links, the prepared-not-sent
+e-mail flow, and a simulated model outage that still reaches human review and produces a decided report.
 
 ---
 
@@ -214,10 +221,13 @@ Render with the Mermaid Live Editor (mermaid.live) or any Markdown viewer with M
 4. Open the job dashboard → start screening for individual candidates.
 5. Watch RAG: top-3 chunks per criterion in the Evidence Explorer (chunk id, similarity, page).
 6. Gemini assessment → Responsible-AI validation → LangGraph pauses at `human_review`.
-7. Log in as reviewer → accept/override with a mandatory rationale → final report + audit timeline.
-8. Candidate B (gaps): `Not Evidenced` shown honestly, never a negative claim.
-9. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
-10. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
+7. Log in as recruiter → accept/override with a mandatory rationale → final report; open the Resume PDF tab.
+8. Prepare the post-decision e-mail, confirm it, and show that the audit log records “prepared, not sent”.
+9. Candidate B (gaps): `Not Evidenced` shown honestly, never a negative claim.
+10. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
+11. Log in as HR compliance → fairness, incidents and governance; log in as administrator → roles, model
+    configuration, taxonomy and audit export.
+12. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
 
 Fake LLM output is never represented as live Gemini output.
 
@@ -231,7 +241,7 @@ Fake LLM output is never represented as live Gemini output.
 - Unsupported claims, negative claims, protected references and low confidence are flagged and route
   to human review.
 - Prompt injection: resume text stays in a delimited `<EVIDENCE>` block; chunks carrying injection
-  instructions are excluded from the model's evidence and the exclusion is recorded for the reviewer.
+  instructions are excluded from the model's evidence and the exclusion is recorded for the recruiter.
 - Failed runs are never silently auto-finalised: they pause for a human decision and the report states
   that it is a manual review of a failed run.
 

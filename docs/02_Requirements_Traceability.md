@@ -28,10 +28,10 @@ Status is updated only when something is implemented AND verified by a test run.
 | LangGraph six nodes with exact names (5.0, 12) | `graph/nodes.py` | `test_all_six_mandatory_nodes_exist` | done |
 | Real interrupt + SQLite checkpoint + pause/resume (12) | `graph/workflow.py`, `SqliteSaver` | `test_interrupt_is_persisted_in_sqlite_checkpoint` | done |
 | No reporting without human decision; HTTP 409 (13.4, 14) | `api/screenings.py` reporting_node | `test_full_screening_workflow` | done |
-| Reviewer-only decision endpoint; 403 for others (5.3, 14) | `api/screenings.py` require_roles("reviewer") | `test_auth.py`, `test_screening_workflow` | done |
+| Recruiter-only decision endpoint; 403 for others (5.3, 14) | `api/screenings.py` require_roles("recruiter") | `test_auth.py`, `test_governance.py` | done |
 | Original AI recommendation preserved; override visible (13.3) | `HumanDecision.original_recommendation` | `test_full_screening_workflow` | done |
 | Mandatory rationale (13.2) | `ReviewIn.rationale min_length=1` | `test_review_requires_rationale_and_valid_state` | done |
-| Final decisions shortlist/reject/interview (13.2) | `DECISIONS` set | `test_screening_workflow` | done |
+| Final decisions shortlist/interview/hold/reject (13.2) | `DECISIONS` set | `test_governance.py` | done |
 | Re-analysis loop capped at 2 (12) | `routing.py`, `human_review_node` | `test_reanalysis_loop_and_retry_cap` | done |
 | Audit timeline in report (5.7, 13.4) | `AuditEvent`, `reporting_node` | `test_full_screening_workflow` | done |
 | Evidence coverage formula, not hiring probability (9) | `services/scoring.py` | `test_coverage_formula_and_mandatory_gap` | done |

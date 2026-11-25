@@ -71,7 +71,7 @@ def test_failed_run_still_reaches_human_review_and_can_be_decided(
 
     r = client.post(
         f"/screenings/{run['id']}/review",
-        headers=headers_for("reviewer"),
+        headers=headers_for("recruiter"),
         json={"action": "accept", "final_decision": "reject",
               "rationale": "Model unavailable; reviewed the resume manually and rejected."},
     )
@@ -94,7 +94,7 @@ def test_reanalysis_loop_and_retry_cap(client, headers_for):
     run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
 
     for attempt in (1, 2):
-        r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+        r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                         json={"action": "request_reanalysis",
                               "rationale": f"Please re-check evidence (attempt {attempt})."})
         assert r.status_code == 200, r.text
@@ -103,7 +103,7 @@ def test_reanalysis_loop_and_retry_cap(client, headers_for):
         assert body["reanalysis_count"] == attempt
 
     # Third request exceeds the cap of two retries.
-    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("reviewer"),
+    r = client.post(f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
                     json={"action": "request_reanalysis", "rationale": "Try again."})
     assert r.status_code == 200
     assert r.json()["status"] == "manual_review"

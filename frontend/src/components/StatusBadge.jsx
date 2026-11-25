@@ -15,6 +15,7 @@ const colors = {
   screening: "blue",
   shortlist: "green",
   interview: "blue",
+  hold: "amber",
   reject: "red",
   accept: "green",
   override: "amber",
@@ -28,6 +29,7 @@ const labels = {
   shortlist: "Shortlisted",
   reject: "Rejected",
   interview: "Interview",
+  hold: "On hold",
   completed: "Decision recorded",
   processing: "Processing",
 };

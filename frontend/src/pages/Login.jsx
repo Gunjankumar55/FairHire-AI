@@ -2,9 +2,10 @@ import React, { useEffect, useState } from "react";
 import { api, setSession } from "../api.js";
 
 const ROLE_CAN = {
-  recruiter: "Create jobs, upload resumes, start screening",
+  recruiter: "Create jobs, upload resumes, start screening and record final decisions",
   hiring_manager: "Approve the criteria that will be used",
-  reviewer: "Inspect evidence and record the final decision",
+  compliance: "Review fairness, incidents, governance notes and audit exports",
+  system_admin: "Manage users and roles, inspect model/policy configuration and audit",
 };
 
 export default function Login({ onLogin }) {
@@ -36,7 +37,7 @@ export default function Login({ onLogin }) {
     <div className="login-screen">
       <div className="login-hero">
         <div className="login-brand">
-          <div className="brand-mark large">RL</div>
+          <div className="brand-mark large">FH</div>
           <h1>FairHire AI</h1>
         </div>
         <p className="login-tag">
@@ -46,7 +47,7 @@ export default function Login({ onLogin }) {
           <li>Retrieves the top-3 resume chunks for each approved criterion.</li>
           <li>Shows the exact quote, page, section and chunk id behind every status.</li>
           <li>Masks PII, removes protected attributes and blocks unsupported claims.</li>
-          <li>Pauses for an authorised reviewer before any report can exist.</li>
+          <li>Pauses for a person to record the decision before any report can exist.</li>
         </ul>
         <div className="demo-warning">
           Demonstration environment · synthetic resumes only · demo login has no password and is not

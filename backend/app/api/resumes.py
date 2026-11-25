@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -60,6 +61,15 @@ class BatchOut(BaseModel):
     total: int
 
 
+class LinkIn(BaseModel):
+    type: str = Field(pattern="^(github|linkedin|portfolio)$")
+    url: str = Field(min_length=8, max_length=500)
+
+
+class LinksIn(BaseModel):
+    links: list[LinkIn] = Field(max_length=6)
+
+
 def _error(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
@@ -72,6 +82,13 @@ def _label_from_filename(filename: str) -> str:
 
 
 def _payload(resume: Resume) -> dict:
+    links = extract_links(resume.extracted_text)
+    seen = {link["url"].lower().rstrip("/") for link in links}
+    for link in (resume.extra_links or []):
+        key = str(link.get("url", "")).lower().rstrip("/")
+        if key and key not in seen:
+            links.append(link)
+            seen.add(key)
     return {
         "id": resume.id,
         "candidate_id": resume.candidate_id,
@@ -81,7 +98,7 @@ def _payload(resume: Resume) -> dict:
         "parse_status": resume.parse_status,
         "injection_flags": resume.injection_flags or [],
         "sections": resume.sections or [],
-        "links": extract_links(resume.extracted_text),
+        "links": links,
         "created_at": resume.created_at,
     }
 
@@ -182,4 +199,43 @@ def get_resume(resume_id: int, user: User = Depends(get_current_user),
     resume = db.get(Resume, resume_id)
     if not resume:
         raise _error(404, "resume_not_found", "Resume not found.")
+    return _payload(resume)
+
+
+@router.get("/{resume_id}/file")
+def get_resume_file(resume_id: int, user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """Serve the stored PDF to an authenticated user (used by the embedded viewer)."""
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise _error(404, "resume_not_found", "Resume not found.")
+    path = Path(resume.stored_path)
+    if not path.is_file():
+        raise _error(404, "resume_file_missing", "The stored PDF is no longer available.")
+    return FileResponse(path, media_type="application/pdf", filename=resume.original_filename)
+
+
+@router.put("/{resume_id}/links", response_model=ResumeOut)
+def set_resume_links(resume_id: int, payload: LinksIn,
+                     user: User = Depends(require_roles("recruiter")),
+                     db: Session = Depends(get_db)):
+    """Optional recruiter-supplied GitHub / LinkedIn / portfolio links.
+
+    These supplement links found in the resume text; they never influence retrieval or scoring.
+    """
+    resume = db.get(Resume, resume_id)
+    if not resume:
+        raise _error(404, "resume_not_found", "Resume not found.")
+    cleaned = []
+    for link in payload.links:
+        url = link.url.strip()
+        if not url.lower().startswith(("http://", "https://")):
+            raise _error(422, "invalid_link", "Links must start with http:// or https://.")
+        cleaned.append({"type": link.type, "url": url,
+                        "label": url.split("//", 1)[-1][:80], "supplied_by": "recruiter"})
+    resume.extra_links = cleaned
+    audit.record(db, user=user, action="resume.links_updated", entity_type="resume",
+                 entity_id=resume.id, detail={"links": len(cleaned)})
+    db.commit()
+    db.refresh(resume)
     return _payload(resume)

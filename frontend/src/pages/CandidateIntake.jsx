@@ -16,6 +16,8 @@ export default function CandidateIntake({ user }) {
   const [dragging, setDragging] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const [linkDrafts, setLinkDrafts] = useState({});
+  const [linkBusy, setLinkBusy] = useState("");
 
   useEffect(() => {
     api("/jobs").then((rows) => {
@@ -60,8 +62,28 @@ export default function CandidateIntake({ user }) {
     finally { setBusy(false); }
   };
 
-  const startAll = async () => {
-    if (!results?.uploaded?.length || !jobId) return;
+  const addLink = async (resume) => {
+    const draft = linkDrafts[resume.id] || { type: "github", url: "" };
+    if (!draft.url.trim()) return;
+    setLinkBusy(String(resume.id));
+    setError(""); setNotice("");
+    try {
+      const existing = (resume.links || []).map((l) => ({ type: l.type, url: l.url }));
+      const updated = await api(`/resumes/${resume.id}/links`, {
+        method: "PUT",
+        body: { links: [...existing, { type: draft.type, url: draft.url.trim() }].slice(0, 6) },
+      });
+      setResults((current) => current && {
+        ...current,
+        uploaded: current.uploaded.map((r) => (r.id === updated.id ? updated : r)),
+      });
+      setLinkDrafts((d) => ({ ...d, [resume.id]: { type: draft.type, url: "" } }));
+      setNotice("Profile link saved. It is shown for manual review and never used in scoring.");
+    } catch (e) { setError(e.message); }
+    finally { setLinkBusy(""); }
+  };
+
+  const startAll = async () => {    if (!results?.uploaded?.length || !jobId) return;
     setError(""); setNotice(""); setBusy(true);
     const errors = [];
     let done = 0;
@@ -179,16 +201,42 @@ export default function CandidateIntake({ user }) {
                 <span className="pill">{results.uploaded.length} ready</span>
               </div>
               <div className="upload-results">
-                {results.uploaded.map((r) => (
-                  <div className="upload-row" key={r.id}>
-                    <span>
-                      <strong>{r.candidate_label}</strong>
-                      <span className="muted small"> · {r.original_filename} · {r.page_count} page(s)</span>
-                      <div style={{ marginTop: 6 }}><ProfileLinks links={r.links} compact /></div>
-                    </span>
-                    <StatusBadge value={r.parse_status} />
+                {results.uploaded.map((r) => {
+                  const draft = linkDrafts[r.id] || { type: "github", url: "" };
+                  return (
+                  <div key={r.id}>
+                    <div className="upload-row">
+                      <span>
+                        <strong>{r.candidate_label}</strong>
+                        <span className="muted small"> · {r.original_filename} · {r.page_count} page(s)</span>
+                        <div style={{ marginTop: 6 }}><ProfileLinks links={r.links} compact /></div>
+                      </span>
+                      <StatusBadge value={r.parse_status} />
+                    </div>
+                    <div className="row small" style={{ gap: 6, margin: "0 0 10px 2px", flexWrap: "wrap" }}>
+                      <select
+                        value={draft.type}
+                        onChange={(e) => setLinkDrafts((d) => ({ ...d, [r.id]: { ...draft, type: e.target.value } }))}
+                        style={{ maxWidth: 130 }}
+                      >
+                        <option value="github">GitHub</option>
+                        <option value="linkedin">LinkedIn</option>
+                        <option value="portfolio">Portfolio</option>
+                      </select>
+                      <input
+                        value={draft.url}
+                        onChange={(e) => setLinkDrafts((d) => ({ ...d, [r.id]: { ...draft, url: e.target.value } }))}
+                        placeholder="https://… (optional recruiter-supplied link)"
+                        style={{ flex: 1, minWidth: 220 }}
+                      />
+                      <button type="button" className="btn ghost tiny" disabled={linkBusy === String(r.id) || !draft.url.trim()}
+                              onClick={() => addLink(r)}>
+                        {linkBusy === String(r.id) ? "Saving…" : "Add link"}
+                      </button>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
                 {results.failed.map((f) => (
                   <div className="upload-row bad" key={f.filename}>
                     <span><strong>{f.filename}</strong><div className="small">{f.message}</div></span>
@@ -234,7 +282,7 @@ export default function CandidateIntake({ user }) {
               </ol>
               <div className="callout-note">
                 Retrieval returns the top 3 chunks per criterion. Missing evidence is recorded as
-                “Not Evidenced”, never as a negative claim. Every run pauses for a reviewer.
+                “Not Evidenced”, never as a negative claim. Every run pauses for the recruiter.
               </div>
             </>
           )}

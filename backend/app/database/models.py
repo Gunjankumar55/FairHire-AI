@@ -25,7 +25,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    role: Mapped[str] = mapped_column(String(30))  # recruiter | hiring_manager | reviewer
+    role: Mapped[str] = mapped_column(String(30))  # recruiter | hiring_manager | compliance | system_admin
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -94,6 +94,8 @@ class Resume(Base):
     pages: Mapped[list] = mapped_column(JSON)      # [{page, text}]
     sections: Mapped[list] = mapped_column(JSON)   # [{name, pages, text}]
     injection_flags: Mapped[list] = mapped_column(JSON, default=list)
+    # Links the recruiter explicitly supplies when the resume does not contain them.
+    extra_links: Mapped[list] = mapped_column(JSON, default=list)
     parse_status: Mapped[str] = mapped_column(String(20), default="parsed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -198,7 +200,7 @@ class HumanDecision(Base):
     )
     reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(30))          # accept | override
-    final_decision: Mapped[str] = mapped_column(String(30))  # shortlist | reject | interview
+    final_decision: Mapped[str] = mapped_column(String(30))  # shortlist | interview | hold | reject
     original_recommendation: Mapped[str] = mapped_column(String(120))
     rationale: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -12,6 +12,8 @@ import ScreeningDetail from "./pages/ScreeningDetail.jsx";
 import AuditLogs from "./pages/AuditLogs.jsx";
 import EvaluationLab from "./pages/EvaluationLab.jsx";
 import HowItWorks from "./pages/HowItWorks.jsx";
+import Compliance from "./pages/Compliance.jsx";
+import Admin from "./pages/Admin.jsx";
 
 export default function App() {
   const [session, setSession] = useState(() =>
@@ -39,6 +41,8 @@ export default function App() {
         <Route path="/screening" element={<ScreeningList user={session.user} />} />
         <Route path="/screening/:id" element={<ScreeningDetail user={session.user} />} />
         <Route path="/audit" element={<AuditLogs user={session.user} />} />
+        <Route path="/compliance" element={<Compliance user={session.user} />} />
+        <Route path="/admin" element={<Admin user={session.user} />} />
         <Route path="/evaluation" element={<EvaluationLab />} />
         <Route path="/how-it-works" element={<HowItWorks />} />
         <Route path="/fairness" element={<Navigate to="/evaluation" replace />} />

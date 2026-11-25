@@ -3,11 +3,16 @@
 The LangGraph interrupt is real: `POST /screenings` runs until the human_review node pauses, and
 `POST /screenings/{id}/review` resumes the same persisted thread with Command(resume=...).
 """
+import csv
+import io
+import json
+import re
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -23,7 +28,7 @@ from app.services.links import extract_links
 
 router = APIRouter(tags=["screenings"])
 
-DECISIONS = {"shortlist", "reject", "interview"}
+DECISIONS = {"shortlist", "reject", "interview", "hold"}
 
 STAGES = [
     ("screening", "Screening"),
@@ -31,10 +36,11 @@ STAGES = [
     ("manual_review", "Needs attention"),
     ("shortlist", "Shortlisted"),
     ("interview", "Interview"),
+    ("hold", "On hold"),
     ("reject", "Rejected"),
 ]
 STAGE_LABELS = dict(STAGES)
-ALL_ROLES = ["recruiter", "hiring_manager", "reviewer"]
+ALL_ROLES = ["recruiter", "hiring_manager", "compliance", "system_admin"]
 
 
 def _stage(run: ScreeningRun) -> str:
@@ -45,19 +51,22 @@ def _stage(run: ScreeningRun) -> str:
     if run.status in ("manual_review", "failed"):
         return "manual_review"
     if run.decision:
-        return run.decision.final_decision if run.decision.final_decision in ("shortlist", "interview", "reject") else "awaiting_review"
+        return run.decision.final_decision if run.decision.final_decision in (
+            "shortlist", "interview", "hold", "reject") else "awaiting_review"
     return "awaiting_review"
 
 
 def _audit_visible_to(action: str) -> list[str]:
     """Role-scoped audit visibility.
 
-    Final-decision events are visible to the reviewer and the hiring manager only. Operational
-    events (job creation, approvals, uploads, workflow runs) remain visible to everyone.
+    Final-decision events are visible to the people accountable for them: the recruiter who
+    records the decision, HR Compliance and the System Administrator. Operational events
+    (job creation, approvals, uploads, workflow runs) remain visible to every role.
     """
     if action.startswith(("screening.human_decision", "screening.accept", "screening.override",
-                          "screening.review", "screening.reanalysis")):
-        return ["reviewer", "hiring_manager"]
+                          "screening.hold", "screening.review", "screening.reanalysis",
+                          "screening.communication")):
+        return ["recruiter", "compliance", "system_admin"]
     return ALL_ROLES
 
 
@@ -85,6 +94,19 @@ def _evidence_index(run: ScreeningRun) -> dict:
     for block in run.retrieved_evidence or []:
         out[block["criterion_id"]] = block
     return out
+
+
+def _resume_links(resume: Resume | None) -> list[dict]:
+    if not resume:
+        return []
+    extracted = extract_links(resume.extracted_text)
+    seen = {link["url"].lower().rstrip("/") for link in extracted}
+    for link in (resume.extra_links or []):
+        key = str(link.get("url", "")).lower().rstrip("/")
+        if key and key not in seen:
+            extracted.append(link)
+            seen.add(key)
+    return extracted
 
 
 def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> None:
@@ -178,7 +200,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
         "criteria_version": run.criteria_version,
         "candidate_reference": candidate_ref,
         "candidate_label": candidate.display_name if candidate else None,
-        "links": extract_links(resume.extracted_text) if resume else [],
+        "links": _resume_links(resume),
         "resume_id": run.resume_id,
         "resume_filename": resume.original_filename if resume else None,
         "page_count": resume.page_count if resume else None,
@@ -303,7 +325,7 @@ def list_screenings(user: User = Depends(get_current_user), db: Session = Depend
             "resume_id": run.resume_id,
             "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
             "candidate_label": candidate.display_name if candidate else None,
-            "links": extract_links(resume.extracted_text) if resume else [],
+            "links": _resume_links(resume),
             "resume_filename": resume.original_filename if resume else None,
             "criteria_version": run.criteria_version,
             "evidence_coverage": run.evidence_coverage,
@@ -328,7 +350,7 @@ def get_screening(screening_id: int, user: User = Depends(get_current_user),
 def review_screening(
     screening_id: int,
     payload: ReviewIn,
-    user: User = Depends(require_roles("reviewer")),
+    user: User = Depends(require_roles("recruiter")),
     db: Session = Depends(get_db),
 ):
     run = db.get(ScreeningRun, screening_id)
@@ -342,7 +364,8 @@ def review_screening(
         raise _err(422, "rationale_required", "A non-empty rationale is mandatory.")
     if payload.action in ("accept", "override"):
         if payload.final_decision not in DECISIONS:
-            raise _err(422, "invalid_decision", "final_decision must be shortlist, reject or interview.")
+            raise _err(422, "invalid_decision",
+                       "final_decision must be shortlist, interview, hold or reject.")
         if run.decision:
             raise _err(409, "decision_exists", "A final decision already exists for this run.")
     elif payload.final_decision:
@@ -386,6 +409,109 @@ def review_screening(
     return _run_detail(run, db)
 
 
+class CommunicationDraftIn(BaseModel):
+    recipient: str = Field(min_length=3, max_length=200)
+    note: str = Field(default="", max_length=1000)
+
+
+class CommunicationPrepareIn(CommunicationDraftIn):
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=5000)
+    prepared_confirmed: bool = False
+
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _clean_recipient(value: str) -> str:
+    recipient = value.strip()
+    if not _EMAIL.match(recipient):
+        raise _err(422, "invalid_recipient", "Enter a valid candidate e-mail address.")
+    return recipient
+
+
+def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, note: str) -> dict:
+    job = db.get(Job, run.job_id)
+    job_title = job.title if job else "the role"
+    decision = run.decision.final_decision if run.decision else ""
+    templates = {
+        "interview": (
+            f"Interview invitation — {job_title}",
+            f"Hello,\n\nThank you for applying for {job_title}. We would like to invite you to an "
+            f"interview so we can learn more about your experience.\n\nPlease reply with a few times "
+            f"that suit you over the next week and we will confirm the details.\n\nBest regards,\n"
+            f"{user.name}",
+        ),
+        "shortlist": (
+            f"Next step for your application — {job_title}",
+            f"Hello,\n\nThank you for applying for {job_title}. Your application has moved to the next "
+            f"stage of our process and we will contact you shortly with the details.\n\nBest regards,\n"
+            f"{user.name}",
+        ),
+        "hold": (
+            f"Update on your application — {job_title}",
+            f"Hello,\n\nThank you for applying for {job_title}. We are keeping your application on hold "
+            f"while we review the role further. We will contact you as soon as there is an update.\n\n"
+            f"Best regards,\n{user.name}",
+        ),
+        "reject": (
+            f"Update on your application — {job_title}",
+            f"Hello,\n\nThank you for applying for {job_title} and for the time you invested in your "
+            f"application. We will not be progressing it further at this stage.\n\nWe appreciate your "
+            f"interest and wish you well.\n\nBest regards,\n{user.name}",
+        ),
+    }
+    subject, body = templates.get(decision, (
+        f"Update on your application — {job_title}",
+        f"Hello,\n\nThank you for applying for {job_title}.\n\nBest regards,\n{user.name}",
+    ))
+    if note.strip():
+        body = f"{body}\n\n{note.strip()}"
+    mailto = f"mailto:{recipient}?subject={quote(subject)}&body={quote(body)}"
+    return {"recipient": recipient, "subject": subject, "body": body, "mailto": mailto,
+            "status": "draft_not_sent"}
+
+
+@router.post("/screenings/{screening_id}/communication/draft")
+def draft_communication(screening_id: int, payload: CommunicationDraftIn,
+                        user: User = Depends(require_roles("recruiter")),
+                        db: Session = Depends(get_db)):
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if not run.decision:
+        raise _err(409, "human_decision_required",
+                   "Prepare candidate communication only after a human decision is recorded.")
+    return _draft_email(db, run, user, _clean_recipient(payload.recipient), payload.note)
+
+
+@router.post("/screenings/{screening_id}/communication/prepare")
+def prepare_communication(screening_id: int, payload: CommunicationPrepareIn,
+                          user: User = Depends(require_roles("recruiter")),
+                          db: Session = Depends(get_db)):
+    """Record that an e-mail was prepared for the candidate's mail client. It is NOT sent by the
+    backend; the recruiter must review it and send it from their own mail client."""
+    if not payload.prepared_confirmed:
+        raise _err(422, "confirmation_required",
+                   "Explicit confirmation is required before preparing the e-mail.")
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if not run.decision:
+        raise _err(409, "human_decision_required",
+                   "Prepare candidate communication only after a human decision is recorded.")
+    recipient = _clean_recipient(payload.recipient)
+    mailto = (f"mailto:{recipient}?subject={quote(payload.subject)}"
+              f"&body={quote(payload.body)}")
+    audit.record(db, user=user, action="screening.communication_prepared",
+                 entity_type="screening_run", entity_id=run.id, correlation_id=run.correlation_id,
+                 detail={"recipient": recipient, "subject": payload.subject[:200],
+                         "channel": "mailto", "sent": False,
+                         "decision": run.decision.final_decision})
+    db.commit()
+    return {"status": "prepared_not_sent", "sent": False, "recorded": True, "mailto": mailto}
+
+
 @router.get("/screenings/{screening_id}/report")
 def get_report(screening_id: int, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
@@ -422,7 +548,7 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "candidate_label": candidate.display_name if candidate else None,
             "resume_filename": resume.original_filename if resume else None,
             "resume_id": run.resume_id,
-            "links": extract_links(resume.extracted_text) if resume else [],
+            "links": _resume_links(resume),
             "status": run.status,
             "stage": stage,
             "stage_label": STAGE_LABELS.get(stage, run.status),
@@ -460,9 +586,46 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
     }
 
 
+def _parse_dt(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise _err(422, "invalid_date", f"Invalid date filter: {value}")
+
+
+def _visible_audit_rows(user: User, db: Session, *, action: str | None = None,
+                        actor_role: str | None = None, outcome: str | None = None,
+                        entity_type: str | None = None, date_from: str | None = None,
+                        date_to: str | None = None, limit: int = 400) -> list[AuditEvent]:
+    query = db.query(AuditEvent)
+    if action:
+        query = query.filter(AuditEvent.action.ilike(f"%{action}%"))
+    if actor_role:
+        query = query.filter(AuditEvent.actor_role == actor_role)
+    if outcome:
+        query = query.filter(AuditEvent.outcome == outcome)
+    if entity_type:
+        query = query.filter(AuditEvent.entity_type == entity_type)
+    start, end = _parse_dt(date_from), _parse_dt(date_to)
+    if start:
+        query = query.filter(AuditEvent.created_at >= start)
+    if end:
+        query = query.filter(AuditEvent.created_at <= end)
+    rows = query.order_by(AuditEvent.id.desc()).limit(limit).all()
+    return [e for e in rows if user.role in _audit_visible_to(e.action)]
+
+
 @router.get("/audit-logs")
-def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = (db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(400).all())
+def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db),
+               action: str | None = None, actor_role: str | None = None,
+               outcome: str | None = None, entity_type: str | None = None,
+               date_from: str | None = None, date_to: str | None = None,
+               limit: int = Query(400, ge=1, le=2000)):
+    rows = _visible_audit_rows(user, db, action=action, actor_role=actor_role, outcome=outcome,
+                               entity_type=entity_type, date_from=date_from, date_to=date_to,
+                               limit=limit)
     actor_ids = {e.actor_id for e in rows if e.actor_id}
     actors = {}
     if actor_ids:
@@ -470,9 +633,6 @@ def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get
             actors[u.id] = u
     out = []
     for e in rows:
-        visible_to = _audit_visible_to(e.action)
-        if user.role not in visible_to:
-            continue
         actor = actors.get(e.actor_id)
         out.append({
             "id": e.id,
@@ -485,10 +645,42 @@ def audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get
             "outcome": e.outcome,
             "correlation_id": e.correlation_id,
             "detail": e.detail,
-            "visible_to": visible_to,
+            "visible_to": _audit_visible_to(e.action),
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
     return out
+
+
+@router.get("/audit-logs/export")
+def export_audit_logs(user: User = Depends(get_current_user), db: Session = Depends(get_db),
+                      action: str | None = None, actor_role: str | None = None,
+                      outcome: str | None = None, entity_type: str | None = None,
+                      date_from: str | None = None, date_to: str | None = None):
+    """CSV export of exactly the events this role is allowed to see."""
+    rows = _visible_audit_rows(user, db, action=action, actor_role=actor_role, outcome=outcome,
+                               entity_type=entity_type, date_from=date_from, date_to=date_to,
+                               limit=5000)
+    actor_ids = {e.actor_id for e in rows if e.actor_id}
+    actors = {u.id: u for u in db.query(User).filter(User.id.in_(actor_ids)).all()} if actor_ids else {}
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["id", "created_at", "actor_id", "actor_name", "actor_role", "action",
+                     "entity_type", "entity_id", "outcome", "correlation_id", "visible_to", "detail"])
+    for e in rows:
+        actor = actors.get(e.actor_id)
+        writer.writerow([
+            e.id, e.created_at.isoformat() if e.created_at else "",
+            e.actor_id or "", actor.name if actor else ("System" if not e.actor_id else ""),
+            e.actor_role, e.action, e.entity_type, e.entity_id, e.outcome, e.correlation_id,
+            "|".join(_audit_visible_to(e.action)),
+            json.dumps(e.detail or {}, ensure_ascii=False),
+        ])
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="fairhire-audit-{stamp}.csv"'},
+    )
 
 
 @router.get("/dashboard")

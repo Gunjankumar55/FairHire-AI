@@ -120,7 +120,7 @@ export default function JobDashboard({ user }) {
         <div className="pipeline-list">
           {candidates.map((c) => {
             const phase = phaseFor(c.stage);
-            const decided = ["shortlist", "interview", "reject"].includes(c.stage);
+            const decided = ["shortlist", "interview", "hold", "reject"].includes(c.stage);
             return (
               <article className="pipeline-row" key={c.screening_id}>
                 <div>
@@ -162,7 +162,7 @@ export default function JobDashboard({ user }) {
                   <strong>{c.evidence_coverage == null ? "—" : `${c.evidence_coverage}%`}</strong>
                   {decided ? (
                     <div style={{ marginTop: 6 }}>
-                      <div className="muted small">Decision by {c.reviewer_name || "reviewer"}</div>
+                      <div className="muted small">Decision by {c.reviewer_name || "the recruiter"}</div>
                       {c.decision_rationale && (
                         <div className="muted small" title={c.decision_rationale}>
                           “{c.decision_rationale.slice(0, 90)}{c.decision_rationale.length > 90 ? "…" : ""}”
@@ -176,7 +176,7 @@ export default function JobDashboard({ user }) {
 
                 <div className="pipeline-actions row">
                   <Link className="btn ghost small" to={`/screening/${c.screening_id}`}>Open</Link>
-                  {c.stage === "awaiting_review" && user?.role === "reviewer" && (
+                  {c.stage === "awaiting_review" && user?.role === "recruiter" && (
                     <button
                       className="btn small"
                       onClick={() => {
@@ -196,6 +196,7 @@ export default function JobDashboard({ user }) {
                         <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                           <option value="shortlist">Shortlist</option>
                           <option value="interview">Interview</option>
+                          <option value="hold">On hold</option>
                           <option value="reject">Reject</option>
                         </select>
                       </label>
@@ -258,8 +259,8 @@ export default function JobDashboard({ user }) {
           <h2>What the pipeline means</h2>
           <ul className="plain-list">
             <li><strong>Screening &amp; AI assessment</strong> — the resume is parsed, chunked and searched; the model proposes evidence only.</li>
-            <li><strong>Human review</strong> — the workflow pauses. A reviewer inspects the cited chunks and the validation flags.</li>
-            <li><strong>Final decision</strong> — a reviewer records shortlist, interview or reject with a mandatory rationale.</li>
+            <li><strong>Human review</strong> — the workflow pauses. The recruiter inspects the cited chunks and the validation flags.</li>
+            <li><strong>Final decision</strong> — the recruiter records shortlist, interview, hold or reject with a mandatory rationale.</li>
           </ul>
           <div className="callout-note">
             <strong>No automatic rejection.</strong> “Not Evidenced” means the resume did not contain the

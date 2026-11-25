@@ -1,0 +1,119 @@
+"""Four-role permissions, On Hold, authenticated PDF serving and the candidate e-mail flow."""
+from tests.helpers import SAMPLE_RESUME, make_pdf
+from tests.test_screening_workflow import _approved_job
+
+
+def _run(client, headers_for, decision=None, action="accept"):
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload", files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")}
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    if decision:
+        response = client.post(
+            f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
+            json={"action": action, "final_decision": decision, "rationale": "Evidence reviewed."},
+        )
+        assert response.status_code == 200, response.text
+        run = response.json()
+    return job, resume, run
+
+
+def test_only_recruiter_records_decision(client, headers_for):
+    job, resume, _ = _run(client, headers_for)
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    for role in ("hiring_manager", "compliance", "system_admin"):
+        response = client.post(
+            f"/screenings/{run['id']}/review", headers=headers_for(role),
+            json={"action": "accept", "final_decision": "interview", "rationale": "x"},
+        )
+        assert response.status_code == 403
+
+
+def test_on_hold_decision_is_recorded_and_reported(client, headers_for):
+    job, _, _ = _run(client, headers_for)
+    run = client.get("/screenings").json()[0]
+    response = client.post(
+        f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
+        json={"action": "accept", "final_decision": "hold", "rationale": "Waiting for budget."},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["human_decision"]["final_decision"] == "hold"
+    pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
+    assert pipeline["candidates"][0]["stage"] == "hold"
+    report = client.get(f"/screenings/{run['id']}/report").json()
+    assert report["human_decision"]["final_decision"] == "hold"
+
+
+def test_email_draft_requires_decision_and_records_prepared_not_sent(client, headers_for):
+    _, _, pending = _run(client, headers_for)
+    draft = client.post(
+        f"/screenings/{pending['id']}/communication/draft",
+        json={"recipient": "candidate@example.com", "note": ""},
+    )
+    assert draft.status_code == 409
+
+    client.post(
+        f"/screenings/{pending['id']}/review", headers=headers_for("recruiter"),
+        json={"action": "accept", "final_decision": "interview", "rationale": "Good evidence."},
+    )
+    draft = client.post(
+        f"/screenings/{pending['id']}/communication/draft",
+        json={"recipient": "candidate@example.com", "note": "Two slots available."},
+    )
+    assert draft.status_code == 200, draft.text
+    body = draft.json()
+    assert "interview" in body["subject"].lower() or "Interview" in body["subject"]
+    assert body["mailto"].startswith("mailto:candidate@example.com")
+
+    unconfirmed = client.post(
+        f"/screenings/{pending['id']}/communication/prepare",
+        json={"recipient": "candidate@example.com", "subject": body["subject"],
+              "body": body["body"], "prepared_confirmed": False},
+    )
+    assert unconfirmed.status_code == 422
+
+    prepared = client.post(
+        f"/screenings/{pending['id']}/communication/prepare",
+        json={"recipient": "candidate@example.com", "subject": body["subject"],
+              "body": body["body"], "prepared_confirmed": True},
+    )
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["status"] == "prepared_not_sent"
+    assert prepared.json()["sent"] is False
+    actions = {e["action"] for e in client.get("/audit-logs").json()}
+    assert "screening.communication_prepared" in actions
+
+
+def test_pdf_is_served_only_with_auth(anon_client, client, headers_for):
+    _, resume, _ = _run(client, headers_for)
+    response = client.get(f"/resumes/{resume['id']}/file")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content.startswith(b"%PDF")
+    assert anon_client.get(f"/resumes/{resume['id']}/file").status_code == 401
+
+
+def test_recruiter_links_are_optional_and_validated(client, headers_for):
+    _, resume, _ = _run(client, headers_for)
+    bad = client.put(f"/resumes/{resume['id']}/links",
+                     json={"links": [{"type": "github", "url": "javascript:alert(1)"}]})
+    assert bad.status_code == 422
+    good = client.put(
+        f"/resumes/{resume['id']}/links",
+        json={"links": [{"type": "linkedin", "url": "https://linkedin.com/in/synthetic-demo"}]},
+    )
+    assert good.status_code == 200, good.text
+    urls = [link["url"] for link in good.json()["links"]]
+    assert "https://linkedin.com/in/synthetic-demo" in urls
+
+
+def test_compliance_and_admin_dashboards_are_role_gated(client, headers_for):
+    assert client.get("/admin/overview").status_code == 403
+    assert client.get("/compliance/dashboard").status_code == 200
+    assert client.get("/admin/overview", headers=headers_for("system_admin")).status_code == 200
+    overview = client.get("/admin/overview", headers=headers_for("system_admin")).json()
+    assert {u["role"] for u in overview["users"]} == {
+        "recruiter", "hiring_manager", "compliance", "system_admin"}
+    assert len(overview["roles"]) == 4
+    assert overview["model_configuration"]["embedding_model"]

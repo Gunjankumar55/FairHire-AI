@@ -5,7 +5,7 @@ sequenceDiagram
     participant DB as SQLite
     participant VD as ChromaDB
     participant GM as Gemini
-    participant Rev as Reviewer
+    participant Comp as HR Compliance
 
     Rec->>FE: create job + 3-5 criteria
     FE->>BE: POST /jobs (recruiter token)
@@ -27,16 +27,25 @@ sequenceDiagram
     GM-->>BE: structured JSON per criterion
     BE->>BE: Responsible-AI validation + coverage
     BE-->>FE: 201 awaiting_review (human-review interrupt)
-    note over BE,Rev: workflow PAUSED; state in SQLite checkpoint
+    note over BE,Rec: workflow PAUSED; state in SQLite checkpoint
 
-    Rec->>FE: log in as reviewer
-    FE->>BE: GET /screenings/{id} (reviewer token)
-    Rev->>FE: accept + rationale
-    FE->>BE: POST /screenings/{id}/review (reviewer token)
+    Rec->>FE: open run, inspect cited evidence + authenticated PDF
+    FE->>BE: GET /screenings/{id}, GET /resumes/{id}/file
+    Rec->>FE: accept/override + shortlist/interview/hold/reject + rationale
+    FE->>BE: POST /screenings/{id}/review (recruiter token)
     BE->>BE: Command(resume=decision), graph resumes
     BE->>DB: HumanDecision + original recommendation preserved
     BE->>BE: reporting node -> final report + audit timeline
     BE-->>FE: 200 completed + report
-    FE->>Rev: final report + download
+
+    Rec->>FE: prepare post-decision e-mail
+    FE->>BE: POST /screenings/{id}/communication/draft
+    FE->>BE: POST /communication/prepare (explicit confirmation)
+    BE->>DB: audit "prepared, not sent"
+    BE-->>FE: mailto: link (recruiter sends from own client)
+
+    Comp->>FE: compliance dashboard
+    FE->>BE: GET /compliance/dashboard
+    BE-->>FE: fairness, incidents, governance, decision mix
 
     note over BE,GM: LLM_PROVIDER=fake => deterministic offline client.<br/>google => live Gemini.<br/>React never calls Gemini.

@@ -107,7 +107,7 @@ nav { display: flex; flex-direction: column; gap: 3px; }
 }
 .role-recruiter { color: var(--blue); border-color: var(--blue-line); background: var(--blue-bg); }
 .role-hiring_manager { color: var(--amber); border-color: var(--amber-line); background: var(--amber-bg); }
-.role-reviewer { color: var(--green); border-color: var(--green-line); background: var(--green-bg); }
+.role-reviewer, .role-compliance, .role-system_admin { color: var(--green); border-color: var(--green-line); background: var(--green-bg); }
 
 /* ---------- layout helpers ---------- */
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 24px; flex-wrap: wrap; }

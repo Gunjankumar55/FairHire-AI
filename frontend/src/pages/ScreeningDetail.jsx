@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api } from "../api.js";
+import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 
 const tabs = [
   ["assessment", "Assessment"],
   ["evidence", "Evidence & source"],
+  ["resume", "Resume PDF"],
   ["review", "Human review"],
   ["report", "Final report"],
 ];
@@ -33,6 +34,13 @@ export default function ScreeningDetail({ user }) {
   const [reportError, setReportError] = useState("");
   const [review, setReview] = useState({ action: "accept", final_decision: "interview", rationale: "" });
   const [busy, setBusy] = useState(false);
+  const [pdfUrl, setPdfUrl] = useState("");
+  const [pdfError, setPdfError] = useState("");
+  const [outreach, setOutreach] = useState({ recipient: "", note: "" });
+  const [draft, setDraft] = useState(null);
+  const [outreachMsg, setOutreachMsg] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [outreachBusy, setOutreachBusy] = useState(false);
 
   const load = () => api(`/screenings/${id}`).then(setRun).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]);
@@ -56,6 +64,51 @@ export default function ScreeningDetail({ user }) {
     setReportError("");
     api(`/screenings/${id}/report`).then(setReport).catch((e) => setReportError(e.message));
   }, [tab, id, run?.status]);
+
+  useEffect(() => {
+    if (tab !== "resume" || !run?.resume_id) return;
+    let objectUrl = "";
+    setPdfError("");
+    fetchBlob(`/resumes/${run.resume_id}/file`)
+      .then((blob) => {
+        objectUrl = URL.createObjectURL(blob);
+        setPdfUrl(objectUrl);
+      })
+      .catch((e) => setPdfError(e.message));
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [tab, run?.resume_id]);
+
+  const makeDraft = async () => {
+    setOutreachMsg(""); setOutreachBusy(true);
+    try {
+      const data = await api(`/screenings/${id}/communication/draft`, {
+        method: "POST",
+        body: { recipient: outreach.recipient, note: outreach.note },
+      });
+      setDraft(data);
+      setConfirmed(false);
+    } catch (e) { setOutreachMsg(e.message); }
+    finally { setOutreachBusy(false); }
+  };
+
+  const prepareEmail = async () => {
+    if (!draft || !confirmed) return;
+    setOutreachMsg(""); setOutreachBusy(true);
+    try {
+      const data = await api(`/screenings/${id}/communication/prepare`, {
+        method: "POST",
+        body: {
+          recipient: draft.recipient,
+          subject: draft.subject,
+          body: draft.body,
+          prepared_confirmed: true,
+        },
+      });
+      setOutreachMsg("Prepared and recorded as NOT SENT. Your mail client should open — review and send it yourself.");
+      window.location.href = data.mailto;
+    } catch (e) { setOutreachMsg(e.message); }
+    finally { setOutreachBusy(false); }
+  };
 
   const evidenceBlocks = run?.retrieved_evidence || [];
   const citedIds = useMemo(() => {
@@ -193,7 +246,7 @@ export default function ScreeningDetail({ user }) {
 
                   {a.missing_or_uncertain && a.status !== "Not Evidenced" && (
                     <div className="muted small" style={{ marginTop: 6 }}>
-                      Partial or uncertain evidence — reviewer attention recommended. This is not a negative claim.
+                      Partial or uncertain evidence — recruiter attention recommended. This is not a negative claim.
                     </div>
                   )}
                   {a.status === "Not Evidenced" && (
@@ -286,6 +339,31 @@ export default function ScreeningDetail({ user }) {
         </section>
       )}
 
+      {tab === "resume" && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Original resume</h2>
+              <p className="muted small mb-0">
+                Served through the authenticated API. The browser never gets an unauthenticated file URL.
+              </p>
+            </div>
+            {pdfUrl && (
+              <a className="btn ghost small" href={pdfUrl} download={run.resume_filename}>Download PDF</a>
+            )}
+          </div>
+          {pdfError && <div className="alert warn">{pdfError}</div>}
+          {!pdfUrl && !pdfError && <div className="empty">Loading the PDF…</div>}
+          {pdfUrl && (
+            <iframe
+              title="Resume PDF"
+              src={pdfUrl}
+              style={{ width: "100%", height: "72vh", border: "1px solid var(--line)", borderRadius: 10 }}
+            />
+          )}
+        </section>
+      )}
+
       {tab === "review" && (
         <section className="panel">
           <h2>Human review</h2>
@@ -303,20 +381,20 @@ export default function ScreeningDetail({ user }) {
           {run.human_decision ? (
             <div className="decision-box">
               <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
-              {run.human_decision.is_override && <div className="override-chip">Reviewer override · original advisory preserved</div>}
+              {run.human_decision.is_override && <div className="override-chip">Recruiter override · original advisory preserved</div>}
               <dl className="facts">
                 <div><dt>Decision basis</dt><dd>{run.human_decision.action}</dd></div>
                 <div><dt>Original AI advisory</dt><dd>{run.human_decision.original_recommendation}</dd></div>
-                <div><dt>Reviewer</dt><dd>user #{run.human_decision.reviewer_id}</dd></div>
+                <div><dt>Recorded by</dt><dd>user #{run.human_decision.reviewer_id}</dd></div>
                 <div><dt>Recorded</dt><dd>{run.human_decision.created_at ? new Date(run.human_decision.created_at).toLocaleString() : "—"}</dd></div>
               </dl>
               <blockquote>{run.human_decision.rationale}</blockquote>
             </div>
           ) : run.status !== "awaiting_review" ? (
             <div className="empty">This run is not awaiting a human decision (status: {run.status}).</div>
-          ) : user?.role !== "reviewer" ? (
+          ) : user?.role !== "recruiter" ? (
             <div className="empty">
-              Only an authorised reviewer can record the final decision. You are signed in as{" "}
+              Only the recruiter records the final decision. You are signed in as{" "}
               {user?.role?.replace("_", " ")}. You can still inspect every cited source.
             </div>
           ) : (
@@ -332,6 +410,7 @@ export default function ScreeningDetail({ user }) {
                   <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                     <option value="shortlist">Shortlist</option>
                     <option value="interview">Interview</option>
+                    <option value="hold">On hold</option>
                     <option value="reject">Reject</option>
                   </select>
                 </label>
@@ -392,15 +471,77 @@ export default function ScreeningDetail({ user }) {
 
               <div className="decision-box">
                 <h3>Decision record</h3>
-                {report.override && <div className="override-chip">Reviewer override · original AI advisory preserved</div>}
+                {report.override && <div className="override-chip">Recruiter override · original AI advisory preserved</div>}
                 <p><strong>Rationale:</strong> {report.human_decision.rationale}</p>
                 <p className="muted small">
-                  Reviewer: {report.reviewer?.name} ({report.reviewer?.role}) ·{" "}
+                  Recorded by: {report.reviewer?.name} ({report.reviewer?.role}) ·{" "}
                   {new Date(report.human_decision.recorded_at).toLocaleString()}
                 </p>
                 <p className="muted small mb-0">
                   Original AI advisory: {report.ai_recommendation?.code} — {report.ai_recommendation?.text}
                 </p>
+              </div>
+
+              <div className="decision-box">
+                <h3>Post-decision candidate e-mail</h3>
+                {user?.role !== "recruiter" ? (
+                  <p className="muted small mb-0">
+                    Only the recruiter prepares and sends candidate communication. You can still read
+                    the full decision record above.
+                  </p>
+                ) : (
+                  <>
+                <p className="muted small">
+                  FairHire AI prepares the text; it never sends e-mail. You review the message, confirm,
+                  and send it from your own mail client. The audit trail records “prepared, not sent”.
+                </p>
+                <div className="grid-2">
+                  <label>Recipient e-mail
+                    <input
+                      type="email"
+                      value={outreach.recipient}
+                      onChange={(e) => { setOutreach({ ...outreach, recipient: e.target.value }); setDraft(null); }}
+                      placeholder="candidate@example.com"
+                    />
+                  </label>
+                  <label>Optional personal note
+                    <input
+                      value={outreach.note}
+                      onChange={(e) => { setOutreach({ ...outreach, note: e.target.value }); setDraft(null); }}
+                      placeholder="Add one sentence if useful"
+                    />
+                  </label>
+                </div>
+                <div className="row" style={{ marginTop: 10 }}>
+                  <button className="btn ghost small" disabled={outreachBusy || outreach.recipient.length < 3}
+                          onClick={makeDraft}>
+                    {outreachBusy ? "Working…" : "Prepare draft"}
+                  </button>
+                </div>
+                {outreachMsg && <div className="alert info" style={{ marginTop: 10 }}>{outreachMsg}</div>}
+                {draft && (
+                  <div className="stack" style={{ marginTop: 12 }}>
+                    <label>Subject
+                      <input value={draft.subject}
+                             onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
+                    </label>
+                    <label>Message
+                      <textarea rows={10} value={draft.body}
+                                onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+                    </label>
+                    <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+                      <input type="checkbox" checked={confirmed}
+                             onChange={(e) => setConfirmed(e.target.checked)} />
+                      <span>I have reviewed this message and confirm it may be prepared for sending.</span>
+                    </label>
+                    <button className="btn" disabled={!confirmed || outreachBusy}
+                            onClick={prepareEmail}>
+                      Open mail client · record as prepared, not sent
+                    </button>
+                  </div>
+                )}
+                  </>
+                )}
               </div>
 
               <h3>Evidence behind each criterion</h3>

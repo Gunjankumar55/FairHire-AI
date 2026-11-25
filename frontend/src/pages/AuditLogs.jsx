@@ -1,22 +1,58 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { api } from "../api.js";
+import React, { useEffect, useState } from "react";
+import { api, fetchBlob } from "../api.js";
 
-const ROLE_LABEL = { recruiter: "Recruiter", hiring_manager: "Hiring manager", reviewer: "Reviewer" };
+const ROLE_LABEL = {
+  recruiter: "Recruiter",
+  hiring_manager: "Hiring manager",
+  compliance: "HR compliance",
+  system_admin: "System administrator",
+  system: "System",
+};
+
+const EMPTY = { action: "", actor_role: "", outcome: "", date_from: "", date_to: "" };
+
+function queryString(filters) {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v); });
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
 
 export default function AuditLogs({ user }) {
   const [rows, setRows] = useState([]);
+  const [filters, setFilters] = useState(EMPTY);
+  const [applied, setApplied] = useState(EMPTY);
   const [error, setError] = useState("");
-  const [filter, setFilter] = useState("");
-  const [outcome, setOutcome] = useState("all");
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => { api("/audit-logs").then(setRows).catch((e) => setError(e.message)); }, []);
+  useEffect(() => {
+    setBusy(true);
+    api(`/audit-logs${queryString(applied)}`)
+      .then(setRows)
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(false));
+  }, [applied]);
 
-  const shown = useMemo(() => rows.filter((r) => {
-    if (outcome !== "all" && r.outcome !== outcome) return false;
-    if (!filter) return true;
-    const hay = `${r.action} ${r.actor_name} ${r.actor_role} ${r.entity_type} ${r.entity_id} ${r.correlation_id}`.toLowerCase();
-    return hay.includes(filter.toLowerCase());
-  }), [rows, filter, outcome]);
+  const apply = (e) => {
+    e?.preventDefault();
+    setError("");
+    setApplied({ ...filters });
+  };
+
+  const reset = () => { setFilters(EMPTY); setApplied(EMPTY); };
+
+  const exportCsv = async () => {
+    setError("");
+    try {
+      const blob = await fetchBlob(`/audit-logs/export${queryString(applied)}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fairhire-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(e.message); }
+  };
 
   return (
     <div>
@@ -24,43 +60,61 @@ export default function AuditLogs({ user }) {
         <div>
           <h1>Audit logs</h1>
           <p>
-            Append-only trail of every meaningful action. Each row shows the actor, role, entity and who
-            is allowed to see it. Your view is filtered by your role.
+            Append-only trail of every meaningful action. Each row shows the actor, role, entity and
+            who is allowed to see it. Your view is filtered by your role.
           </p>
         </div>
-        <input className="search" placeholder="Filter actor, action, entity…" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button className="btn ghost" onClick={exportCsv}>Export CSV</button>
       </header>
 
       {error && <div className="alert error">{error}</div>}
 
       <div className="callout-note" style={{ marginBottom: 18 }}>
         <strong>Access policy:</strong> operational events (job creation, approvals, uploads, workflow
-        steps) are visible to all three roles. Final-decision events are visible to reviewers and hiring
-        managers only. You are signed in as {ROLE_LABEL[user?.role] || user?.role}.
+        steps) are visible to every role. Final-decision and candidate-communication events are visible
+        to the recruiter, HR compliance and the system administrator. You are signed in as{" "}
+        {ROLE_LABEL[user?.role] || user?.role}.
       </div>
 
       <section className="panel">
+        <form className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 14 }} onSubmit={apply}>
+          <input className="search" placeholder="Action contains…" value={filters.action}
+                 onChange={(e) => setFilters({ ...filters, action: e.target.value })} />
+          <select value={filters.actor_role} onChange={(e) => setFilters({ ...filters, actor_role: e.target.value })} style={{ maxWidth: 190 }}>
+            <option value="">All roles</option>
+            {Object.keys(ROLE_LABEL).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+          <select value={filters.outcome} onChange={(e) => setFilters({ ...filters, outcome: e.target.value })} style={{ maxWidth: 150 }}>
+            <option value="">All outcomes</option>
+            <option value="success">Success</option>
+            <option value="error">Error</option>
+          </select>
+          <label className="small">From
+            <input type="date" value={filters.date_from}
+                   onChange={(e) => setFilters({ ...filters, date_from: e.target.value })} />
+          </label>
+          <label className="small">To
+            <input type="date" value={filters.date_to}
+                   onChange={(e) => setFilters({ ...filters, date_to: e.target.value ? `${e.target.value}T23:59:59` : "" })} />
+          </label>
+          <button className="btn small" disabled={busy}>{busy ? "Loading…" : "Apply filters"}</button>
+          <button type="button" className="btn ghost small" onClick={reset}>Reset</button>
+        </form>
+
         <div className="panel-head">
           <h2>Events</h2>
-          <div className="row">
-            <select value={outcome} onChange={(e) => setOutcome(e.target.value)} style={{ maxWidth: 160 }}>
-              <option value="all">All outcomes</option>
-              <option value="success">Success</option>
-              <option value="error">Error</option>
-            </select>
-            <span className="muted small">{shown.length} of {rows.length}</span>
-          </div>
+          <span className="muted small">{rows.length} visible event{rows.length === 1 ? "" : "s"}</span>
         </div>
 
-        {!shown.length && <div className="empty">No audit events match this filter.</div>}
-        {!!shown.length && (
+        {!rows.length && <div className="empty">No audit events match this filter.</div>}
+        {!!rows.length && (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Visible to</th><th>Outcome</th></tr>
               </thead>
               <tbody>
-                {shown.map((e) => (
+                {rows.map((e) => (
                   <tr key={e.id}>
                     <td className="muted small nowrap">{e.created_at ? new Date(e.created_at).toLocaleString() : "—"}</td>
                     <td>
@@ -84,9 +138,7 @@ export default function AuditLogs({ user }) {
                     <td>
                       <div className="visibility-chips">
                         {(e.visible_to || []).map((r) => (
-                          <span key={r} className={`badge ${r === "reviewer" ? "green" : r === "hiring_manager" ? "amber" : "blue"}`}>
-                            {ROLE_LABEL[r] || r}
-                          </span>
+                          <span key={r} className="badge blue">{ROLE_LABEL[r] || r}</span>
                         ))}
                       </div>
                     </td>
