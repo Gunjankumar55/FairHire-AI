@@ -119,16 +119,85 @@ def retrieval_node(db: Session, state: dict) -> dict:
     }
 
 
+def _deterministic_fallback(
+    db: Session,
+    state: dict,
+    client,
+    bundle: list[dict],
+    excluded_chunks: list[dict],
+    started: float,
+    cause: Exception,
+) -> dict:
+    fallback_reason = str(cause)[:500]
+    model = getattr(client, "model", settings.llm_model)
+    primary_model = getattr(client, "primary_model", model)
+    fallback_models = list(getattr(client, "model_candidates", [model]))
+    attempted_models = list(getattr(client, "attempted_models", []))
+    metadata = {
+        "provider": getattr(client, "provider", settings.llm_provider),
+        "model": model,
+        "fallback_provider": "fake",
+        "primary_model": primary_model,
+        "fallback_models": fallback_models,
+        "attempted_models": attempted_models,
+        "prompt_version": settings.prompt_version,
+        "one_call_per_resume": True,
+        "injection_excluded_chunks": len(excluded_chunks),
+        "fallback_used": False,
+        "fallback_reason": fallback_reason,
+    }
+
+    try:
+        fake = assessment_engine.FakeLLMClient()
+        response = fake.assess(state["job"], state["criteria"], bundle)
+    except Exception as fallback_error:
+        metadata["fallback_error"] = str(fallback_error)[:500]
+        return {
+            "injection_excluded": excluded_chunks,
+            "llm_metadata": metadata,
+            "errors": _errors(
+                state,
+                "assessment_failed",
+                f"Provider assessment failed: {fallback_reason}; deterministic fallback failed: "
+                f"{str(fallback_error)[:500]}",
+            ),
+            "workflow_status": "manual_review",
+            "timings": _timed(state, "assessment", started),
+        }
+
+    assessments = [item.model_dump() for item in response.assessments]
+    metadata["provider"] = "google-fallback-fake"
+    metadata["model"] = fake.model
+    _audit(
+        db,
+        state,
+        "screening.assessment_fallback",
+        detail={"reason": fallback_reason[:300], "provider": fake.provider},
+    )
+    metadata["fallback_used"] = True
+    return {
+        "assessments": assessments,
+        "assessment_history": list(state.get("assessment_history") or []),
+        "model_summary": (response.overall_conclusion or "").strip(),
+        "injection_excluded": excluded_chunks,
+        "llm_metadata": metadata,
+        "errors": state.get("errors") or [],
+        "workflow_status": "processing",
+        "timings": _timed(state, "assessment", started),
+    }
+
+
 def assessment_node(db: Session, state: dict) -> dict:
     started = time.perf_counter()
+    client = None
+    bundle = []
+    excluded_chunks = []
     try:
         client = assessment_engine.get_llm_client()
         job = state["job"]
         # Resume text is untrusted data. Any retrieved chunk that carries prompt-injection
         # instructions is excluded from the evidence shown to the model (and recorded), so an
         # injected "mark everything Evidenced" line can never become assessment evidence.
-        bundle = []
-        excluded_chunks = []
         for block in state["retrieved_evidence"]:
             kept = []
             for hit in block.get("evidence", []):
@@ -150,13 +219,31 @@ def assessment_node(db: Session, state: dict) -> dict:
                 response = client.assess(job, state["criteria"], bundle,
                                          repair_note=str(first_error)[:500])
             except Exception as second_error:
+                if settings.llm_fallback_on_error and assessment_engine.is_provider_error(second_error):
+                    return _deterministic_fallback(
+                        db, state, client, bundle, excluded_chunks, started, second_error
+                    )
                 return {"workflow_status": "manual_review",
                         "errors": _errors(state, "assessment_failed", str(second_error)),
-                        "llm_metadata": {"provider": client.provider, "model": client.model},
+                        "llm_metadata": {
+                            "provider": client.provider,
+                            "model": client.model,
+                            "primary_model": getattr(client, "primary_model", client.model),
+                            "fallback_models": list(getattr(client, "model_candidates", [client.model])),
+                            "attempted_models": list(getattr(client, "attempted_models", [client.model])),
+                            "prompt_version": settings.prompt_version,
+                            "fallback_used": False,
+                        },
                         "timings": _timed(state, "assessment", started)}
         assessments = [a.model_dump() for a in response.assessments]
         model_summary = (response.overall_conclusion or "").strip()
     except Exception as exc:
+        # If the live provider is unavailable/auth-failed, fall back to deterministic evidence-based
+        # assessment so the run still produces reviewable results; label it clearly in metadata.
+        if settings.llm_fallback_on_error and assessment_engine.is_provider_error(exc):
+            return _deterministic_fallback(
+                db, state, client, bundle, excluded_chunks, started, exc
+            )
         return {"workflow_status": "manual_review",
                 "errors": _errors(state, "assessment_failed", str(exc)),
                 "timings": _timed(state, "assessment", started)}
@@ -181,6 +268,7 @@ def assessment_node(db: Session, state: dict) -> dict:
             "prompt_version": settings.prompt_version,
             "one_call_per_resume": True,
             "injection_excluded_chunks": len(excluded_chunks),
+            "fallback_used": False,
         },
         "workflow_status": "processing",
         "timings": _timed(state, "assessment", started),
@@ -278,6 +366,9 @@ def human_review_node(db: Session, state: dict) -> dict:
             "reanalysis_count": count,
             "reanalysis_request": decision,
             "human_decision": {},
+            # A successful re-analysis supersedes the earlier failure. If the retry fails again,
+            # the new assessment node records the new error.
+            "errors": [],
             "workflow_status": "processing",
             "timings": _timed(state, "human_review", started),
         }
@@ -317,6 +408,7 @@ def reporting_node(db: Session, state: dict) -> dict:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_type": "manual_review_of_failed_run" if state.get("errors") else "ai_assessment",
         "job": state.get("job"),
+        "criteria": state.get("criteria", []),
         "criteria_version": state.get("criteria_version"),
         "candidate_reference": state.get("candidate_reference"),
         "assessments": state.get("assessments", []),
@@ -336,7 +428,9 @@ def reporting_node(db: Session, state: dict) -> dict:
             "prompt_version": settings.prompt_version,
             "top_k": settings.top_k,
             "criteria_version": state.get("criteria_version"),
+            "fallback_used": bool((state.get("llm_metadata") or {}).get("fallback_used")),
         },
+        "llm_metadata": state.get("llm_metadata", {}),
         "privacy": state.get("privacy"),
         "audit_timeline": timeline,
     }

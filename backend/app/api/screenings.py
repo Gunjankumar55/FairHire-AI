@@ -122,6 +122,8 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
     run.report = state.get("report") or run.report
     run.assessment_history = state.get("assessment_history") or run.assessment_history
     run.reanalysis_count = state.get("reanalysis_count", run.reanalysis_count)
+    if state.get("criteria"):
+        run.criteria_snapshot = state["criteria"]
     embedding = state.get("embedding_metadata") or {}
     if embedding:
         run.embedding_model = embedding.get("model", run.embedding_model)
@@ -130,7 +132,15 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
         run.llm_provider = llm.get("provider", run.llm_provider)
         run.llm_model = llm.get("model", run.llm_model)
         run.prompt_version = llm.get("prompt_version", run.prompt_version)
-    run.status = "awaiting_review" if interrupted else state.get("workflow_status", run.status)
+        run.llm_metadata = llm
+
+    workflow_status = state.get("workflow_status", run.status)
+    if interrupted:
+        # A paused failure is not ordinary review work. Keep it visible as "Needs attention" so
+        # the recruiter can inspect the failure and still record an accountable decision.
+        run.status = workflow_status if workflow_status in ("manual_review", "failed") else "awaiting_review"
+    else:
+        run.status = workflow_status
 
     assessments = state.get("assessments") or []
     if assessments:
@@ -165,12 +175,43 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
     db.refresh(run)
 
 
+def _run_criteria(run: ScreeningRun, job: Job | None) -> list[dict]:
+    """Return the immutable criteria used by this run.
+
+    New runs store a snapshot. The fallback supports demo rows created before the snapshot column
+    was introduced, but never mixes a newer job version into an older run.
+    """
+    if run.criteria_snapshot:
+        return run.criteria_snapshot
+    if job and job.version == run.criteria_version:
+        return [
+            {"id": c.id, "name": c.name, "type": c.type, "description": c.description,
+             "weight": c.weight, "job_version": c.job_version}
+            for c in job.criteria
+        ]
+    return []
+
+
+def _run_llm_metadata(run: ScreeningRun) -> dict:
+    """Return persisted model metadata, including an honest fallback marker when present."""
+    if run.llm_metadata:
+        return run.llm_metadata
+    return {
+        "provider": run.llm_provider,
+        "model": run.llm_model,
+        "prompt_version": run.prompt_version,
+        "fallback_used": False,
+    }
+
+
 def _run_detail(run: ScreeningRun, db: Session) -> dict:
     job = db.get(Job, run.job_id)
     resume = db.get(Resume, run.resume_id)
     candidate = db.get(Candidate, resume.candidate_id) if resume else None
     candidate_ref = f"CAND-{resume.candidate_id:03d}" if resume else "CAND-???"
     decision = run.decision
+    criteria = _run_criteria(run, job)
+    llm_metadata = _run_llm_metadata(run)
     evidence = _evidence_index(run)
     assessments = []
     for a in run.assessments:
@@ -195,9 +236,17 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
     return {
         "id": run.id,
         "status": run.status,
-        "job": {"id": job.id, "title": job.title, "criteria_version": job.version,
-                "approval_status": job.approval_status} if job else None,
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "criteria_version": run.criteria_version,
+            "current_job_version": job.version,
+            "approval_status": job.approval_status,
+            "criteria": criteria,
+        } if job else None,
         "criteria_version": run.criteria_version,
+        "criteria_snapshot": criteria,
+        "llm_metadata": llm_metadata,
         "candidate_reference": candidate_ref,
         "candidate_label": candidate.display_name if candidate else None,
         "links": _resume_links(resume),
@@ -222,6 +271,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
             "llm_model": run.llm_model,
             "prompt_version": run.prompt_version,
             "top_k": run.top_k,
+            "fallback_used": bool(llm_metadata.get("fallback_used")),
         },
         "human_decision": {
             "action": decision.action,

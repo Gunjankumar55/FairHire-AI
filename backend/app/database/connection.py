@@ -44,9 +44,18 @@ def seed_demo_users(db) -> None:
 def _ensure_columns() -> None:
     """Tiny additive migration for the demo SQLite file (no Alembic in this project)."""
     with engine.begin() as conn:
-        columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(resumes)")}
-        if "extra_links" not in columns:
+        resume_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(resumes)")
+        }
+        if "extra_links" not in resume_columns:
             conn.exec_driver_sql("ALTER TABLE resumes ADD COLUMN extra_links JSON")
+
+        screening_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(screening_runs)")
+        }
+        for column in ("criteria_snapshot", "llm_metadata"):
+            if column not in screening_columns:
+                conn.exec_driver_sql(f"ALTER TABLE screening_runs ADD COLUMN {column} JSON")
 
 
 def init_db() -> None:

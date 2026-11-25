@@ -142,6 +142,15 @@ class GeminiLLMClient:
         text = str(exc).lower()
         return any(token in text for token in (
             "429", "resource_exhausted", "503", "unavailable", "overloaded", "try again",
+            "404", "not found", "unknown model", "model not supported",
+        ))
+
+    @staticmethod
+    def _auth_error(exc: Exception) -> bool:
+        text = str(exc).lower()
+        return any(token in text for token in (
+            "401", "unauthenticated", "api key not valid", "access_token_type_unsupported",
+            "permission_denied", "403",
         ))
 
     def assess(self, job: dict, criteria: list[dict], evidence_bundle: list[dict],
@@ -166,6 +175,13 @@ class GeminiLLMClient:
                     return parsed
                 except Exception as exc:  # provider error or invalid JSON/schema
                     last_error = exc
+                    # Auth/key errors will fail for every model with the same key - fail fast with a clear message.
+                    if self._auth_error(exc):
+                        raise LLMError(
+                            "Gemini API authentication failed. Verify GEMINI_API_KEY in .env is a valid "
+                            "Google AI Studio key and that the Generative Language API is enabled for the project. "
+                            f"Model: {model}. Details: {exc}"
+                        ) from exc
                     # Overloaded/rate-limited model: move to the next model immediately.
                     if self._unavailable(exc):
                         break
@@ -339,3 +355,20 @@ def get_llm_client() -> LLMClient:
             return GeminiLLMClient()
         raise LLMError("LLM_PROVIDER=auto has no GEMINI_API_KEY. Silent fallback to fake is disabled. Set LLM_PROVIDER=fake explicitly for offline testing.")
     raise LLMError(f"Unknown LLM_PROVIDER: {provider}. Valid options are 'google' (live Gemini) or 'fake' (offline tests).")
+
+
+def is_auth_error(exc: Exception) -> bool:
+    """True when the provider rejected the credential (same for every model)."""
+    return GeminiLLMClient._auth_error(exc)
+
+
+def is_provider_error(exc: Exception) -> bool:
+    """Provider-side failures where deterministic fallback is safer than an empty run."""
+    if GeminiLLMClient._auth_error(exc):
+        return True
+    text = str(exc).lower()
+    return any(token in text for token in (
+        "429", "resource_exhausted", "503", "unavailable", "overloaded", "try again",
+        "404", "not found", "unknown model", "model not supported",
+        "timeout", "timed out", "connection", "network", "ssl", "dns", "temporarily",
+    ))

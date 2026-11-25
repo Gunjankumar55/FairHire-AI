@@ -140,6 +140,10 @@ class ScreeningRun(Base):
 
     retrieved_evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)
     assessment_history: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Immutable snapshots used by the candidate detail view and final report. They ensure a run
+    # remains explainable even after the job is edited and its criteria version changes.
+    criteria_snapshot: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    llm_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     validation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ai_recommendation: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     evidence_coverage: Mapped[float | None] = mapped_column(Float, nullable=True)

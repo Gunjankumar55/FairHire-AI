@@ -44,6 +44,75 @@ class _AlwaysFailingClient:
         raise RuntimeError("Simulated model outage for the failure-path test.")
 
 
+class _UnavailableProviderClient:
+    provider = "google"
+    model = "gemini-3.5-flash-lite"
+
+    def assess(self, job, criteria, evidence_bundle, repair_note=None):
+        raise RuntimeError("503 service unavailable")
+
+
+class _FailingDeterministicClient:
+    def assess(self, job, criteria, evidence_bundle, repair_note=None):
+        raise RuntimeError("deterministic fallback failed")
+
+
+def test_provider_outage_uses_labeled_deterministic_fallback(
+    client, headers_for, monkeypatch
+):
+    from app.core.config import settings
+    from app.graph import nodes
+
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload", files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")}
+    ).json()
+    monkeypatch.setattr(settings, "llm_fallback_on_error", True)
+    monkeypatch.setattr(
+        nodes.assessment_engine, "get_llm_client", lambda: _UnavailableProviderClient()
+    )
+
+    response = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    )
+
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["status"] == "awaiting_review"
+    assert run["assessments"]
+    assert run["configuration"]["fallback_used"] is True
+    assert run["llm_metadata"]["provider"] == "google-fallback-fake"
+
+
+def test_fallback_failure_is_recorded_and_routes_to_manual_review(
+    client, headers_for, monkeypatch
+):
+    from app.graph import nodes
+
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload", files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")}
+    ).json()
+    monkeypatch.setattr(settings, "llm_fallback_on_error", True)
+    monkeypatch.setattr(
+        nodes.assessment_engine, "get_llm_client", lambda: _UnavailableProviderClient()
+    )
+    monkeypatch.setattr(
+        nodes.assessment_engine, "FakeLLMClient", lambda: _FailingDeterministicClient()
+    )
+
+    response = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    )
+
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["status"] == "manual_review"
+    assert "deterministic fallback failed" in run["errors"][-1]["message"]
+    assert run["llm_metadata"]["fallback_used"] is False
+    assert run["llm_metadata"]["fallback_error"] == "deterministic fallback failed"
+
+
 def test_failed_run_still_reaches_human_review_and_can_be_decided(
     client, headers_for, monkeypatch
 ):
@@ -62,7 +131,7 @@ def test_failed_run_still_reaches_human_review_and_can_be_decided(
     r = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]})
     assert r.status_code == 201, r.text
     run = r.json()
-    assert run["status"] == "awaiting_review"
+    assert run["status"] == "manual_review"
     assert run["errors"], "the assessment failure must be recorded"
     assert run["assessments"] == []
 

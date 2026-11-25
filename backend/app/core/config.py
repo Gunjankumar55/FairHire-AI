@@ -28,13 +28,13 @@ class Settings:
         # LLM_PROVIDER: "google" (Gemini live) or "fake" (offline/tests).
         # Live demo requires Google Gemini explicitly with a valid GEMINI_API_KEY.
         self.llm_provider = os.getenv("LLM_PROVIDER", "google").strip().lower()
-        # Primary Gemini model plus ordered free-tier fallbacks. If the primary is overloaded (503)
-        # or rate-limited (429), the next model is tried before the run is sent to manual review.
-        self.llm_model = os.getenv("LLM_MODEL", "gemini-2.0-flash")
+        # Primary Gemini model plus ordered fallbacks. Unsupported, overloaded, or rate-limited
+        # models are skipped before the run is sent to manual review.
+        self.llm_model = os.getenv("LLM_MODEL", "gemini-3.5-flash-lite")
         self.llm_fallback_models = [
             m.strip()
             for m in os.getenv(
-                "LLM_FALLBACK_MODELS", "gemini-1.5-flash,gemini-2.5-flash"
+                "LLM_FALLBACK_MODELS", "gemini-3.1-flash-lite"
             ).split(",")
             if m.strip()
         ]
@@ -42,6 +42,11 @@ class Settings:
         self.prompt_version = "assessment-v1"
         self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
         self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
+        # If the live model is misconfigured/unavailable, still produce deterministic evidence-based
+        # results (clearly labelled) instead of leaving the recruiter with an empty run.
+        self.llm_fallback_on_error = os.getenv(
+            "LLM_FALLBACK_ON_ERROR", "true"
+        ).strip().lower() in ("1", "true", "yes", "on")
         self.max_reanalysis = 2
         # "presidio" (default) or "regex" (fast deterministic tests; documented fallback).
         self.pii_engine = os.getenv("PII_ENGINE", "presidio").strip().lower()
