@@ -44,7 +44,7 @@ Session = sessionmaker(bind=engine, autoflush=False)
 db = Session()
 seed_demo_users(db)
 manager = db.query(User).filter(User.role == "hiring_manager").first()
-reviewer = db.query(User).filter(User.role == "reviewer").first()
+recruiter = db.query(User).filter(User.role == "recruiter").first()
 
 criteria_spec = [
     ("Python programming", "mandatory", "Build backend services in Python.", 1.0),
@@ -100,7 +100,7 @@ print("TIMINGS:", result.get("timings"))
 
 decision = {"action": "accept", "final_decision": "interview",
             "rationale": "Live smoke test: evidence and citations inspected.",
-            "reviewer_id": reviewer.id, "reviewer_name": reviewer.name, "reviewer_role": reviewer.role}
+            "reviewer_id": recruiter.id, "reviewer_name": recruiter.name, "reviewer_role": recruiter.role}
 from langgraph.types import Command  # noqa: E402
 
 final = graph.invoke(Command(resume=decision), config)
