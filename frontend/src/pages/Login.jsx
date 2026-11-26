@@ -12,7 +12,20 @@ export default function Login({ onLogin }) {
   const [users, setUsers] = useState([]);
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("fairhire_notice");
+      if (saved) {
+        setNotice(saved);
+        sessionStorage.removeItem("fairhire_notice");
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
 
   useEffect(() => {
     api("/auth/demo-users")
@@ -70,6 +83,7 @@ export default function Login({ onLogin }) {
       <div className="login-card login-card-modern">
         <h2>Sign in</h2>
         <p className="muted">Choose your profile to continue. Press Enter or click Sign in.</p>
+        {notice && <div className="alert warn">{notice}</div>}
         {error && <div className="alert error">{error}</div>}
 
         <form className="stack" onSubmit={(e) => { e.preventDefault(); login(); }}>

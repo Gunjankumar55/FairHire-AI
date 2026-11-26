@@ -62,6 +62,20 @@ export async function api(path, { method = "GET", body, form } = {}) {
   } catch {
     data = { detail: text };
   }
+  if (res.status === 401 && token && path !== "/auth/login") {
+    // The signing key may have changed or the session simply expired. Clear the stale token so the
+    // app returns to the sign-in screen instead of showing "Invalid or expired token" on every page.
+    clearSession();
+    try {
+      sessionStorage.setItem(
+        "fairhire_notice",
+        "Your session expired or the server signing key changed. Please sign in again."
+      );
+    } catch {
+      /* storage unavailable */
+    }
+    if (typeof window !== "undefined") window.location.reload();
+  }
   if (!res.ok) {
     const detail = data?.detail;
     const message =
