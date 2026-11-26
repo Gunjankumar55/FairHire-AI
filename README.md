@@ -191,8 +191,8 @@ Dataset: 8 synthetic resumes × 5 criteria = 40 labelled queries (28 positive, 1
 `BAAI/bge-small-en-v1.5`, top-3. Includes contextually similar but different experience,
 alternative phrasing, a prompt-injection resume and a counterfactual pair.
 
-- Recall@3: 27/28 (96%)
-- Precision@3: 78/84 (93%)
+- Recall@3: 28/28 (100%)
+- Precision@3: 80/84 (95%)
 - Evidence support rate: 28/28
 - Citation accuracy: 28/28
 - Missing-evidence accuracy: 12/12 (100%)
@@ -225,6 +225,9 @@ This is a **limited check**, not proof that the system is unbiased. See the limi
 - `docs/role_permissions.mmd` — role-permission matrix
 
 Render with the Mermaid Live Editor (mermaid.live) or any Markdown viewer with Mermaid support.
+
+For a full study and presentation walkthrough (architecture, workflow logic, API map, data model,
+RAG, validation, demo script and likely judge questions), see `docs/PROJECT_GUIDE.md`.
 
 ---
 

@@ -410,6 +410,26 @@ def reporting_node(db: Session, state: dict) -> dict:
         timeline = [{"action": e.action, "actor_role": e.actor_role, "outcome": e.outcome,
                      "at": e.created_at.isoformat() if e.created_at else None,
                      "detail": e.detail} for e in events]
+    # Freeze citation provenance into the report itself so it stays self-contained even after
+    # the job criteria or stored chunks change.
+    evidence_by_criterion = {
+        block["criterion_id"]: block for block in (state.get("retrieved_evidence") or [])
+    }
+    criteria_by_id = {c["id"]: c for c in (state.get("criteria") or [])}
+    report_assessments = []
+    for item in state.get("assessments", []):
+        block = evidence_by_criterion.get(item.get("criterion_id"), {})
+        hits = {hit["chunk_uid"]: hit for hit in block.get("evidence", [])}
+        cited = [hits[cid] for cid in (item.get("evidence_chunk_ids") or []) if cid in hits]
+        criterion = criteria_by_id.get(item.get("criterion_id"), {})
+        report_assessments.append({
+            **item,
+            "criterion_name": criterion.get("name", ""),
+            "criterion_type": criterion.get("type", ""),
+            "page_refs": sorted({hit["page"] for hit in cited if hit.get("page") is not None}),
+            "section_refs": sorted({hit["section"] for hit in cited if hit.get("section")}),
+        })
+
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "run_type": "manual_review_of_failed_run" if state.get("errors") else "ai_assessment",
@@ -417,7 +437,7 @@ def reporting_node(db: Session, state: dict) -> dict:
         "criteria": state.get("criteria", []),
         "criteria_version": state.get("criteria_version"),
         "candidate_reference": state.get("candidate_reference"),
-        "assessments": state.get("assessments", []),
+        "assessments": report_assessments,
         "retrieved_evidence": state.get("retrieved_evidence", []),
         "validation": state.get("validation"),
         "evidence_coverage": state.get("evidence_coverage"),

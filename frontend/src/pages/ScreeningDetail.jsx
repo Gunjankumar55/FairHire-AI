@@ -171,9 +171,10 @@ export default function ScreeningDetail({ user }) {
   };
 
   const evidenceBlocks = run?.retrieved_evidence || [];
+  const runCriteria = run?.criteria_snapshot?.length ? run.criteria_snapshot : (run?.job?.criteria || []);
   const criteriaById = useMemo(() => {
     const map = {};
-    (run?.job?.criteria || []).forEach((c) => { map[c.id] = c; });
+    runCriteria.forEach((c) => { map[c.id] = c; });
     return map;
   }, [run]);
   const citedIds = useMemo(() => {
@@ -189,7 +190,8 @@ export default function ScreeningDetail({ user }) {
   const flags = run.validation?.flags || [];
   const finalDecision = run.human_decision?.final_decision || null;
   const llmMetadata = run.llm_metadata || {};
-  const fallbackUsed = Boolean(llmMetadata.fallback_used || llmMetadata.fallback_reason);
+  const fallbackUsed = Boolean(llmMetadata.fallback_used);
+  const fallbackFailed = !fallbackUsed && Boolean(llmMetadata.fallback_reason);
   const reviewable = ["awaiting_review", "manual_review"].includes(run.status);
 
   const download = () => {
@@ -310,6 +312,12 @@ export default function ScreeningDetail({ user }) {
           <div className="meta-item warn" title={llmMetadata.fallback_reason || ""}>
             <span className="meta-k">Assessment mode</span>
             <span className="meta-v">Deterministic evidence fallback used — live model unavailable</span>
+          </div>
+        )}
+        {fallbackFailed && (
+          <div className="meta-item warn" title={llmMetadata.fallback_reason || ""}>
+            <span className="meta-k">Assessment mode</span>
+            <span className="meta-v">Live model unavailable; deterministic fallback also failed — manual review required</span>
           </div>
         )}
       </div>
@@ -769,12 +777,13 @@ export default function ScreeningDetail({ user }) {
                   <tbody>
                     {report.assessments.map((a) => {
                       const live = run.assessments.find((x) => x.criterion_id === a.criterion_id);
+                      const pageRefs = a.page_refs?.length ? a.page_refs : live?.page_refs;
                       return (
                         <tr key={a.criterion_id}>
-                          <td>{live?.criterion_name || `Criterion ${a.criterion_id}`}</td>
+                          <td>{a.criterion_name || live?.criterion_name || `Criterion ${a.criterion_id}`}</td>
                           <td><StatusBadge value={a.status} /></td>
                           <td className="small">
-                            p.{a.page_refs?.join(", ") || "—"}<br />
+                            p.{pageRefs?.join(", ") || "—"}<br />
                             <span className="muted">{a.evidence_chunk_ids?.join(", ") || "no chunk"}</span>
                           </td>
                           <td className="small">{a.supporting_text || <span className="muted">No supporting quote</span>}</td>

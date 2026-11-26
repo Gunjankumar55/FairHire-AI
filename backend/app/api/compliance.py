@@ -51,8 +51,14 @@ def compliance_dashboard(user: User = Depends(get_current_user),
     decision_mix = Counter(d.final_decision for d in decisions)
     override_count = sum(1 for d in decisions if d.action == "override")
     incidents = []
+    # Routine "missing evidence" / "partial evidence" notes are expected review information, not
+    # incidents. Only errors and material warnings belong on the compliance attention list.
+    routine_flags = {"missing_evidence", "partial_evidence", "low_confidence"}
     for run in runs:
-        flags = (run.validation or {}).get("flags") or []
+        all_flags = (run.validation or {}).get("flags") or []
+        flags = [f for f in all_flags
+                 if f.get("severity") in ("warning", "error")
+                 and f.get("type") not in routine_flags]
         errors = run.errors or []
         if not errors and not flags:
             continue

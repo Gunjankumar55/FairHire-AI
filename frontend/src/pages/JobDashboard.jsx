@@ -101,9 +101,11 @@ export default function JobDashboard({ user }) {
       <div className="pipeline-summary">
         <div className="stage-card"><div className="n">{data.total_candidates}</div><div className="l">Total candidates</div></div>
         <div className="stage-card"><div className="n">{counts.awaiting_review || 0}</div><div className="l">Awaiting review</div></div>
+        <div className="stage-card"><div className="n">{counts.manual_review || 0}</div><div className="l">Needs attention</div></div>
         <div className="stage-card"><div className="n">{counts.assessment || 0}</div><div className="l">Assessment given</div></div>
         <div className="stage-card"><div className="n">{counts.shortlist || 0}</div><div className="l">Shortlist for next round</div></div>
         <div className="stage-card"><div className="n">{counts.interview || 0}</div><div className="l">Interview</div></div>
+        <div className="stage-card"><div className="n">{counts.hold || 0}</div><div className="l">On hold</div></div>
         <div className="stage-card"><div className="n">{counts.reject || 0}</div><div className="l">Rejected</div></div>
       </div>
 

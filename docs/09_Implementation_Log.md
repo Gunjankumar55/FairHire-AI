@@ -78,6 +78,35 @@ New coverage is in `backend/tests/test_governance.py`: recruiter-only decisions,
 draft→confirm e-mail flow with “prepared, not sent”, authenticated PDF serving, optional recruiter
 links, compliance/admin role gating and the four seeded roles.
 
+## Reviewer workflow, explainability and presentation pass (2026-11-26)
+
+- Each screening now stores an immutable `criteria_snapshot` and `llm_metadata`, so editing a job
+  later cannot rewrite an old candidate page or final report. The API falls back to the current
+  criteria only when the stored run version still matches the job version.
+- Provider failures can use a clearly labelled deterministic evidence fallback. The run records the
+  provider, model, attempted models, fallback reason and whether the fallback succeeded. If the
+  fallback also fails, the run remains `manual_review`/`Needs attention`.
+- Candidate names are inferred from resume text (with a filename fallback); resume headings are
+  rejected. GitHub, LinkedIn, LeetCode and portfolio links are extracted from the resume. Links never
+  influence retrieval or scoring.
+- Job detail edits keep an existing approval; changing criteria increments the version and clears
+  approval, as required by the approval gate.
+- Reviewer UI: “Needs attention” is surfaced on the dashboard, job cards, pipeline and screening list;
+  failed runs still expose the recruiter decision form; model/fallback metadata is visible per run;
+  the final report is self-contained with citation page references.
+- Every evidence snippet highlights approved-criterion terms using a safe, state-free matcher
+  (`frontend/src/utils/highlight.js`) covered by Node tests.
+
+Verification on 2026-11-26:
+
+```
+pytest -q  ->  90 passed, 1 deselected
+npm test   ->  4 passed (highlight utility)
+npm run build  ->  clean production build
+scripts/evaluate_retrieval.py  ->  Recall@3 28/28, Precision@3 80/84
+scripts/evaluate_fairness.py   ->  1 counterfactual pair, 0 differences
+```
+
 ## Remaining work
 
 - None of the four-role, On Hold, e-mail, PDF, links, compliance, administration or audit-export

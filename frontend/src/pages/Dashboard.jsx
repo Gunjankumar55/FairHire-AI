@@ -52,7 +52,7 @@ export default function Dashboard({ user }) {
         </div>
         <div className="stat-card">
           <div className="stat-value">{stats ? stats.resumes_uploaded : "—"}</div>
-          <div className="stat-label">Candidates screened</div>
+          <div className="stat-label">Resumes uploaded</div>
         </div>
         <div className="stat-card">
           <div className="stat-value">{stats ? stats.awaiting_review : "—"}</div>
@@ -107,6 +107,7 @@ export default function Dashboard({ user }) {
           {jobs.slice(0, 4).map((job) => {
             const runs = byJob(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
+            const attention = runs.filter((r) => r.stage === "manual_review").length;
             const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className="job-card" key={job.id}>
@@ -118,6 +119,7 @@ export default function Dashboard({ user }) {
                 <div className="row small">
                   <span className="pill">{runs.length} candidate{runs.length === 1 ? "" : "s"}</span>
                   <span className="pill">{pending} awaiting review</span>
+                  {attention > 0 && <span className="pill">{attention} need attention</span>}
                   <span className="pill">{decided} decided</span>
                 </div>
                 <div className="job-actions">
