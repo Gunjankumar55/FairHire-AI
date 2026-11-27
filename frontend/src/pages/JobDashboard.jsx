@@ -4,6 +4,8 @@ import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 import { canRecordDecision, canRecruit } from "../utils/access.js";
+import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
+import { candidateReference } from "../utils/formatDate.js";
 
 const PHASES = ["Evidence assessment", "Human review", "Assessment step", "Final decision"];
 
@@ -23,7 +25,12 @@ export default function JobDashboard({ user }) {
   const [decisionFor, setDecisionFor] = useState(null);
   const [assessmentFor, setAssessmentFor] = useState(null);
   const [assessmentNotes, setAssessmentNotes] = useState("");
-  const [review, setReview] = useState({ final_decision: "interview", action: "accept", rationale: "" });
+  const [review, setReview] = useState({
+    final_decision: "interview",
+    action: "accept",
+    reason: DECISION_REASONS[0],
+    notes: "",
+  });
   const [busy, setBusy] = useState(false);
 
   const load = () => api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
@@ -44,12 +51,17 @@ export default function JobDashboard({ user }) {
         body: {
           action: review.action,
           final_decision: review.final_decision,
-          rationale: review.rationale,
+          rationale: decisionRationale(review.reason, review.notes),
         },
       });
       setNotice("Human decision recorded. The report is now available.");
       setDecisionFor(null);
-      setReview({ final_decision: "interview", action: "accept", rationale: "" });
+      setReview({
+        final_decision: "interview",
+        action: "accept",
+        reason: DECISION_REASONS[0],
+        notes: "",
+      });
       load();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -152,7 +164,7 @@ export default function JobDashboard({ user }) {
                     <Link to={`/screening/${c.screening_id}`}>{c.candidate_label || c.candidate_reference}</Link>
                   </div>
                   <div className="candidate-sub">
-                    {c.candidate_reference} · {c.resume_filename}
+                    Reference {candidateReference(c.candidate_reference)} · {c.resume_filename}
                   </div>
                   <div style={{ marginTop: 8 }}>
                     <ProfileLinks links={c.links} compact />
@@ -175,11 +187,6 @@ export default function JobDashboard({ user }) {
                     <StatusBadge value={c.stage} />
                     {c.pipeline_stage_note && (
                       <div className="muted small" style={{ marginTop: 4 }}>{c.pipeline_stage_note}</div>
-                    )}
-                    {c.validation_flags > 0 && (
-                      <span className="muted small" style={{ marginLeft: 8 }}>
-                        {c.validation_flags} validation flag{c.validation_flags === 1 ? "" : "s"}
-                      </span>
                     )}
                   </div>
                 </div>
@@ -208,7 +215,12 @@ export default function JobDashboard({ user }) {
                       className="btn small"
                       onClick={() => {
                         setDecisionFor(decisionFor === c.screening_id ? null : c.screening_id);
-                        setReview({ final_decision: "interview", action: "accept", rationale: "" });
+                        setReview({
+                          final_decision: "interview",
+                          action: "accept",
+                          reason: DECISION_REASONS[0],
+                          notes: "",
+                        });
                       }}
                     >
                       {decisionFor === c.screening_id ? "Close" : "Final decision"}
@@ -262,25 +274,30 @@ export default function JobDashboard({ user }) {
                           <option value="reject">Reject</option>
                         </select>
                       </label>
-                      <label>Decision basis
+                      <label>How you used the AI advice
                         <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
-                          <option value="accept">Accept AI advisory</option>
-                          <option value="override">Override AI advisory</option>
+                          <option value="accept">Agreed with the advisory</option>
+                          <option value="override">Changed the advisory</option>
                         </select>
                       </label>
                     </div>
-                    <label>Mandatory rationale
+                    <label>Reason for this decision
+                      <select value={review.reason} onChange={(e) => setReview({ ...review, reason: e.target.value })}>
+                        {DECISION_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}
+                      </select>
+                    </label>
+                      <label>Additional notes (optional)
                       <textarea
                         rows={3}
-                        value={review.rationale}
-                        onChange={(e) => setReview({ ...review, rationale: e.target.value })}
-                        placeholder="Which cited evidence did you inspect, and why is this the right decision?"
+                        value={review.notes}
+                        onChange={(e) => setReview({ ...review, notes: e.target.value })}
+                        placeholder="Add a short note if useful."
                       />
                     </label>
                     <div className="row">
                       <button
                         className="btn"
-                        disabled={busy || !review.rationale.trim()}
+                        disabled={busy || !review.reason}
                         onClick={() => submitDecision(c.screening_id)}
                       >
                         {busy ? "Recording…" : "Record final decision"}
@@ -321,7 +338,7 @@ export default function JobDashboard({ user }) {
           <h2>What the pipeline means</h2>
           <ul className="plain-list">
             <li><strong>Screening &amp; AI assessment</strong> — the resume is parsed, chunked and searched; the model proposes evidence only.</li>
-            <li><strong>Human review</strong> — the workflow pauses. The recruiter inspects the cited chunks and the validation flags.</li>
+            <li><strong>Human review</strong> — the workflow pauses so the recruiter can read the cited resume evidence and any attention notes.</li>
             <li><strong>Assessment step</strong> — the recruiter may record that an assessment was given externally; FairHire does not send one.</li>
             <li><strong>Final decision</strong> — the recruiter records shortlist for next round, interview, hold or reject with a mandatory rationale.</li>
           </ul>

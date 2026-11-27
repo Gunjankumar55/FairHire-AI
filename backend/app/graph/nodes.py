@@ -166,6 +166,7 @@ def _deterministic_fallback(
         }
 
     assessments = [item.model_dump() for item in response.assessments]
+    fallback_summary = (response.candidate_summary or response.overall_conclusion or "").strip()
     metadata["provider"] = "google-fallback-fake"
     metadata["model"] = fake.model
     _audit(
@@ -178,7 +179,7 @@ def _deterministic_fallback(
     return {
         "assessments": assessments,
         "assessment_history": list(state.get("assessment_history") or []),
-        "model_summary": (response.overall_conclusion or "").strip(),
+        "model_summary": fallback_summary,
         "injection_excluded": excluded_chunks,
         "llm_metadata": metadata,
         "errors": state.get("errors") or [],
@@ -242,7 +243,7 @@ def assessment_node(db: Session, state: dict) -> dict:
                         },
                         "timings": _timed(state, "assessment", started)}
         assessments = [a.model_dump() for a in response.assessments]
-        model_summary = (response.overall_conclusion or "").strip()
+        model_summary = (response.candidate_summary or response.overall_conclusion or "").strip()
     except Exception as exc:
         # If the live provider is unavailable/auth-failed, fall back to deterministic evidence-based
         # assessment so the run still produces reviewable results; label it clearly in metadata.
@@ -441,6 +442,7 @@ def reporting_node(db: Session, state: dict) -> dict:
         "retrieved_evidence": state.get("retrieved_evidence", []),
         "validation": state.get("validation"),
         "evidence_coverage": state.get("evidence_coverage"),
+        "candidate_summary": (state.get("model_summary") or "").strip(),
         "ai_recommendation": state.get("ai_recommendation"),
         "human_decision": decision,
         "reviewer": {"id": decision.get("reviewer_id"), "name": decision.get("reviewer_name"),

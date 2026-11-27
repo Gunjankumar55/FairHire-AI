@@ -145,6 +145,8 @@ export default function Admin({ user }) {
             <div><dt>Provider</dt><dd>{model.llm_provider}<small className="muted"> · AI service used for assessment.</small></dd></div>
             <div><dt>Model</dt><dd>{model.llm_model}<small className="muted"> · Primary model for evidence summaries.</small></dd></div>
             <div><dt>Fallbacks</dt><dd>{model.llm_fallback_models.join(", ") || "none"}<small className="muted"> · Tried if the primary model is unavailable.</small></dd></div>
+            <div><dt>Backup provider (planned)</dt><dd>{model.backup_llm_provider || "not configured"}<small className="muted"> · Placeholder only; not used for live requests yet.</small></dd></div>
+            <div><dt>Backup model (planned)</dt><dd>{model.backup_llm_model || "not configured"}<small className="muted"> · Can be set to a compatible Z.ai Flash model when configured.</small></dd></div>
             <div><dt>Provider fallback</dt><dd>{model.llm_fallback_on_error ? "Enabled" : "Disabled"}<small className="muted"> · Keeps failed provider runs reviewable.</small></dd></div>
             <div><dt>Gemini API key</dt><dd>{model.gemini_api_key_configured ? "Configured (value hidden)" : "Not configured"}<small className="muted"> · Secret value is never displayed.</small></dd></div>
             <div><dt>Prompt version</dt><dd>{model.prompt_version}<small className="muted"> · Identifies the instructions used by this run.</small></dd></div>
@@ -162,7 +164,7 @@ export default function Admin({ user }) {
           <h2>Policy</h2>
           <dl className="facts">
             <div><dt>Final decisions</dt><dd>{Object.values(data.policy.decision_options).join(", ")}</dd></div>
-            <div><dt>Mandatory rationale</dt><dd>{String(data.policy.mandatory_rationale)}</dd></div>
+            <div><dt>Decision reason</dt><dd>{data.policy.mandatory_rationale ? "Required; extra notes are optional." : "Optional"}</dd></div>
             <div><dt>Report before decision</dt><dd>{data.policy.report_before_decision}</dd></div>
             <div><dt>Protected attributes removed</dt><dd>{String(data.policy.protected_attributes_removed_before_embedding)}</dd></div>
           </dl>

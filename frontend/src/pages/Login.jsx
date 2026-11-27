@@ -4,7 +4,7 @@ import { api, setSession } from "../api.js";
 const ROLE_CAN = {
   recruiter: "Create jobs, upload resumes, run screening, and record final decisions",
   hiring_manager: "Approve criteria and review hiring recommendations",
-  compliance: "Review fairness, incidents, governance notes, and audit exports",
+  compliance: "Review fairness and screening quality; export your own activity",
   system_admin: "Manage users, roles, configuration, and audit visibility",
 };
 

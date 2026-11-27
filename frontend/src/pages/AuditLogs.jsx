@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, fetchBlob } from "../api.js";
 import { hasRole, rolesFor } from "../utils/access.js";
+import { formatIST } from "../utils/formatDate.js";
 
 const ROLE_LABEL = {
   recruiter: "Recruiter",
@@ -14,7 +15,16 @@ const EMPTY = { action: "", actor_role: "", outcome: "", date_from: "", date_to:
 
 function queryString(filters) {
   const params = new URLSearchParams();
-  Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v); });
+  Object.entries(filters).forEach(([k, v]) => {
+    if (!v) return;
+    if (k === "date_from") {
+      params.set(k, new Date(`${v}T00:00:00+05:30`).toISOString());
+    } else if (k === "date_to") {
+      params.set(k, new Date(`${v}T23:59:59.999+05:30`).toISOString());
+    } else {
+      params.set(k, v);
+    }
+  });
   const text = params.toString();
   return text ? `?${text}` : "";
 }
@@ -42,7 +52,12 @@ export default function AuditLogs({ user }) {
     setApplied({ ...filters });
   };
 
-  const reset = () => { setFilters(EMPTY); setApplied(EMPTY); };
+  const reset = () => {
+    setFilters(EMPTY);
+    setApplied(EMPTY);
+    setError("");
+    setNotice("Filters cleared.");
+  };
 
   const exportCsv = async () => {
     setError("");
@@ -53,7 +68,7 @@ export default function AuditLogs({ user }) {
       a.href = url;
       a.download = `fairhire-audit-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { setError(e.message); }
   };
 
@@ -74,13 +89,13 @@ export default function AuditLogs({ user }) {
         <div>
           <h1>Audit logs</h1>
           <p>
-            Review meaningful actions with role-scoped visibility. Only a system administrator can
-            permanently clear stored events.
+            Every meaningful action, newest first, shown in India Standard Time. Only a system
+            administrator can open this page or permanently clear stored events.
           </p>
         </div>
         <div className="row">
           <button className="btn ghost" onClick={exportCsv}>Export CSV</button>
-          {isAdmin && <button className="btn danger" disabled={busy} onClick={clearLogs}>Delete all audit logs</button>}
+          {isAdmin && <button className="btn danger" disabled={busy} onClick={clearLogs}>Clear audit history</button>}
         </div>
       </header>
 
@@ -88,9 +103,10 @@ export default function AuditLogs({ user }) {
       {notice && <div className="alert success">{notice}</div>}
 
       <div className="callout-note" style={{ marginBottom: 18 }}>
-        <strong>Access policy:</strong> operational events (job creation, approvals, uploads, workflow
-        steps) are visible to every role. Final-decision and candidate-communication events are visible
-        to the recruiter, HR compliance and the system administrator. You are signed in with{" "}
+        <strong>Access policy:</strong> this full audit view is limited to the system administrator.
+        Every other role can export a timestamped CSV of their own actions from the Dashboard. Final
+        decisions and candidate communication are only in the export when they belong to the signed-in user.
+        You are signed in with{" "}
         {rolesFor(user).map((role) => ROLE_LABEL[role] || role).join(", ")} access.
       </div>
 
@@ -113,10 +129,10 @@ export default function AuditLogs({ user }) {
           </label>
           <label className="small">To
             <input type="date" value={filters.date_to}
-                   onChange={(e) => setFilters({ ...filters, date_to: e.target.value ? `${e.target.value}T23:59:59` : "" })} />
+                   onChange={(e) => setFilters({ ...filters, date_to: e.target.value })} />
           </label>
           <button className="btn small" disabled={busy}>{busy ? "Loading…" : "Apply filters"}</button>
-          <button type="button" className="btn ghost small" onClick={reset}>Reset</button>
+          <button type="button" className="btn ghost small" onClick={reset}>Clear filters</button>
         </form>
 
         <div className="panel-head">
@@ -129,21 +145,24 @@ export default function AuditLogs({ user }) {
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Visible to</th><th>Outcome</th></tr>
+                <tr><th>Time (IST)</th><th>Actor</th><th>Action</th><th>Related item</th><th>Outcome</th></tr>
               </thead>
               <tbody>
                 {rows.map((e) => (
                   <tr key={e.id}>
-                    <td className="muted small nowrap">{e.created_at ? new Date(e.created_at).toLocaleString() : "—"}</td>
+                    <td className="muted small nowrap" title={e.created_at || ""}>
+                      {e.created_at_ist || formatIST(e.created_at)}
+                    </td>
                     <td>
                       <strong>{e.actor_name || `User #${e.actor_id}`}</strong>
                       <div className="muted small">{ROLE_LABEL[e.actor_role] || e.actor_role}</div>
                     </td>
                     <td>
-                      <code>{e.action}</code>
-                      {e.detail && Object.keys(e.detail).length > 0 && (
+                      <strong>{e.action_label || e.action}</strong>
+                      {e.summary && <div className="muted small">{e.summary}</div>}
+                      {isAdmin && e.detail && Object.keys(e.detail).length > 0 && (
                         <details style={{ marginTop: 4 }}>
-                          <summary className="muted small" style={{ cursor: "pointer" }}>detail</summary>
+                          <summary className="muted small" style={{ cursor: "pointer" }}>technical detail</summary>
                           <div className="detail-json">{JSON.stringify(e.detail)}</div>
                         </details>
                       )}
@@ -151,14 +170,6 @@ export default function AuditLogs({ user }) {
                     <td>
                       {e.entity_type}
                       {e.entity_id ? ` #${e.entity_id}` : ""}
-                      <div className="muted small">{e.correlation_id || "—"}</div>
-                    </td>
-                    <td>
-                      <div className="visibility-chips">
-                        {(e.visible_to || []).map((r) => (
-                          <span key={r} className="badge blue">{ROLE_LABEL[r] || r}</span>
-                        ))}
-                      </div>
                     </td>
                     <td><span className={`badge ${e.outcome === "success" ? "green" : "red"}`}>{e.outcome}</span></td>
                   </tr>

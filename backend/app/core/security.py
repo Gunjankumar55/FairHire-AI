@@ -43,6 +43,7 @@ ROLE_PERMISSIONS = {
         "candidates_resumes": ("read", "write"),
         "screenings_reports": ("read", "write"),
         "audit_logs": ("read",),
+        "compliance_governance": ("read",),
     },
     "hiring_manager": {
         "jobs_criteria": ("read", "write"),

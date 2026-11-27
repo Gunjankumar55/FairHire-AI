@@ -13,7 +13,7 @@ export function hasAnyRole(user, roles) {
 }
 
 export function canRecruit(user) {
-  return hasAnyRole(user, ["recruiter", "system_admin"]);
+  return hasAnyRole(user, ["recruiter", "hiring_manager", "system_admin"]);
 }
 
 export function canRecordDecision(user) {

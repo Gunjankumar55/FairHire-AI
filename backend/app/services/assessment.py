@@ -37,10 +37,14 @@ Follow these rules strictly:
     explain the conflict neutrally, and do not resolve it by guessing.
 12. overall_conclusion is a short, neutral 1-2 sentence summary of which criteria have evidence and
     which do not. It must NOT recommend hiring, rejecting, shortlisting or interviewing anyone.
-13. Return ONLY valid JSON matching: {"assessments": [{"criterion_id": int, "status": str,
+13. candidate_summary is a neutral 2-4 sentence narrative about the candidate's demonstrated strengths
+    and the criteria where evidence is partial or missing. It is qualitative and must NOT mention
+    weights, percentages, scores, probabilities, ranking, or the evidence-coverage formula. Do not
+    recommend a decision and do not make negative claims about the candidate.
+14. Return ONLY valid JSON matching: {"assessments": [{"criterion_id": int, "status": str,
     "evidence_chunk_ids": [str], "supporting_text": str, "confidence": float,
     "explanation": str, "missing_or_uncertain": bool, "contradictory_evidence": bool}],
-    "overall_conclusion": str}
+    "overall_conclusion": str, "candidate_summary": str}
 """
 
 
@@ -58,6 +62,7 @@ class CriterionAssessment(BaseModel):
 class AssessmentResponse(BaseModel):
     assessments: list[CriterionAssessment]
     overall_conclusion: str = ""
+    candidate_summary: str = ""
 
 
 class LLMError(Exception):
@@ -336,7 +341,27 @@ class FakeLLMClient:
         if missing:
             parts.append(f"No supporting evidence was retrieved for {', '.join(missing)}")
         conclusion = ". ".join(parts) + "." if parts else ""
-        return AssessmentResponse(assessments=out, overall_conclusion=conclusion)
+        summary_parts = []
+        if evidenced:
+            summary_parts.append(
+                f"The resume contains clear supporting evidence for {', '.join(evidenced)}."
+            )
+        if partial:
+            summary_parts.append(
+                f"Evidence is partial for {', '.join(partial)}, so a reviewer should inspect the "
+                "cited sections more closely."
+            )
+        if missing:
+            summary_parts.append(
+                f"No supporting evidence was retrieved for {', '.join(missing)}; this is a "
+                "missing-evidence finding, not a negative claim about the candidate."
+            )
+        candidate_summary = " ".join(summary_parts)
+        return AssessmentResponse(
+            assessments=out,
+            overall_conclusion=conclusion,
+            candidate_summary=candidate_summary,
+        )
 
     @staticmethod
     def _quote(text: str, term: str) -> str:

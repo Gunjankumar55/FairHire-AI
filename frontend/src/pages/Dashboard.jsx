@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api.js";
+import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canRecordDecision, canRecruit } from "../utils/access.js";
+import { canRecordDecision, canRecruit, hasRole } from "../utils/access.js";
+import { candidateReference } from "../utils/formatDate.js";
 
 export default function Dashboard({ user }) {
   const [stats, setStats] = useState(null);
@@ -26,6 +27,19 @@ export default function Dashboard({ user }) {
   const byJob = (jobId) => screenings.filter((s) => s.job_id === jobId);
   const recent = screenings.slice(0, 6);
   const firstName = (user?.name || "there").split(" ")[0];
+  const isAdmin = hasRole(user, "system_admin");
+
+  const exportMyActivity = async () => {
+    try {
+      const blob = await fetchBlob("/audit-logs/export?mine=true");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fairhire-my-activity-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { setError(e.message); }
+  };
 
   return (
     <div>
@@ -38,7 +52,8 @@ export default function Dashboard({ user }) {
           </p>
         </div>
         <div className="row">
-          <Link className="btn ghost" to="/how-it-works">How it works</Link>
+          {isAdmin && <Link className="btn ghost" to="/how-it-works">How it works</Link>}
+          {!isAdmin && <button className="btn ghost" onClick={exportMyActivity}>Export my activity</button>}
           {canRecruit(user) && <Link className="btn" to="/candidates">Upload resumes</Link>}
         </div>
       </header>
@@ -153,7 +168,7 @@ export default function Dashboard({ user }) {
                   <tr key={s.id}>
                     <td>
                       <Link to={`/screening/${s.id}`}>{s.candidate_label || s.candidate_reference}</Link>
-                      <div className="muted small">{s.candidate_reference}</div>
+                      <div className="muted small">Reference {candidateReference(s.candidate_reference)}</div>
                     </td>
                     <td>{s.job_title}</td>
                     <td><StatusBadge value={s.stage} /></td>

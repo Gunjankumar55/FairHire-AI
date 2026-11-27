@@ -109,7 +109,7 @@ def _snapshot(job: Job) -> list[dict]:
 @router.post("", response_model=JobOut, status_code=201)
 def create_job(
     payload: JobIn,
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     criteria = _criteria_payload(payload.criteria)
@@ -164,7 +164,7 @@ def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = D
 @router.delete("/{job_id}", status_code=204)
 def delete_job(
     job_id: int,
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     """Delete a job and its screening history. Resumes stay in the candidate library.
@@ -229,7 +229,7 @@ def approve_job(
 def update_job(
     job_id: int,
     payload: JobUpdateIn,
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     """Edit job details. If criteria are provided and changed, bump version and clear approval."""
@@ -283,7 +283,7 @@ def update_job(
 def revise_criteria(
     job_id: int,
     body: CriteriaIn,
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     """Create a new criteria version. The previous approval is invalidated by design."""

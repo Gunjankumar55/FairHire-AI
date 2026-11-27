@@ -78,10 +78,16 @@ export async function api(path, { method = "GET", body, form } = {}) {
   }
   if (!res.ok) {
     const detail = data?.detail;
+    const validationMessage = Array.isArray(detail)
+      ? detail.map((issue) => {
+          const field = issue.loc?.slice(-1)[0];
+          return `${field ? `${String(field).replaceAll("_", " ")}: ` : ""}${issue.msg}`;
+        }).join("; ")
+      : "";
     const message =
       typeof detail === "string"
         ? detail
-        : detail?.message || detail?.code || `Request failed (${res.status})`;
+        : detail?.message || validationMessage || detail?.code || `Request failed (${res.status})`;
     const err = new Error(message);
     err.status = res.status;
     err.data = data;

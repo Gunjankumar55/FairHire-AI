@@ -23,15 +23,15 @@ flowchart LR
     HM3[Inspect assessments & pipelines]:::hm
 
     Comp1[Fairness & evaluation results]:::comp
-    Comp2[Incidents & validation flags]:::comp
+    Comp2[Screenings needing a manual check]:::comp
     Comp2b[Evidence quality & contradiction warnings]:::comp
     Comp3[Governance notes & decision mix]:::comp
-    Comp4[Role-scoped audit export]:::comp
+    Comp4[Export own activity (CSV)]:::comp
 
     Admin1[Assign multiple roles]:::adm
     Admin2[Model & policy configuration]:::adm
     Admin3[Inspect composed read / write / delete access]:::adm
-    Admin4[Role-scoped audit export]:::adm
+    Admin4[Browse and export full audit history]:::adm
     Admin5[Clear audit events; deletion is logged]:::adm
 
     Rec1 -.->|gate| HM2
@@ -50,5 +50,5 @@ flowchart LR
 
     note "A system administrator can clear all stored audit rows; the clear action remains logged."
     note "Only a recruiter records final decisions; the external assessment stage does not send a test."
-    note "Final-decision and communication events are visible to recruiter, compliance and administrator."
+    note "Only system administrators can browse all audit events; other roles can export only their own activity."
     note "Multiple roles combine server-enforced resource permissions. Frontend role cannot escalate access."

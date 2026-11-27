@@ -187,7 +187,7 @@ async def _read_and_store(
 async def upload_resume(
     file: UploadFile = File(...),
     candidate_label: str = Form(""),
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     resume = await _read_and_store(db, user, file, candidate_label)
@@ -198,7 +198,7 @@ async def upload_resume(
 async def upload_resumes_batch(
     files: list[UploadFile] = File(...),
     candidate_label: str = Form(""),
-    user: User = Depends(require_roles("recruiter")),
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     """Upload several resumes in one go. One bad file never discards the successful ones."""
@@ -249,7 +249,7 @@ def get_resume_file(resume_id: int, user: User = Depends(get_current_user),
 
 @router.put("/{resume_id}/links", response_model=ResumeOut)
 def set_resume_links(resume_id: int, payload: LinksIn,
-                     user: User = Depends(require_roles("recruiter")),
+                     user: User = Depends(require_roles("recruiter", "hiring_manager")),
                      db: Session = Depends(get_db)):
     """Optional recruiter-supplied GitHub / LinkedIn / portfolio links.
 

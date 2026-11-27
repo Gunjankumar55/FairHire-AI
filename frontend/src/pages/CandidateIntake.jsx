@@ -15,6 +15,7 @@ export default function CandidateIntake({ user }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null);
   const [dragging, setDragging] = useState(false);
+  const [fileError, setFileError] = useState("");
   const [params] = useSearchParams();
   const wantedJob = params.get("job");
   const navigate = useNavigate();
@@ -32,11 +33,16 @@ export default function CandidateIntake({ user }) {
   const selectedJob = useMemo(() => jobs.find((j) => String(j.id) === String(jobId)), [jobs, jobId]);
 
   const addFiles = (list) => {
-    const incoming = Array.from(list || []).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    const incomingAll = Array.from(list || []);
+    const incoming = incomingAll.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    const rejected = incomingAll.filter((f) => !f.name.toLowerCase().endsWith(".pdf"));
     setFiles((current) => {
       const seen = new Set(current.map((f) => `${f.name}-${f.size}`));
       return [...current, ...incoming.filter((f) => !seen.has(`${f.name}-${f.size}`))];
     });
+    setFileError(rejected.length
+      ? `Only PDF resumes can be uploaded. Please remove: ${rejected.map((f) => f.name).join(", ")}.`
+      : "");
     setResults(null);
     setError("");
     setNotice("");
@@ -58,6 +64,7 @@ export default function CandidateIntake({ user }) {
         setError(`${data.failed.length} file${data.failed.length === 1 ? "" : "s"} could not be processed.`);
       }
       setFiles([]);
+      setFileError("");
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };
@@ -141,15 +148,16 @@ export default function CandidateIntake({ user }) {
               style={dragging ? { borderColor: "var(--accent)", background: "var(--accent-soft)" } : undefined}
             >
               <strong>Drop PDF resumes here</strong> or choose files below.
-              <div className="small" style={{ marginTop: 6 }}>Text-based PDFs · max 5 pages and 5 MB each · synthetic data only</div>
+              <div className="small" style={{ marginTop: 6 }}>Text-based PDFs only · max 5 pages and 5 MB each · synthetic data only</div>
               <input
                 type="file"
-                accept="application/pdf,.pdf"
+                accept=".pdf,application/pdf"
                 multiple
-                onChange={(e) => addFiles(e.target.files)}
+                onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }}
                 style={{ marginTop: 14 }}
               />
             </div>
+            {fileError && <div className="upload-reject" role="alert">{fileError}</div>}
 
             {!!files.length && (
               <div className="upload-results">

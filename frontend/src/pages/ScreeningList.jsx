@@ -4,6 +4,7 @@ import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 import { canRecordDecision, canRecruit } from "../utils/access.js";
+import { candidateReference } from "../utils/formatDate.js";
 
 const STAGE_FILTERS = [
   ["all", "All"],
@@ -48,8 +49,8 @@ export default function ScreeningList({ user }) {
         <div>
           <h1>Screening runs</h1>
           <p>
-            Every run keeps its criteria version, retrieved evidence, validation result and the human
-            decision. {recruiterAccess ? "You can record the next step from any reviewable run." : "The recruiter records the next step and final decision."}
+            Open any candidate to see the resume evidence and recorded decision.
+            {recruiterAccess ? " You can record the next step from a reviewable run." : " The recruiter records the next step and final decision."}
           </p>
         </div>
         {canAddCandidates && <Link className="btn" to="/candidates">Add candidates</Link>}
@@ -83,8 +84,8 @@ export default function ScreeningList({ user }) {
             <table>
               <thead>
                 <tr>
-                  <th>Candidate</th><th>Job</th><th>Stage</th><th>Evidence</th>
-                  <th>Flags</th><th>Decision</th><th>Links</th><th />
+                  <th>Candidate</th><th>Job</th><th>Stage</th><th>Evidence coverage</th>
+                  <th>Decision</th><th>Links</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -92,7 +93,7 @@ export default function ScreeningList({ user }) {
                   <tr key={r.id}>
                     <td>
                       <Link to={`/screening/${r.id}`}><strong>{r.candidate_label || r.candidate_reference}</strong></Link>
-                      <div className="muted small">{r.candidate_reference} · {r.resume_filename}</div>
+                      <div className="muted small">Reference {candidateReference(r.candidate_reference)} · {r.resume_filename}</div>
                     </td>
                     <td>
                       <Link to={`/jobs/${r.job_id}`}>{r.job_title}</Link>
@@ -100,7 +101,6 @@ export default function ScreeningList({ user }) {
                     </td>
                     <td><StatusBadge value={r.stage} /></td>
                     <td>{r.evidence_coverage == null ? "—" : `${r.evidence_coverage}%`}</td>
-                    <td>{r.validation_flags || 0}</td>
                     <td>{r.decision ? <StatusBadge value={r.decision} /> : <span className="muted small">Pending</span>}</td>
                     <td><ProfileLinks links={r.links} compact /></td>
                     <td><Link className="link" to={`/screening/${r.id}`}>Open →</Link></td>
@@ -113,8 +113,8 @@ export default function ScreeningList({ user }) {
       </section>
 
       <div className="callout-note">
-        <strong>Reading the stage:</strong> “Awaiting review” means the AI has prepared evidence and the
-        workflow is paused. “Needs attention” means validation or a workflow error requires a closer look.
+        <strong>Reading the stage:</strong> “Awaiting review” means the evidence is ready for a person.
+        “Needs attention” means one step did not complete and the resume should be checked manually.
         Only an authorized recruiter records whether an assessment was given and the final
         Shortlist for next round, Interview, On hold or Reject decision.
       </div>

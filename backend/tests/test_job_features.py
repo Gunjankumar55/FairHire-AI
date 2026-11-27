@@ -193,7 +193,7 @@ def test_hiring_manager_cannot_delete_job(client, headers_for):
     assert r.status_code == 403
 
 
-def test_audit_log_is_role_scoped_for_final_decisions(client, headers_for):
+def test_full_audit_view_is_admin_only_and_other_roles_can_export_their_activity(client, headers_for):
     job = _job(client, headers_for)
     resume = client.post(
         "/resumes/upload",
@@ -206,16 +206,17 @@ def test_audit_log_is_role_scoped_for_final_decisions(client, headers_for):
         json={"action": "override", "final_decision": "shortlist", "rationale": "Evidence checked."},
     )
 
-    recruiter_actions = {e["action"] for e in client.get(
-        "/audit-logs", headers=headers_for("hiring_manager")).json()}
-    assert "job.create" in recruiter_actions
-    decision_actions = {
-        e["action"] for e in client.get("/audit-logs", headers=headers_for("recruiter")).json()
-    }
-    assert "screening.override" in decision_actions
-    assert "screening.override" not in recruiter_actions
-    compliance_actions = {
-        e["action"] for e in client.get("/audit-logs", headers=headers_for("compliance")).json()
-    }
-    assert "screening.override" in compliance_actions
-    assert "job.create" in recruiter_actions
+    for role in ("recruiter", "hiring_manager", "compliance"):
+        assert client.get("/audit-logs", headers=headers_for(role)).status_code == 403
+
+    admin_rows = client.get("/audit-logs", headers=headers_for("system_admin"))
+    assert admin_rows.status_code == 200
+    assert any(event["action"] == "screening.override" for event in admin_rows.json())
+    assert all(event["created_at_ist"].endswith("IST") for event in admin_rows.json())
+
+    recruiter_export = client.get("/audit-logs/export", headers=headers_for("recruiter"))
+    assert recruiter_export.status_code == 200
+    assert "Timestamp (IST)" in recruiter_export.text
+    assert "Screening Override" in recruiter_export.text
+    assert "Criteria approved" not in recruiter_export.text
+    assert "AI model" not in recruiter_export.text

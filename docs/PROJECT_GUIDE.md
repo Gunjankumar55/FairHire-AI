@@ -39,8 +39,11 @@ system makes that boundary impossible to bypass.”*
 |---|---|---|
 | Recruiter | Create/edit jobs, upload resumes, run screening, record intermediate assessment note, record the final decision, prepare email | Approve criteria, change roles, approve own criteria |
 | Hiring manager | Approve criteria, view every job pipeline | Record candidate decisions |
-| HR compliance / Responsible AI reviewer | View fairness, evidence quality, incidents, governance, role-scoped audit | Record candidate decisions or approve criteria |
-| System administrator | Manage roles, inspect composed access, view/export/clear audit logs | Automatically bypass the decision gate |
+| HR compliance / Responsible AI reviewer | View fairness, evidence quality, screenings needing attention and governance notes; export own activity | Record candidate decisions or approve criteria |
+| System administrator | Manage roles, inspect composed access, browse/export/clear the full audit history | Automatically bypass the decision gate |
+
+Only system administrators can browse the full audit history. Other roles can export a CSV containing
+only their own actions from the Dashboard.
 
 Only a **recruiter** can record the final decision, and the backend enforces this — hiding a button in
 the UI is not the control.
@@ -172,7 +175,7 @@ reporting  (HTTP 409 if no decision/rationale)
         │
 Optional email draft → explicit confirm → mail client opens
         │
-Audit timeline
+Admin-only audit history (all other roles can export their own activity)
 ```
 
 ### Why criteria approval comes first
@@ -375,8 +378,8 @@ Fallback policy:
 | POST | `/screenings/{id}/communication/draft` | draft email text |
 | POST | `/screenings/{id}/communication/prepare` | mark prepared, never sent |
 | GET | `/dashboard` | role-scoped summary |
-| GET | `/audit-logs` | filtered, role-scoped audit events |
-| GET | `/audit-logs/export` | CSV export |
+| GET | `/audit-logs` | admin-only filtered audit history |
+| GET | `/audit-logs/export` | admin export; other roles may export only their own actions |
 | DELETE | `/audit-logs` | admin-only clear, itself audited |
 | GET | `/compliance/dashboard` | fairness, evidence quality, incidents |
 | GET | `/compliance/governance` | governance view |
@@ -399,10 +402,10 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 | `JobDashboard.jsx` | one job pipeline | stage cards including assessment, manual review, on hold; inline decision |
 | `CandidateIntake.jsx` | upload | reacts to `?job=`, drag/drop, batch upload, name guidance |
 | `ScreeningList.jsx` | all runs | job/stage/search filters, profile links, decision access |
-| `ScreeningDetail.jsx` | evidence review | coverage, criteria snapshot, citations, green keyword highlighting, PDF tab, decision form, report, email, model/fallback metadata |
-| `Compliance.jsx` | responsible-AI view | fairness, evidence quality, decision mix, governance, incidents |
+| `ScreeningDetail.jsx` | evidence review | coverage, criteria snapshot, citations, green keyword highlighting, PDF tab, decision form, report, email, admin-only technical metadata |
+| `Compliance.jsx` | fairness and quality | consistency, evidence quality, decision mix, governance, runs needing attention |
 | `Admin.jsx` | administration | role assignment, effective access, key-configured status (never the key) |
-| `AuditLogs.jsx` | audit explorer | filters, role scoping, CSV export, admin clear |
+| `AuditLogs.jsx` | audit explorer | admin-only full history, IST timestamps, useful CSV export and clear |
 | `HowItWorks.jsx` | explanation | large vertically stacked diagrams, sample evidence table |
 
 ### Candidate page details
@@ -425,6 +428,7 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 - Resume PDFs are streamed through an authenticated endpoint; there is no public file URL.
 - Prompt injection is treated as untrusted data and excluded from evidence.
 - Audit events record decisions, approvals, uploads, communication preparation, exports and clears.
+- Only system administrators can browse the full audit history; other roles can export their own activity.
 - Admin clearing of audit logs is itself audited.
 - Compliance incidents list material errors/warnings only; routine “missing evidence” notes are not
   incidents.

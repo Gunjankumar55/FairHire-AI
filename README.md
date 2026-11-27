@@ -78,8 +78,11 @@ Demo users (no password — **prototype authentication only**, not production):
 |---|---|---|
 | recruiter@fairhire.demo | recruiter | create jobs, upload resumes, start screening, record assessment steps and final decisions |
 | manager@fairhire.demo | hiring_manager | approve criteria and see every job pipeline |
-| compliance@fairhire.demo | compliance | review fairness, evidence quality, incidents, governance and role-scoped audit events |
-| admin@fairhire.demo | system_admin | assign multiple roles, inspect composed access, manage configuration, export or clear audit logs |
+| compliance@fairhire.demo | compliance | review fairness, evidence quality, screenings needing attention and governance notes |
+| admin@fairhire.demo | system_admin | assign multiple roles, inspect composed access, view/export/clear the full audit history |
+
+Only the system administrator can browse the full audit history. Other roles can export a CSV of
+their own actions from the Dashboard.
 
 Backend-issued HMAC bearer tokens; every protected endpoint re-validates assigned roles and resource
 permissions from the database. Multiple roles combine their server-defined read/write/delete access.
@@ -245,7 +248,7 @@ RAG, validation, demo script and likely judge questions), see `docs/PROJECT_GUID
 10. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
 11. Optionally record an externally-given assessment; verify it is an intermediate stage, not a decision.
 12. Log in as HR compliance → fairness, evidence quality, incidents and governance; log in as administrator
-    → assign multiple roles, inspect effective access and export or clear audit logs.
+    → assign multiple roles, inspect effective access and view/export or clear audit history. Other roles can export only their own activity from the Dashboard.
 13. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
 
 Fake LLM output is never represented as live Gemini output.

@@ -40,7 +40,13 @@ class Settings:
             if m.strip()
         ]
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
-        self.prompt_version = "assessment-v2"
+        # Placeholder for a second provider (for example a Z.ai flash model with an
+        # OpenAI-compatible endpoint). It is intentionally not called yet.
+        self.backup_llm_provider = os.getenv("BACKUP_LLM_PROVIDER", "").strip().lower()
+        self.backup_llm_model = os.getenv("BACKUP_LLM_MODEL", "").strip()
+        self.backup_llm_base_url = os.getenv("BACKUP_LLM_BASE_URL", "").strip()
+        self.backup_llm_api_key = os.getenv("BACKUP_LLM_API_KEY", "")
+        self.prompt_version = "assessment-v3"
         self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
         self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))
         # If the live model is misconfigured/unavailable, still produce deterministic evidence-based

@@ -4,7 +4,9 @@ import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 import { highlightSegments } from "../utils/highlight.js";
-import { canRecordDecision, canRecruit, rolesFor } from "../utils/access.js";
+import { canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
+import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
+import { candidateReference, formatIST } from "../utils/formatDate.js";
 
 const tabs = [
   ["assessment", "Assessment"],
@@ -52,7 +54,12 @@ export default function ScreeningDetail({ user }) {
   const [notice, setNotice] = useState("");
   const [report, setReport] = useState(null);
   const [reportError, setReportError] = useState("");
-  const [review, setReview] = useState({ action: "accept", final_decision: "interview", rationale: "" });
+  const [review, setReview] = useState({
+    action: "accept",
+    final_decision: "interview",
+    reason: DECISION_REASONS[0],
+    notes: "",
+  });
   const [assessmentNotes, setAssessmentNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfUrl, setPdfUrl] = useState("");
@@ -67,6 +74,10 @@ export default function ScreeningDetail({ user }) {
 
   const load = () => api(`/screenings/${id}`).then((data) => {
     setRun(data);
+    setOutreach((current) => ({
+      ...current,
+      recipient: current.recipient || data.candidate_email || "",
+    }));
     setProfileLinks(Object.fromEntries(
       ["github", "leetcode", "portfolio", "linkedin"].map((type) => [
         type,
@@ -76,15 +87,18 @@ export default function ScreeningDetail({ user }) {
   }).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]);
 
+  const reviewRationale = decisionRationale(review.reason, review.notes);
+
   const submitReview = async (action) => {
     setError(""); setNotice(""); setBusy(true);
     try {
-      const body = { action, rationale: review.rationale };
+      const body = { action, rationale: reviewRationale };
+      if (action === "request_reanalysis") body.rationale = reviewRationale || "Re-analysis requested by the reviewer.";
       if (action !== "request_reanalysis") body.final_decision = review.final_decision;
       const updated = await api(`/screenings/${id}/review`, { method: "POST", body });
       setRun(updated);
       setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "Human decision recorded and final report generated.");
-      setReview((r) => ({ ...r, rationale: "" }));
+      setReview((r) => ({ ...r, notes: "" }));
       setTab(action === "request_reanalysis" ? "assessment" : "report");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -187,9 +201,10 @@ export default function ScreeningDetail({ user }) {
 
   const coverage = run.evidence_coverage || {};
   const rec = run.ai_recommendation || {};
-  const flags = run.validation?.flags || [];
   const finalDecision = run.human_decision?.final_decision || null;
   const llmMetadata = run.llm_metadata || {};
+  const isAdmin = hasRole(user, "system_admin");
+  const candidateSummary = (run.candidate_summary || rec.model_conclusion || "").trim();
   const fallbackUsed = Boolean(llmMetadata.fallback_used);
   const fallbackFailed = !fallbackUsed && Boolean(llmMetadata.fallback_reason);
   const reviewable = ["awaiting_review", "manual_review"].includes(run.status);
@@ -217,7 +232,7 @@ export default function ScreeningDetail({ user }) {
             <div className="eyebrow">{run.job?.title || "Job"} · Criteria v{run.criteria_version}</div>
             <h1 className="candidate-name-title">{run.candidate_label || run.candidate_reference}</h1>
             <div className="candidate-meta">
-              <span>{run.candidate_reference}</span>
+              <span>Reference {candidateReference(run.candidate_reference)}</span>
               <span>•</span>
               <span>{run.resume_filename}</span>
               <span>•</span>
@@ -263,9 +278,11 @@ export default function ScreeningDetail({ user }) {
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
       {!!run.errors?.length && (
-        <div className="alert warn">
-          <strong>This run needs attention.</strong>{" "}
-          {run.errors.map((item) => item.message || item.code).join(" · ")}
+        <div className="alert error" role="alert">
+          <strong>This screening needs a manual check.</strong>{" "}
+          {isAdmin
+            ? run.errors.map((item) => item.message || item.code).join(" · ")
+            : "One step did not complete. Please review the resume evidence before recording a decision."}
         </div>
       )}
 
@@ -277,37 +294,61 @@ export default function ScreeningDetail({ user }) {
         </div>
         <div className="panel tight">
           <div className="stat-label">AI recommendation</div>
-          <div className="rec-code">{rec.code || "—"}</div>
+          <div className="rec-code">{rec.code ? rec.code.replaceAll("_", " ") : "—"}</div>
           <div className="muted small">{rec.text || "No advisory text available."}</div>
         </div>
         <div className="panel tight">
-          <div className="stat-label">AI conclusion</div>
-          <div style={{ fontSize: 14, color: "var(--text-soft)", marginTop: 8, lineHeight: 1.55 }}>
-            {rec.model_conclusion || <span className="muted">No model conclusion was returned for this run.</span>}
+          <div className="stat-label">Review status</div>
+          <div className="coverage-value small-value">
+            {run.validation?.fatal ? "Needs attention" : "Ready for human review"}
           </div>
-        </div>
-        <div className="panel tight">
-          <div className="stat-label">Validation status</div>
-          <div className="coverage-value small-value">{run.validation?.error_count || 0} errors · {run.validation?.warning_count || 0} warnings</div>
-          <div className="muted small">{run.validation?.fatal ? "Manual review required" : "Validated before display"}</div>
+          <div className="muted small">
+            {run.validation?.fatal
+              ? "One step did not complete. Inspect the source resume before deciding."
+              : "All checks completed; the decision is still yours."}
+          </div>
         </div>
       </div>
 
+      <div className="ai-summary-panel" style={{ marginTop: 14 }}>
+        <h3>AI candidate summary · evidence-based, unweighted</h3>
+        {candidateSummary ? (
+          <p className="ai-summary-text large">{candidateSummary}</p>
+        ) : (
+          <p className="muted" style={{ margin: 0 }}>
+            No qualitative summary was returned for this run. The criterion assessments below still show
+            exactly what was found and where.
+          </p>
+        )}
+        <p className="muted small" style={{ margin: "8px 0 0" }}>
+          This narrative is separate from the coverage percentage. Weights never influence it, and it is
+          not a hiring recommendation.
+        </p>
+        {rec.text && (
+          <>
+            <div className="stat-label" style={{ marginTop: 16 }}>Overall conclusion</div>
+            <p className="final-conclusion">{rec.text}</p>
+          </>
+        )}
+      </div>
+
       <div className="panel tight metadata-strip">
-        <div className="meta-item"><span className="meta-k">Privacy</span><span className="meta-v">PII masked · {run.privacy?.pii?.entities_masked ?? 0} entities</span></div>
-        <div className="meta-item"><span className="meta-k">Protected data</span><span className="meta-v">{Object.keys(run.privacy?.protected_attributes?.removed_categories || {}).join(", ") || "None removed"}</span></div>
-        <div className="meta-item"><span className="meta-k">Prompt injection</span><span className="meta-v">{run.privacy?.injection_flags?.length || 0} flags</span></div>
-        <div className="meta-item">
-          <span className="meta-k">Model used</span>
-          <span className="meta-v">{llmMetadata.provider || run.configuration.llm_provider} · {llmMetadata.model || run.configuration.llm_model || "—"}</span>
-        </div>
-        {llmMetadata.primary_model && (
+        {isAdmin && <div className="meta-item"><span className="meta-k">Privacy checks</span><span className="meta-v">{run.privacy?.pii?.entities_masked ?? 0} personal details masked</span></div>}
+        {isAdmin && (
+          <div className="meta-item">
+            <span className="meta-k">Model used</span>
+            <span className="meta-v">{llmMetadata.provider || run.configuration.llm_provider} · {llmMetadata.model || run.configuration.llm_model || "—"}</span>
+          </div>
+        )}
+        {isAdmin && llmMetadata.primary_model && (
           <div className="meta-item">
             <span className="meta-k">Primary model</span>
             <span className="meta-v">{llmMetadata.primary_model}</span>
           </div>
         )}
-        <div className="meta-item"><span className="meta-k">Retrieval</span><span className="meta-v">{run.configuration.embedding_model} · {run.configuration.retrieval_candidate_k} candidates → {run.configuration.top_k} selected</span></div>
+        {isAdmin && (
+          <div className="meta-item"><span className="meta-k">Retrieval</span><span className="meta-v">{run.configuration.embedding_model} · {run.configuration.retrieval_candidate_k} candidates → {run.configuration.top_k} selected</span></div>
+        )}
         {fallbackUsed && (
           <div className="meta-item warn" title={llmMetadata.fallback_reason || ""}>
             <span className="meta-k">Assessment mode</span>
@@ -336,7 +377,8 @@ export default function ScreeningDetail({ user }) {
             <div>
               <h2>Criterion assessments</h2>
               <p className="muted small mb-0">
-                Each status comes only from the cited resume chunks. Open “Why?” for the exact quote and source.
+                Each status is based only on the resume text shown below. Open “See the resume evidence
+                for this point” to read the exact quote and where it came from.
               </p>
             </div>
           </div>
@@ -344,7 +386,6 @@ export default function ScreeningDetail({ user }) {
           <div className="assessment-list">
             {run.assessments.map((a) => {
               const first = a.evidence?.[0];
-              const flagCount = a.validation_flags?.length || 0;
               return (
                 <article className={`assessment-card ${statusClass[a.status] || ""}`} key={a.id}>
                   <div className="assessment-head">
@@ -356,8 +397,12 @@ export default function ScreeningDetail({ user }) {
                         <span>From: page {a.page_refs?.join(", ") || "—"}</span>
                         <span>·</span>
                         <span>{a.section_refs?.join(", ") || "no section"}</span>
-                        <span>·</span>
-                        <span>{a.evidence_chunk_ids?.join(", ") || "no cited chunk"}</span>
+                        {isAdmin && (
+                          <>
+                            <span>·</span>
+                            <span>{a.evidence_chunk_ids?.join(", ") || "no cited chunk"}</span>
+                          </>
+                        )}
                         {first?.similarity != null && <span>· match {Math.round(first.similarity * 100)}%</span>}
                       </div>
                     </div>
@@ -373,10 +418,11 @@ export default function ScreeningDetail({ user }) {
 
                   {a.supporting_text && (
                     <details className="quote">
-                      <summary>Why? See the exact quoted evidence</summary>
+                      <summary>Why? Read the exact quote from the resume</summary>
                       <blockquote><Highlight text={a.supporting_text} terms={termsFor(a.criterion_name, criteriaById[a.criterion_id]?.description || "")} /></blockquote>
                       <div className="source-line">
-                        Source: resume page {a.page_refs?.join(", ") || "—"} · section {a.section_refs?.join(", ") || "—"} · chunk {a.evidence_chunk_ids?.join(", ")}
+                        Source: resume page {a.page_refs?.join(", ") || "—"} · section {a.section_refs?.join(", ") || "—"}
+                        {isAdmin && ` · chunk ${a.evidence_chunk_ids?.join(", ") || "—"}`}
                       </div>
                     </details>
                   )}
@@ -395,17 +441,6 @@ export default function ScreeningDetail({ user }) {
                     <div className="muted small" style={{ marginTop: 6 }}>
                       No supporting evidence was retrieved. Recorded as “Not Evidenced”, not as a negative claim about the candidate.
                     </div>
-                  )}
-
-                  {!!flagCount && (
-                    <details className="reviewer-note">
-                      <summary>{flagCount} validation note{flagCount === 1 ? "" : "s"}</summary>
-                      <ul className="flag-list">
-                        {a.validation_flags.map((f, i) => (
-                          <li key={i} className={f.severity}>{f.type}: {f.message}</li>
-                        ))}
-                      </ul>
-                    </details>
                   )}
                 </article>
               );
@@ -467,14 +502,38 @@ export default function ScreeningDetail({ user }) {
             </div>
           )}
 
-          {!!flags.length && (
-            <details className="coverage-block" style={{ marginTop: 18 }}>
-              <summary style={{ cursor: "pointer", fontWeight: 650 }}>All validation flags ({flags.length})</summary>
-              <ul className="flag-list">
-                {flags.map((f, i) => <li key={i} className={f.severity}>{f.type}: {f.message}</li>)}
-              </ul>
-            </details>
-          )}
+          <div className="coverage-block" style={{ marginTop: 18 }}>
+            <h3>Why this conclusion</h3>
+            <ul className="plain-reasons">
+              {!coverage.mandatory?.not_evidenced?.length && !coverage.mandatory?.partial?.length && (
+                <li>Every mandatory criterion has clear supporting evidence in the resume.</li>
+              )}
+              {!!coverage.mandatory?.not_evidenced?.length && (
+                <li>
+                  No supporting evidence was found for{" "}
+                  <strong>{coverage.mandatory.not_evidenced.join(", ")}</strong>. This is a
+                  missing-evidence finding, not a negative claim about the candidate.
+                </li>
+              )}
+              {!!coverage.mandatory?.partial?.length && (
+                <li>
+                  Evidence is partial for <strong>{coverage.mandatory.partial.join(", ")}</strong>, so
+                  a reviewer should read the quoted section before deciding.
+                </li>
+              )}
+              {!!coverage.preferred?.not_evidenced?.length && (
+                <li>
+                  Preferred criteria without retrieved evidence:{" "}
+                  {coverage.preferred.not_evidenced.join(", ")}. Preferred items do not block a role on
+                  their own.
+                </li>
+              )}
+              <li>
+                The final decision belongs to the recruiter. The AI summary and coverage help organise
+                the evidence; they do not choose a candidate.
+              </li>
+            </ul>
+          </div>
         </section>
       )}
 
@@ -571,9 +630,9 @@ export default function ScreeningDetail({ user }) {
           <div className="review-banner">
             <div>
               <div className="stat-label">AI advisory — decision support only</div>
-              <strong>{rec.code || (run.status === "manual_review" ? "Manual review required" : "No advisory available")}</strong>
-              <p style={{ margin: "6px 0" }}>{rec.text || "The assessment did not complete. Inspect the workflow errors and source resume before deciding."}</p>
-              {rec.model_conclusion && <p className="muted small">Model conclusion: {rec.model_conclusion}</p>}
+              <strong>{rec.text || (run.status === "manual_review" ? "Manual review required" : "No advisory available")}</strong>
+              {!rec.text && <p style={{ margin: "6px 0" }}>The assessment did not complete. Review the resume evidence before deciding.</p>}
+              {candidateSummary && <p className="muted small">Evidence-based candidate summary is shown at the top of this page.</p>}
               <p className="muted small mb-0">{rec.disclaimer || "The human reviewer remains accountable for the final decision."}</p>
             </div>
             <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
@@ -609,11 +668,12 @@ export default function ScreeningDetail({ user }) {
               <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
               {run.human_decision.is_override && <div className="override-chip">Recruiter override · original advisory preserved</div>}
               <dl className="facts">
-                <div><dt>Decision basis</dt><dd>{run.human_decision.action}</dd></div>
+                <div><dt>Decision</dt><dd><StatusBadge value={run.human_decision.final_decision} /></dd></div>
                 <div><dt>Original AI advisory</dt><dd>{run.human_decision.original_recommendation}</dd></div>
                 <div><dt>Recorded by</dt><dd>user #{run.human_decision.reviewer_id}</dd></div>
-                <div><dt>Recorded</dt><dd>{run.human_decision.created_at ? new Date(run.human_decision.created_at).toLocaleString() : "—"}</dd></div>
+                <div><dt>Recorded (IST)</dt><dd>{formatIST(run.human_decision.created_at)}</dd></div>
               </dl>
+              <div className="stat-label">Reason recorded</div>
               <blockquote>{run.human_decision.rationale}</blockquote>
             </div>
           ) : !reviewable ? (
@@ -626,12 +686,6 @@ export default function ScreeningDetail({ user }) {
           ) : (
             <div className="stack review-form">
               <div className="grid-2">
-                <label>Decision basis
-                  <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
-                    <option value="accept">Accept the AI advisory</option>
-                    <option value="override">Override the AI advisory</option>
-                  </select>
-                </label>
                 <label>Final decision
                   <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                     <option value="shortlist">Shortlist for next round</option>
@@ -640,15 +694,31 @@ export default function ScreeningDetail({ user }) {
                     <option value="reject">Reject</option>
                   </select>
                 </label>
+                <label>Reason for this decision
+                  <select className="reason-select" value={review.reason}
+                          onChange={(e) => setReview({ ...review, reason: e.target.value })}>
+                    {DECISION_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}
+                  </select>
+                </label>
               </div>
-              <label>Mandatory rationale
+              <label>How you used the AI advisory
+                <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
+                  <option value="accept">Agreed with the advisory</option>
+                  <option value="override">Overrode the advisory</option>
+                </select>
+              </label>
+              <label>Additional notes (optional)
                 <textarea
-                  rows={4}
-                  value={review.rationale}
-                  onChange={(e) => setReview({ ...review, rationale: e.target.value })}
-                  placeholder="Which cited evidence did you inspect? Why is this the right decision?"
+                  rows={3}
+                  value={review.notes}
+                  onChange={(e) => setReview({ ...review, notes: e.target.value })}
+                  placeholder="For example: skills align well; interview panel should probe the SQL gap."
                 />
               </label>
+              <p className="muted small mb-0">
+                The reason and any notes are stored with your decision. You do not need to write a formal
+                justification.
+              </p>
               {review.action === "override" && (
                 <div className="alert warn">
                   You are overriding the AI advisory. The original advisory is preserved and the override
@@ -656,10 +726,10 @@ export default function ScreeningDetail({ user }) {
                 </div>
               )}
               <div className="row">
-                <button className="btn" disabled={busy || !review.rationale.trim()} onClick={() => submitReview(review.action)}>
+                <button className="btn" disabled={busy || !review.reason} onClick={() => submitReview(review.action)}>
                   Record final decision
                 </button>
-                <button className="btn ghost" disabled={busy || !review.rationale.trim() || run.reanalysis_count >= 2} onClick={() => submitReview("request_reanalysis")}>
+                <button className="btn ghost" disabled={busy || run.reanalysis_count >= 2} onClick={() => submitReview("request_reanalysis")}>
                   Request re-analysis ({run.reanalysis_count}/2)
                 </button>
               </div>
@@ -695,13 +765,23 @@ export default function ScreeningDetail({ user }) {
                 <div><span className="stat-label">Final decision</span><strong><StatusBadge value={report.human_decision.final_decision} /></strong></div>
               </div>
 
+              <div className="ai-summary-panel" style={{ marginBottom: 16 }}>
+                <h3>AI candidate summary · evidence-based, unweighted</h3>
+                <p className="ai-summary-text">
+                  {report.candidate_summary || candidateSummary || "No qualitative summary was recorded for this run."}
+                </p>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Separated from the coverage number. This is decision support, not a decision.
+                </p>
+              </div>
+
               <div className="decision-box">
                 <h3>Decision record</h3>
                 {report.override && <div className="override-chip">Recruiter override · original AI advisory preserved</div>}
                 <p><strong>Rationale:</strong> {report.human_decision.rationale}</p>
                 <p className="muted small">
                   Recorded by: {report.reviewer?.name} ({report.reviewer?.role}) ·{" "}
-                  {new Date(report.human_decision.recorded_at).toLocaleString()}
+                  {formatIST(report.human_decision.recorded_at)}
                 </p>
                 <p className="muted small mb-0">
                   Original AI advisory: {report.ai_recommendation?.code} — {report.ai_recommendation?.text}
@@ -747,6 +827,16 @@ export default function ScreeningDetail({ user }) {
                 {outreachMsg && <div className="alert info" style={{ marginTop: 10 }}>{outreachMsg}</div>}
                 {draft && (
                   <div className="stack" style={{ marginTop: 12 }}>
+                    <div className="row small">
+                      <span className={`badge ${draft.source === "ai" ? "blue" : "amber"}`}>
+                        {draft.source === "ai" ? "AI-drafted" : "Template draft"}
+                      </span>
+                      <span className="muted">
+                        {draft.source === "ai"
+                          ? "Review every sentence before sending."
+                          : "The AI draft was unavailable; this neutral template is ready to edit."}
+                      </span>
+                    </div>
                     <label>Subject
                       <input value={draft.subject}
                              onChange={(e) => setDraft({ ...draft, subject: e.target.value })} />
@@ -783,8 +873,8 @@ export default function ScreeningDetail({ user }) {
                           <td>{a.criterion_name || live?.criterion_name || `Criterion ${a.criterion_id}`}</td>
                           <td><StatusBadge value={a.status} /></td>
                           <td className="small">
-                            p.{pageRefs?.join(", ") || "—"}<br />
-                            <span className="muted">{a.evidence_chunk_ids?.join(", ") || "no chunk"}</span>
+                            p.{pageRefs?.join(", ") || "—"}
+                            {isAdmin && <><br /><span className="muted">chunk {a.evidence_chunk_ids?.join(", ") || "—"}</span></>}
                           </td>
                           <td className="small">{a.supporting_text || <span className="muted">No supporting quote</span>}</td>
                           <td className="small">{a.explanation}</td>
@@ -811,17 +901,19 @@ export default function ScreeningDetail({ user }) {
                 ))}
               </details>
 
-              <div className="coverage-block">
-                <h3>Audit timeline</h3>
-                <ol className="timeline">
-                  {(report.audit_timeline || []).map((e, i) => (
-                    <li key={i}>
-                      <span className="muted small">{e.at ? new Date(e.at).toLocaleString() : ""}</span>{" "}
-                      <strong>{e.action}</strong> <span className="muted small">({e.actor_role})</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
+              {isAdmin && (
+                <div className="coverage-block">
+                  <h3>Audit timeline</h3>
+                  <ol className="timeline">
+                    {(report.audit_timeline || []).map((e, i) => (
+                      <li key={i}>
+                        <span className="muted small">{formatIST(e.at)}</span>{" "}
+                        <strong>{e.action}</strong> <span className="muted small">({e.actor_role})</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
 
               <details className="coverage-block">
                 <summary style={{ cursor: "pointer", fontWeight: 650 }}>Run configuration</summary>

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { canApproveCriteria, canRecruit } from "../utils/access.js";
+import { formatIST } from "../utils/formatDate.js";
 
 const blankCriterion = () => ({ name: "", type: "mandatory", description: "", weight: 1 });
 
@@ -113,11 +114,36 @@ export default function Jobs({ user }) {
   const saveEdit = async (jobId) => {
     setError(""); setNotice(""); setBusy(true);
     try {
-      const payload = { ...editForm, criteria: editForm.criteria.map((c) => ({ ...c, weight: Number(c.weight) })) };
+      const currentJob = jobs.find((job) => job.id === jobId);
+      const payload = {
+        title: editForm.title.trim(),
+        description: editForm.description,
+        responsibilities: editForm.responsibilities,
+        required_skills: editForm.required_skills,
+        preferred_skills: editForm.preferred_skills,
+        experience_requirements: editForm.experience_requirements,
+        certifications: editForm.certifications,
+        criteria: editForm.criteria.map((c) => ({
+          name: c.name.trim(),
+          type: c.type,
+          description: c.description,
+          weight: Number(c.weight) || 1,
+        })),
+      };
+      const normalizeCriteria = (criteria) => criteria.map((c) => ({
+        name: c.name.trim(),
+        type: c.type,
+        description: c.description,
+        weight: Number(c.weight),
+      }));
+      const criteriaChanged = JSON.stringify(normalizeCriteria(editForm.criteria)) !==
+        JSON.stringify(normalizeCriteria(currentJob?.criteria || []));
       const updated = await api(`/jobs/${jobId}`, { method: "PUT", body: payload });
-      setNotice(updated.approval_status === "pending"
-        ? `Job updated. Criteria changed, so hiring manager approval is required again (v${updated.version}).`
-        : `Job details updated.`);
+      setNotice(criteriaChanged
+        ? `Job updated. Criteria changed, so hiring manager approval is required for v${updated.version}.`
+        : updated.approval_status === "pending"
+          ? "Job details updated. The criteria are still waiting for hiring-manager approval."
+          : "Job details updated.");
       setEditingId(null); setEditForm(null);
       load();
     } catch (err) {
@@ -199,8 +225,9 @@ export default function Jobs({ user }) {
                 <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create job"}</button>
               </div>
               <p className="muted small mb-0">
-                Deterministic policy checks reject protected attributes (age, gender, caste, marital
-                status, nationality, disability). Wording warnings are advisory.
+                Weight controls only the evidence-coverage percentage. The AI candidate summary is a
+                separate qualitative reading of the evidence and never uses these weights. Policy
+                checks reject protected attributes; wording warnings are advisory.
               </p>
             </form>
           </div>
@@ -224,7 +251,7 @@ export default function Jobs({ user }) {
             const assessment = runs.filter((r) => r.stage === "assessment").length;
             const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
             return (
-              <article className="job-card" key={job.id}>
+              <article className={`job-card ${editingId === job.id ? "editing" : ""}`} key={job.id}>
                 <div className="row space-between">
                   <h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3>
                   <StatusBadge value={job.approval_status} />
@@ -251,9 +278,10 @@ export default function Jobs({ user }) {
                 )}
 
                 {editingId === job.id && editForm && (
-                  <div className="edit-job-panel stack" style={{ marginTop: 12 }}>
+                  <form className="edit-job-panel stack" style={{ marginTop: 12 }}
+                        onSubmit={(e) => { e.preventDefault(); saveEdit(job.id); }}>
                     <div className="section-title">Edit job</div>
-                    <label>Job title<input value={editForm.title} onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} /></label>
+                    <label>Job title<input required minLength={3} value={editForm.title} onChange={(e) => setEditForm({ ...editForm, title: e.target.value })} /></label>
                     <label>Description<textarea rows={2} value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} /></label>
                     <div className="grid-2">
                       <label>Required skills<input value={editForm.required_skills} onChange={(e) => setEditForm({ ...editForm, required_skills: e.target.value })} /></label>
@@ -267,21 +295,21 @@ export default function Jobs({ user }) {
                     <div className="section-title">Criteria <span className="muted small">(changing criteria resets approval)</span></div>
                     {editForm.criteria.map((c, i) => (
                       <div className="criterion-editor" key={i}>
-                        <input value={c.name} onChange={(e) => setEditCriterion(i, "name", e.target.value)} placeholder="Criterion name" />
+                        <input required minLength={2} value={c.name} onChange={(e) => setEditCriterion(i, "name", e.target.value)} placeholder="Criterion name" />
                         <select value={c.type} onChange={(e) => setEditCriterion(i, "type", e.target.value)}>
                           <option value="mandatory">Mandatory</option><option value="preferred">Preferred</option>
                         </select>
-                        <input type="number" min="0.1" max="5" step="0.1" value={c.weight} onChange={(e) => setEditCriterion(i, "weight", e.target.value)} />
+                        <input type="number" min="0.1" max="5" step="0.1" required value={c.weight} onChange={(e) => setEditCriterion(i, "weight", e.target.value)} />
                         <input value={c.description} onChange={(e) => setEditCriterion(i, "description", e.target.value)} placeholder="Description" />
                         {editForm.criteria.length > 3 && <button type="button" className="btn ghost small" onClick={() => setEditForm((f) => ({ ...f, criteria: f.criteria.filter((_, j) => j !== i) }))}>✕</button>}
                       </div>
                     ))}
                     <div className="row">
                       {editForm.criteria.length < 5 && <button type="button" className="btn ghost small" onClick={() => setEditForm((f) => ({ ...f, criteria: [...f.criteria, blankCriterion()] }))}>+ Add criterion</button>}
-                      <button type="button" className="btn small" disabled={busy} onClick={() => saveEdit(job.id)}>{busy ? "Saving…" : "Save changes"}</button>
+                      <button type="submit" className="btn small" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
                       <button type="button" className="btn ghost small" onClick={() => { setEditingId(null); setEditForm(null); }}>Cancel</button>
                     </div>
-                  </div>
+                  </form>
                 )}
 
                 <div className="job-actions">
@@ -300,7 +328,7 @@ export default function Jobs({ user }) {
                   )}
                 </div>
                 {job.approval_status === "approved" && job.approved_at && (
-                  <div className="muted small">Approved {new Date(job.approved_at).toLocaleString()}</div>
+                  <div className="muted small">Approved {formatIST(job.approved_at)}</div>
                 )}
               </article>
             );

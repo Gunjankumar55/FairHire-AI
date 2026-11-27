@@ -1,6 +1,7 @@
 """Four-role permissions, On Hold, authenticated PDF serving and the candidate e-mail flow."""
 from tests.helpers import SAMPLE_RESUME, make_pdf
 from tests.test_screening_workflow import _approved_job
+from app.database.models import ScreeningRun
 
 
 def _run(client, headers_for, decision=None, action="accept"):
@@ -41,7 +42,13 @@ def test_on_hold_decision_is_recorded_and_reported(client, headers_for):
     assert response.json()["human_decision"]["final_decision"] == "hold"
     pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
     assert pipeline["candidates"][0]["stage"] == "hold"
-    report = client.get(f"/screenings/{run['id']}/report").json()
+    report_response = client.get(f"/screenings/{run['id']}/report")
+    assert report_response.status_code == 200
+    assert "audit_timeline" not in report_response.json()
+    report = client.get(
+        f"/screenings/{run['id']}/report", headers=headers_for("system_admin")
+    ).json()
+    assert report["audit_timeline"]
     assert report["human_decision"]["final_decision"] == "hold"
 
 
@@ -81,7 +88,11 @@ def test_email_draft_requires_decision_and_records_prepared_not_sent(client, hea
     assert prepared.status_code == 200, prepared.text
     assert prepared.json()["status"] == "prepared_not_sent"
     assert prepared.json()["sent"] is False
-    actions = {e["action"] for e in client.get("/audit-logs").json()}
+    actions = {
+        e["action"] for e in client.get(
+            "/audit-logs", headers=headers_for("system_admin")
+        ).json()
+    }
     assert "screening.communication_prepared" in actions
 
 
@@ -108,9 +119,9 @@ def test_recruiter_links_are_optional_and_validated(client, headers_for):
     assert "https://linkedin.com/in/synthetic-demo" in urls
 
 
-def test_compliance_and_admin_dashboards_are_role_gated(client, headers_for):
+def test_compliance_is_available_to_recruiters_and_hr_but_admin_is_restricted(client, headers_for):
     assert client.get("/admin/overview").status_code == 403
-    assert client.get("/compliance/dashboard").status_code == 403
+    assert client.get("/compliance/dashboard").status_code == 200
     assert client.get("/compliance/dashboard", headers=headers_for("compliance")).status_code == 200
     assert client.get("/admin/overview", headers=headers_for("system_admin")).status_code == 200
     overview = client.get("/admin/overview", headers=headers_for("system_admin")).json()
@@ -118,6 +129,29 @@ def test_compliance_and_admin_dashboards_are_role_gated(client, headers_for):
         "recruiter", "hiring_manager", "compliance", "system_admin"}
     assert len(overview["roles"]) == 4
     assert overview["model_configuration"]["embedding_model"]
+
+
+def test_compliance_attention_messages_hide_validation_internals(client, headers_for, db_session_factory):
+    _, _, result = _run(client, headers_for)
+    db = db_session_factory()
+    try:
+        run = db.get(ScreeningRun, result["id"])
+        run.validation = {
+            "flags": [{
+                "type": "invalid_evidence_id",
+                "severity": "error",
+                "message": "Chunk internal-123 was not retrieved for this criterion.",
+            }]
+        }
+        db.commit()
+    finally:
+        db.close()
+
+    incidents = client.get("/compliance/dashboard").json()["incidents"]
+    incident = next(row for row in incidents if row["screening_id"] == result["id"])
+    reason = incident["validation_flags"][0]["message"]
+    assert "resume-source reference could not be verified" in reason
+    assert "internal-123" not in reason
 
 
 def test_audit_delete_is_admin_only_and_logs_the_clear(client, headers_for):
@@ -129,7 +163,9 @@ def test_audit_delete_is_admin_only_and_logs_the_clear(client, headers_for):
             {"name": "REST API", "type": "preferred"},
         ],
     })
-    initial_count = len(client.get("/audit-logs").json())
+    initial_count = len(client.get(
+        "/audit-logs", headers=headers_for("system_admin")
+    ).json())
 
     denied = client.delete("/audit-logs", headers=headers_for("recruiter"))
     assert denied.status_code == 403

@@ -675,7 +675,7 @@
           "script": {
             "exec": [
               "pm.test('status is 200', function () { pm.response.to.have.status(200); });",
-              "pm.test('has audit timeline', function () { pm.expect(pm.response.json().audit_timeline.length).to.be.above(0); });",
+              "pm.test('audit timeline is hidden from non-admins', function () { pm.expect(pm.response.json().audit_timeline).to.be.undefined; });",
               "pm.test('has human decision', function () { pm.expect(pm.response.json().human_decision.final_decision).to.not.be.undefined; });"
             ]
           }
@@ -916,7 +916,7 @@
       ]
     },
     {
-      "name": "24. Audit CSV export with filters (HR compliance)",
+      "name": "24. Audit CSV export (own activity for HR compliance)",
       "request": {
         "method": "GET",
         "url": "{{base_url}}/audit-logs/export?outcome=success",
