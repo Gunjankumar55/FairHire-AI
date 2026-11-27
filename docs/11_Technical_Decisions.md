@@ -9,7 +9,7 @@ Status: Accepted. Context: BRD mandates PyMuPDF; page numbers are needed for evi
 Consequence: text-based PDFs only; scanned PDFs are rejected with a clear error (OCR is optional scope).
 
 ## ADR-003: Deterministic criteria policy before any LLM
-Status: Accepted. Reason: cheap, explainable, testable, no API quota. Consequence: limited recall; documented
+Status: Accepted. Reason: cheap, explainable, testable, no API quota. Consequence: some relevant evidence may be missed; documented
 as a limitation, not presented as a guarantee of fairness.
 
 ## ADR-004: Resume content treated as untrusted data
@@ -38,11 +38,8 @@ Status: Accepted. Reason: audit and provenance - evidence can be shown from the 
 ## ADR-009: Wider retrieval pool, final top three
 Status: Accepted. Each approved criterion queries a configurable wider candidate pool (default 10). Exact/near-duplicate passages are removed, then the final set prefers section variety when an alternative is within 0.05 similarity of the best remaining hit. At most three selected passages reach the assessment model. Other deduplicated candidates remain visible to the reviewer only. Similarity is not treated as a probability.
 
-## ADR-010: Multi-role access is composed from server-side role permissions
-Status: Accepted. An administrator may assign multiple existing roles. Resource-level read/write/delete access is the union of those roles' fixed server-side permissions; the UI only displays this access. Business-specific authorization still applies, including recruiter-only final decisions. Tokens become stale after a role change and require a new sign-in.
-
-## ADR-011: The assessment pipeline stage records an external step
-Status: Accepted. "Assessment given" stores recruiter-entered notes and an audit event; FairHire does not send an assessment or candidate message. It is an intermediate stage and does not create or replace a final human hiring decision.
+## ADR-010: Resource permissions are editable per user
+Status: Accepted. Administrators grant read/write/delete access per resource for each user. Explicit grants replace role defaults and are checked from the database on every request; workflow-specific authorization remains in place.
 
 ## ADR-012: Audit clearing is an admin-only hard delete
 Status: Accepted. A system administrator can delete stored audit rows to manage storage. The clear operation is then recorded as a new audit event, leaving a record that the deletion occurred.

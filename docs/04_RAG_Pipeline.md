@@ -16,7 +16,7 @@ job criterion -> query embedding -> candidate pool (default 10)
 | Embedding | `BAAI/bge-small-en-v1.5`, normalised vectors; chunk text is embedded as `"<section>: <text>"` | semantic match (synonyms), fast on a laptop |
 | Query | `"<criterion name>. <description>"`; BGE query prefix added to queries only | model was trained that way |
 | Index | ChromaDB persistent store, one collection per resume | candidate isolation |
-| Candidate retrieval | top 10 per criterion by similarity (`RETRIEVAL_CANDIDATE_K`) | widen recall before selection |
+| Candidate retrieval | top 10 per criterion by similarity (`RETRIEVAL_CANDIDATE_K`) | widen the candidate pool before selection |
 | Duplicate handling | exact normalized text and near-duplicates at >=0.94 similarity | avoid repeated evidence |
 | Selection | at most top 3, preferring a different section when within 0.05 similarity of the best remaining chunk | balanced evidence without discarding strong matches |
 | Assessment input | selected top 3 only; unsafe prompt-injection chunks are removed | bound model context and keep other candidates reviewer-only |

@@ -18,6 +18,7 @@ class Settings:
         )
         self.max_upload_mb = int(os.getenv("MAX_UPLOAD_MB", "5"))
         self.max_pages = int(os.getenv("MAX_PAGES", "5"))
+        self.company_name = os.getenv("COMPANY_NAME", "FairHire AI").strip()
         # --- RAG ---
         self.embedding_model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
         self.chroma_dir = self.data_dir / "chroma"

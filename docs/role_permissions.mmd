@@ -3,7 +3,7 @@ flowchart LR
     end
     subgraph HM["HIRING MANAGER"]
     end
-    subgraph Comp["HR COMPLIANCE / RESPONSIBLE AI"]
+    subgraph HR["HR OPERATIONS"]
     end
     subgraph Admin["SYSTEM ADMINISTRATOR"]
     end
@@ -16,21 +16,19 @@ flowchart LR
     Rec6[Record shortlist / interview / hold / reject]:::rec
     Rec7[Prepare candidate e-mail, never sent by backend]:::rec
     Rec8[View every job pipeline]:::rec
-    Rec9[Record externally-given assessment step]:::rec
 
     HM1[View jobs & criteria]:::hm
     HM2[Approve criteria]:::hm
     HM3[Inspect assessments & pipelines]:::hm
 
-    Comp1[Fairness & evaluation results]:::comp
-    Comp2[Screenings needing a manual check]:::comp
-    Comp2b[Evidence quality & contradiction warnings]:::comp
-    Comp3[Governance notes & decision mix]:::comp
-    Comp4[Export own activity (CSV)]:::comp
+    HR1[Coordinate interviews and onboarding]:::hr
+    HR2[Review screenings needing a manual check]:::hr
+    HR3[Review governance notes and recruiter decisions]:::hr
+    HR4[Export own activity (CSV)]:::hr
 
-    Admin1[Assign multiple roles]:::adm
+    Admin1[Edit per-user read / write / delete permissions]:::adm
     Admin2[Model & policy configuration]:::adm
-    Admin3[Inspect composed read / write / delete access]:::adm
+    Admin3[Review each user's effective resource access]:::adm
     Admin4[Browse and export full audit history]:::adm
     Admin5[Clear audit events; deletion is logged]:::adm
 
@@ -38,17 +36,15 @@ flowchart LR
     HM2 -.->|required| Rec3
     Rec3 -.->|pause| Rec5
     Rec5 --> Rec6
-    Rec5 -.-> Rec9
-    Rec9 -.->|intermediate, not final| Rec6
     Rec6 -.->|result| F[Final report]
     Rec6 -.->|after decision| Rec7
 
     classDef rec fill:#121a33,stroke:#6aa8ff,color:#fff;
     classDef hm fill:#121a33,stroke:#ffc861,color:#fff;
-    classDef comp fill:#121a33,stroke:#9d8cff,color:#fff;
+    classDef hr fill:#121a33,stroke:#9d8cff,color:#fff;
     classDef adm fill:#121a33,stroke:#35d0c0,color:#fff;
 
     note "A system administrator can clear all stored audit rows; the clear action remains logged."
-    note "Only a recruiter records final decisions; the external assessment stage does not send a test."
+    note "Only a recruiter records final candidate decisions."
     note "Only system administrators can browse all audit events; other roles can export only their own activity."
-    note "Multiple roles combine server-enforced resource permissions. Frontend role cannot escalate access."
+    note "Explicit per-user permissions override role defaults; workflow-specific authorization remains enforced server-side."

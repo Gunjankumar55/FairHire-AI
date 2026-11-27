@@ -13,6 +13,10 @@ from app.core.config import settings
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
 _DECISION_INTENT = {
+    "selected": (
+        "congratulate the candidate on being selected and explain that HR will share offer details",
+        "Selection update",
+    ),
     "interview": (
         "invite the candidate to an interview and ask them to share a few suitable times",
         "Interview invitation",
@@ -46,7 +50,14 @@ def extract_email(text: str | None) -> str:
 def _template(job_title: str, decision: str, candidate_name: str, recruiter_name: str,
               note: str) -> dict:
     greeting = f"Hello {candidate_name}," if candidate_name else "Hello,"
-    if decision == "interview":
+    if decision == "selected":
+        subject = f"Selection update - {job_title}"
+        body = (
+            f"{greeting}\n\nCongratulations. We are pleased to let you know that you have been "
+            f"selected for the {job_title} role. Our HR team will share the offer details and "
+            "next steps with you shortly."
+        )
+    elif decision == "interview":
         subject = f"Interview invitation - {job_title}"
         body = (
             f"{greeting}\n\nThank you for applying for {job_title}. We would like to invite you to "

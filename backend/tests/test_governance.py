@@ -23,7 +23,7 @@ def _run(client, headers_for, decision=None, action="accept"):
 def test_only_recruiter_records_decision(client, headers_for):
     job, resume, _ = _run(client, headers_for)
     run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
-    for role in ("hiring_manager", "compliance", "system_admin"):
+    for role in ("hiring_manager", "hr_operations", "system_admin"):
         response = client.post(
             f"/screenings/{run['id']}/review", headers=headers_for(role),
             json={"action": "accept", "final_decision": "interview", "rationale": "x"},
@@ -119,15 +119,17 @@ def test_recruiter_links_are_optional_and_validated(client, headers_for):
     assert "https://linkedin.com/in/synthetic-demo" in urls
 
 
-def test_compliance_is_available_to_recruiters_and_hr_but_admin_is_restricted(client, headers_for):
+def test_governance_dashboard_is_available_to_hr_and_admin_only(client, headers_for):
     assert client.get("/admin/overview").status_code == 403
-    assert client.get("/compliance/dashboard").status_code == 200
-    assert client.get("/compliance/dashboard", headers=headers_for("compliance")).status_code == 200
+    assert client.get("/compliance/dashboard").status_code == 403
+    assert client.get("/compliance/dashboard", headers=headers_for("hr_operations")).status_code == 200
+    assert client.get("/compliance/governance", headers=headers_for("hr_operations")).status_code == 200
+    assert client.get("/compliance/dashboard", headers=headers_for("hiring_manager")).status_code == 403
+    assert client.get("/audit-logs/export", headers=headers_for("hr_operations")).status_code == 200
     assert client.get("/admin/overview", headers=headers_for("system_admin")).status_code == 200
     overview = client.get("/admin/overview", headers=headers_for("system_admin")).json()
-    assert {u["role"] for u in overview["users"]} == {
-        "recruiter", "hiring_manager", "compliance", "system_admin"}
-    assert len(overview["roles"]) == 4
+    assert len(overview["users"]) == 4
+    assert len(overview["permission_actions"]) == 3
     assert overview["model_configuration"]["embedding_model"]
 
 
@@ -147,11 +149,25 @@ def test_compliance_attention_messages_hide_validation_internals(client, headers
     finally:
         db.close()
 
-    incidents = client.get("/compliance/dashboard").json()["incidents"]
+    incidents = client.get(
+        "/compliance/dashboard", headers=headers_for("hr_operations")
+    ).json()["incidents"]
     incident = next(row for row in incidents if row["screening_id"] == result["id"])
     reason = incident["validation_flags"][0]["message"]
     assert "resume-source reference could not be verified" in reason
     assert "internal-123" not in reason
+
+
+def test_recall_is_not_returned_by_user_facing_metrics(client, headers_for):
+    evaluation = client.get("/evaluation").json()
+    if evaluation["status"] == "available":
+        assert "recall_at_3" not in evaluation.get("metrics", {})
+        assert "recall" not in evaluation.get("method", "").lower()
+
+    dashboard = client.get(
+        "/compliance/dashboard", headers=headers_for("hr_operations")
+    ).json()
+    assert "recall_at_3" not in dashboard["evaluation"]
 
 
 def test_audit_delete_is_admin_only_and_logs_the_clear(client, headers_for):

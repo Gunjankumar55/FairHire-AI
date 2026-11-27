@@ -37,8 +37,7 @@ Status is updated only when something is implemented AND verified by a test run.
 | Evidence coverage formula, not hiring probability (9) | `services/scoring.py` | `test_coverage_formula_and_mandatory_gap` | done |
 | Separate mandatory/preferred coverage, counts and gap warnings | `services/scoring.py`, `ScreeningDetail.jsx` | `test_coverage_reports_mandatory_and_preferred_separately` | done |
 | Duplicate citations and contradictory evidence validation | `responsible_ai/validation.py`, assessment reviewer view | `test_duplicate_evidence_ids_are_fatal`, `test_contradictory_evidence_is_visible_as_a_warning` | done |
-| Multi-role assignments with composed resource permissions | `core/security.py`, `api/admin.py`, Admin page | `test_multiple_roles_combine_permissions`, `test_crud_permissions_are_enforced_by_resource` | done |
-| Intermediate assessment stage without replacing final human decision | `/screenings/{id}/assessment`, job pipeline | `test_assessment_is_an_intermediate_pipeline_stage` | done |
+| Per-user resource permission overrides | `core/security.py`, `api/admin.py`, Admin page | `test_crud_permissions_are_enforced_by_resource`, granular permission tests | done |
 | Admin-only permanent audit deletion with retained deletion event | `DELETE /audit-logs`, Audit Logs page | `test_audit_delete_is_admin_only_and_logs_the_clear` | done |
 | HTTP 401/403/404/409/422 structured errors (14) | `api/` error helpers | auth + workflow tests | done |
 | Postman collection (17) | `docs/testing/postman_collection.json` | manual | done |

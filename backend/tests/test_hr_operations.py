@@ -1,0 +1,317 @@
+from app.services import mail_delivery
+from tests.helpers import SAMPLE_RESUME, make_pdf
+
+
+JOB = {
+    "title": "Product Analyst",
+    "criteria": [
+        {"name": "SQL", "type": "mandatory"},
+        {"name": "Research", "type": "mandatory"},
+        {"name": "Communication", "type": "preferred"},
+    ],
+}
+
+
+def _application(client, headers_for, decision):
+    job = client.post("/jobs", json=JOB).json()
+    approved = client.post(f"/jobs/{job['id']}/approve", headers=headers_for("hiring_manager"))
+    assert approved.status_code == 200
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("person.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    reviewed = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("recruiter"),
+        json={"action": "accept", "final_decision": decision, "rationale": "Human review completed."},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    case = next(row for row in client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()["cases"]
+                if row["screening_id"] == run["id"])
+    return job, run, case
+
+
+def _capture_simulated_delivery(monkeypatch, sent):
+    def capture(recipient, subject, body):
+        sent.append((recipient, subject, body))
+        return {"delivery_mode": mail_delivery.DELIVERY_MODE}
+
+    monkeypatch.setattr(mail_delivery, "simulate_email", capture)
+
+
+def test_job_upload_creates_applied_application_before_screening(client, headers_for):
+    job = client.post("/jobs", json=JOB).json()
+    assert client.post(f"/jobs/{job['id']}/approve", headers=headers_for("hiring_manager")).status_code == 200
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("person.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+        data={"job_id": str(job["id"])},
+    )
+    assert resume.status_code == 201, resume.text
+
+    before_screening = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    application = next(row for row in before_screening["cases"] if row["screening_id"] is None)
+    assert application["application_status"] == "applied"
+    pending = client.get(f"/resumes/pending-screening?job_id={job['id']}", headers=headers_for("recruiter"))
+    assert pending.status_code == 200
+    assert pending.json()[0]["resume_id"] == resume.json()["id"]
+
+    screened = client.post(
+        "/screenings",
+        json={"job_id": job["id"], "resume_id": resume.json()["id"]},
+    )
+    assert screened.status_code == 201, screened.text
+    after_screening = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    linked_application = next(row for row in after_screening["cases"] if row["id"] == application["id"])
+    assert linked_application["screening_id"] == screened.json()["id"]
+    assert linked_application["application_status"] == "screening"
+
+
+def test_job_upload_rejects_applications_for_unapproved_jobs(client):
+    job = client.post("/jobs", json=JOB).json()
+    response = client.post(
+        "/resumes/upload",
+        files={"file": ("person.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+        data={"job_id": str(job["id"])},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "criteria_not_approved"
+
+
+def test_hr_role_can_schedule_and_send_interview_but_cannot_select(
+    client, headers_for, monkeypatch
+):
+    sent = []
+    _capture_simulated_delivery(monkeypatch, sent)
+    job, run, case = _application(client, headers_for, "interview")
+    assert case["application_status"] == "interview"
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert dashboard["counts"]["pending_interviews"] == 1
+    decision_case = next(row for row in dashboard["cases"] if row["id"] == case["id"])
+    assert decision_case["decision_details"]["type"] == "interview"
+    assert decision_case["decision_details"]["recorded_at"]
+    assert client.get("/hr/dashboard", headers=headers_for("recruiter")).status_code == 403
+
+    denied = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("hr_operations"),
+        json={"action": "accept", "final_decision": "selected", "rationale": "HR attempt."},
+    )
+    assert denied.status_code == 403
+
+    scheduled = client.put(
+        f"/hr/cases/{case['id']}/interview",
+        headers=headers_for("hr_operations"),
+        json={
+            "scheduled_at": "2026-12-01T10:00:00+05:30",
+            "mode": "video",
+            "interviewer": "Hiring Panel",
+            "recipient": "candidate@example.test",
+        },
+    )
+    assert scheduled.status_code == 200, scheduled.text
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert dashboard["counts"]["pending_interviews"] == 1
+    sent_response = client.post(
+        f"/hr/cases/{case['id']}/interview/invite", headers=headers_for("hr_operations")
+    )
+    assert sent_response.status_code == 200, sent_response.text
+    assert sent_response.json()["sent"] is True
+    assert sent_response.json()["delivery_mode"] == "simulated"
+    assert sent_response.json()["case"]["interview"]["delivery_mode"] == "simulated"
+    assert sent[0][0] == "candidate@example.test"
+    assert "Hiring Panel" in sent[0][2]
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert dashboard["counts"]["pending_interviews"] == 0
+    completed_interview = next(row for row in dashboard["cases"] if row["id"] == case["id"])
+    assert completed_interview["decision_details"]["type"] == "interview"
+    assert completed_interview["interview"]["invitation_sent_at"]
+
+    pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
+    row = next(item for item in pipeline["candidates"] if item["screening_id"] == run["id"])
+    assert row["application_status"] == "interview"
+
+
+def test_selected_candidate_documents_offer_approval_and_onboarding(
+    client, headers_for, monkeypatch
+):
+    sent = []
+    _capture_simulated_delivery(monkeypatch, sent)
+    job, run, case = _application(client, headers_for, "selected")
+    assert case["application_status"] == "selected"
+    assert case["decision_details"]["type"] == "selected"
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert dashboard["counts"]["selected_candidates"] == 1
+    assert any(row["id"] == case["id"] for row in dashboard["cases"])
+    assert {doc["type"] for doc in case["documents"]} == {"pan", "aadhaar", "education", "experience"}
+
+    document = next(doc for doc in case["documents"] if doc["type"] == "education")
+    requested = client.post(
+        f"/hr/cases/{case['id']}/documents/{document['id']}/request",
+        headers=headers_for("hr_operations"),
+        params={"recipient": "candidate@example.test"},
+    )
+    assert requested.status_code == 200, requested.text
+    assert requested.json()["delivery_mode"] == "simulated"
+    requested_case = requested.json()["case"]
+    requested_document = next(row for row in requested_case["documents"] if row["id"] == document["id"])
+    assert requested_document["required"] is True
+    assert "secure document-submission channel" in sent[-1][2]
+
+    submitted = client.patch(
+        f"/hr/cases/{case['id']}/documents/{document['id']}",
+        headers=headers_for("hr_operations"),
+        json={"status": "submitted"},
+    )
+    assert submitted.status_code == 200
+    rejected = client.patch(
+        f"/hr/cases/{case['id']}/documents/{document['id']}",
+        headers=headers_for("hr_operations"),
+        json={"status": "rejected", "rejection_reason": "Image is unreadable."},
+    )
+    assert rejected.status_code == 200
+    verified_without_resubmission = client.patch(
+        f"/hr/cases/{case['id']}/documents/{document['id']}",
+        headers=headers_for("hr_operations"),
+        json={"status": "verified"},
+    )
+    assert verified_without_resubmission.status_code == 409
+    for status in ("submitted", "verified"):
+        update = client.patch(
+            f"/hr/cases/{case['id']}/documents/{document['id']}",
+            headers=headers_for("hr_operations"),
+            json={"status": status},
+        )
+        assert update.status_code == 200, update.text
+
+    terms = {
+        "start_date": "2027-01-15",
+        "employment_type": "Full-time",
+        "location": "Bengaluru",
+        "compensation": "As agreed in the approved compensation plan",
+    }
+    preview = client.post(
+        f"/hr/cases/{case['id']}/offer/preview",
+        headers=headers_for("hr_operations"),
+        json=terms,
+    )
+    assert preview.status_code == 200
+    assert "Product Analyst" in preview.json()["body"]
+    draft = client.put(
+        f"/hr/cases/{case['id']}/offer/draft",
+        headers=headers_for("hr_operations"),
+        json={**terms, **preview.json()},
+    )
+    assert draft.status_code == 200
+    pending = client.get("/hr/approvals", headers=headers_for("hiring_manager"))
+    assert pending.status_code == 200
+    assert any(row["id"] == case["id"] for row in pending.json())
+
+    unapproved_send = client.post(
+        f"/hr/cases/{case['id']}/offer/send",
+        headers=headers_for("hr_operations"),
+        params={"recipient": "candidate@example.test"},
+    )
+    assert unapproved_send.status_code == 409
+    approved = client.post(
+        f"/hr/cases/{case['id']}/offer/approve",
+        headers=headers_for("hiring_manager"),
+        json={"decision": "approve", "note": "Terms checked."},
+    )
+    assert approved.status_code == 200, approved.text
+    offer_sent = client.post(
+        f"/hr/cases/{case['id']}/offer/send",
+        headers=headers_for("hr_operations"),
+        params={"recipient": "candidate@example.test"},
+    )
+    assert offer_sent.status_code == 200, offer_sent.text
+    assert offer_sent.json()["delivery_mode"] == "simulated"
+    assert offer_sent.json()["case"]["offer"]["delivery_mode"] == "simulated"
+    assert offer_sent.json()["case"]["application_status"] == "onboarding"
+
+    incomplete = client.post(
+        f"/hr/cases/{case['id']}/joining-letter/preview",
+        headers=headers_for("hr_operations"),
+    )
+    assert incomplete.status_code == 409
+    onboarding = client.put(
+        f"/hr/cases/{case['id']}/onboarding",
+        headers=headers_for("hr_operations"),
+        json={
+            "offer_response": "accepted",
+            "background_status": "pending",
+            "bank_details_received": False,
+            "joining_date": "2027-01-15",
+        },
+    )
+    assert onboarding.status_code == 200, onboarding.text
+    joining = client.post(
+        f"/hr/cases/{case['id']}/joining-letter/preview",
+        headers=headers_for("hr_operations"),
+    )
+    assert joining.status_code == 200
+    saved_joining = client.put(
+        f"/hr/cases/{case['id']}/joining-letter/draft",
+        headers=headers_for("hr_operations"),
+        json=joining.json(),
+    )
+    assert saved_joining.status_code == 200
+    approval = client.post(
+        f"/hr/cases/{case['id']}/joining-letter/approve",
+        headers=headers_for("hiring_manager"),
+        json={"decision": "approve", "note": "Joining details checked."},
+    )
+    assert approval.status_code == 200
+    joining_sent = client.post(
+        f"/hr/cases/{case['id']}/joining-letter/send",
+        headers=headers_for("hr_operations"),
+        params={"recipient": "candidate@example.test"},
+    )
+    assert joining_sent.status_code == 200
+    assert joining_sent.json()["delivery_mode"] == "simulated"
+    assert joining_sent.json()["case"]["onboarding"]["joining_delivery_mode"] == "simulated"
+
+    marked_joined = client.put(
+        f"/hr/cases/{case['id']}/onboarding",
+        headers=headers_for("hr_operations"),
+        json={
+            "offer_response": "accepted",
+            "background_status": "clear",
+            "bank_details_received": True,
+            "joining_date": "2027-01-15",
+            "joined": True,
+        },
+    )
+    assert marked_joined.status_code == 200
+    assert marked_joined.json()["application_status"] == "joined"
+    pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
+    candidate = next(row for row in pipeline["candidates"] if row["screening_id"] == run["id"])
+    assert candidate["application_status"] == "joined"
+    assert len(sent) == 3
+
+
+def test_hr_messages_are_simulated_without_smtp_configuration(client, headers_for):
+    job, run, case = _application(client, headers_for, "interview")
+    scheduled = client.put(
+        f"/hr/cases/{case['id']}/interview",
+        headers=headers_for("hr_operations"),
+        json={
+            "scheduled_at": "2026-12-01T10:00:00+05:30",
+            "mode": "phone",
+            "interviewer": "Hiring Panel",
+            "recipient": "candidate@example.test",
+        },
+    )
+    assert scheduled.status_code == 200
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations"))
+    assert dashboard.status_code == 200
+    assert dashboard.json()["delivery_mode"] == "simulated"
+    assert dashboard.json()["counts"]["pending_interviews"] == 1
+    response = client.post(
+        f"/hr/cases/{case['id']}/interview/invite", headers=headers_for("hr_operations")
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["delivery_mode"] == "simulated"
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert dashboard["counts"]["pending_interviews"] == 0

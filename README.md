@@ -2,16 +2,16 @@
 
 Evidence-grounded, bias-aware, human-in-the-loop resume screening support built with RAG + LangGraph.
 
-**The AI assists the recruiter. A human makes every shortlist-for-next-round, interview, hold or reject decision.**
+**The AI assists the recruiter. A human recruiter makes every shortlist, interview, hold, reject, or selection decision.**
 
 TCS Xplore League semifinals · deadline 1 December 2026
 
 > Status: working end-to-end demo. Job creation → hiring-manager criteria approval → PDF upload →
 > parsing → chunking → wider evidence retrieval → deduplicated top-3 selection → Gemini assessment →
 > Responsible-AI validation → six-node LangGraph workflow with a real `interrupt()` and SQLite
-> checkpoint → human review → optional external assessment stage → final human decision → report →
-> recruiter-prepared e-mail (never auto-sent) → audit
-> timeline → React UI.
+> checkpoint → human review → final human decision → report →
+> recruiter-prepared e-mail (never auto-sent) → HR interview coordination → approved offer and
+> joining letters → onboarding → audit timeline → React UI.
 
 ---
 
@@ -19,12 +19,12 @@ TCS Xplore League semifinals · deadline 1 December 2026
 
 | Area | Weight | Status |
 |---|---:|---|
-| RAG pipeline and evidence retrieval | 25% | Implemented + measured (Precision@3 and Recall@3) |
+| RAG pipeline and evidence retrieval | 25% | Implemented + measured (evidence and citation checks) |
 | LangGraph workflow | 20% | Implemented + tested (real interrupt, checkpoint) |
 | Core functional workflow | 15% | Implemented + tested |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 90 passed, 1 deselected |
+| Testing and error handling | 10% | 100 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -56,7 +56,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 90 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 101 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -76,18 +76,36 @@ Demo users (no password — **prototype authentication only**, not production):
 
 | Email | Role | Can |
 |---|---|---|
-| recruiter@fairhire.demo | recruiter | create jobs, upload resumes, start screening, record assessment steps and final decisions |
+| recruiter@fairhire.demo | recruiter | create jobs, upload resumes, start screening, record final candidate decisions |
 | manager@fairhire.demo | hiring_manager | approve criteria and see every job pipeline |
-| compliance@fairhire.demo | compliance | review fairness, evidence quality, screenings needing attention and governance notes |
-| admin@fairhire.demo | system_admin | assign multiple roles, inspect composed access, view/export/clear the full audit history |
+| hr@fairhire.demo | hr_operations | coordinate interviews, verify documents, prepare approved letters, track onboarding, and review screening incidents and governance tasks |
+| admin@fairhire.demo | system_admin | manage per-user read/write/delete permissions, view/export/clear the full audit history |
 
 Only the system administrator can browse the full audit history. Other roles can export a CSV of
 their own actions from the Dashboard.
 
-Backend-issued HMAC bearer tokens; every protected endpoint re-validates assigned roles and resource
-permissions from the database. Multiple roles combine their server-defined read/write/delete access.
-HTTP 401 = invalid/missing token, HTTP 403 = insufficient permission. Changing the role in the
-frontend cannot escalate access; a role update requires a new sign-in.
+Backend-issued HMAC bearer tokens; every protected endpoint checks resource permissions and
+workflow capabilities from the database. Admin-managed read/write/delete permissions are per user.
+HTTP 401 = invalid/missing token, HTTP 403 = insufficient permission. Role-specific workflow actions
+are enforced server-side; resource permission changes take effect immediately.
+
+### HR Operations
+
+Recruiter uploads associated with an approved job create an `Applied` application immediately. When
+screening starts, that same application advances to `Screening`; recruiter decisions synchronize its
+status and decision type into the HR dashboard. Interview decisions remain visible in HR coordination
+until an invitation is simulated as sent. Only recruiters can make final candidate decisions. HR
+coordinates interviews and post-selection processing, and a hiring manager must approve offer and
+joining letters before HR can mark them sent.
+
+HR email actions run in simulated mode: interview invitations, document requests, offers, and joining
+letters update workflow status and audit history, but no email is delivered and no SMTP configuration
+is used. A hiring manager must still approve offer and joining-letter drafts before HR can mark them
+simulated as sent. After the candidate accepts an offer and HR records a joining date, HR can prepare
+the joining letter; background and bank-check status remains visible but does not block this demo flow.
+FairHire tracks document types, requests, verification status, and rejection reasons,
+but does not upload or store PAN, Aadhaar, bank, or other sensitive document contents; candidates must
+use the organization's secure submission channel.
 
 Synthetic resumes only: `sample_data/resumes/*.pdf` (8 files). Never commit `.env`,
 `.venv`, `data/`, `node_modules/` or uploaded resumes.
@@ -96,19 +114,24 @@ Synthetic resumes only: `sample_data/resumes/*.pdf` (8 files). Never commit `.en
 
 ## Mandatory workflow (BRD)
 
-Resume upload → PDF processing → chunking → embeddings → wider per-criterion retrieval →
+Approved-job resume upload → HR application status `Applied` → PDF processing → chunking → embeddings → wider per-criterion retrieval →
 deduplication and diverse top-3 selection → Gemini assessment → Responsible-AI validation →
-LangGraph human-review `interrupt()` → optional externally-given assessment stage → authorized human
-decision → final report → audit timeline.
+LangGraph human-review `interrupt()` → authorized human
+decision → synchronized application status (`Interview`, `Selected`, and other recruiter decisions) →
+HR coordination and approved post-selection processing → final report → audit timeline.
 
 No path bypasses human review. A final report cannot exist before a recorded human decision and rationale
 (HTTP 409 otherwise). The AI never shortlists, rejects, interviews or hires. If retrieval, assessment or
 validation fails, the run still pauses for human review and the report is explicitly labelled
 `manual_review_of_failed_run`.
 
-The "Assessment given" pipeline stage only records a recruiter-entered note about an assessment
-handled outside FairHire. The application does not send a test or message. It does not replace a final
-decision or make a report available.
+### Candidate comparison
+
+Recruiters and hiring managers can select exactly two candidates from the same job pipeline. FairHire
+shows a concise Gemini summary of their saved evidence and highlights a pairwise evidence-based pick,
+then shows parsed resume sections and criterion statuses side by side with exact supporting quotes and
+source pages, strengths, projects, and evidence gaps. Candidates must have assessments from the same
+approved criteria version. The comparison pick is not a final hiring decision.
 
 ### Candidate profile links
 
@@ -123,9 +146,10 @@ are never used for retrieval, assessment, or scoring.
 ```
 backend/app/main.py                 FastAPI app + routers
 backend/app/core/config.py          settings (LLM, RAG, PII, checkpoint DB)
-backend/app/core/security.py        demo tokens + multi-role resource permissions
+backend/app/core/security.py        demo tokens + resource permission enforcement
 backend/app/database/models.py      User, Job, Criterion, Candidate, Resume, ResumeChunk,
-                                    ScreeningRun, Assessment, HumanDecision, AuditEvent
+                                    ScreeningRun, Assessment, HumanDecision, HRCase,
+                                    HRInterview, HRDocument, HRLetterTemplate, AuditEvent
 backend/app/database/connection.py  SQLAlchemy engine + demo-user seeding
 backend/app/api/auth.py             POST /auth/login, GET /auth/me, /users
 backend/app/api/jobs.py             jobs CRUD, criteria revisions, /jobs/{id}/approve
@@ -134,10 +158,12 @@ backend/app/api/resumes.py          /resumes/upload, /resumes/upload-batch,
 backend/app/api/rag.py              /rag/index/{id}, /rag/chunks/{id}, /rag/evidence
 backend/app/api/screenings.py       /screenings, /screenings/{id}/review, /report,
                                     /communication/draft + /prepare,
-                                    /screenings/{id}/assessment, /jobs/{id}/pipeline,
+                                    /jobs/{id}/pipeline,
                                     /audit-logs (+ /export + admin-only delete), /dashboard
-backend/app/api/compliance.py       /compliance/dashboard, /compliance/governance
+backend/app/api/compliance.py       /compliance/dashboard, /compliance/governance (HR governance workspace APIs)
 backend/app/api/admin.py            /admin/overview, /admin/users/{id}
+backend/app/api/hr.py               HR dashboard, interview/document workflows, letters, onboarding
+backend/app/services/mail_delivery.py simulated HR email delivery (no network transport)
 backend/app/api/labs.py             GET /evaluation, GET /fairness (read docs/*.json)
 backend/app/services/pdf_parser.py  PyMuPDF extraction, pages + sections
 backend/app/services/chunking.py    section-aware chunking with page metadata
@@ -177,7 +203,7 @@ Test files: `test_api.py`, `test_chunking.py`, `test_parser.py`, `test_policy.py
 `test_langgraph.py`, `test_job_features.py`, `test_governance.py`, `test_retrieval.py`. Fake embeddings + fake LLM keep tests fast and
 deterministic; the real embedding model is behind `-m integration`.
 
-Covered explicitly: unapproved criteria blocked, multi-role permissions (403), report-before-decision (409),
+Covered explicitly: unapproved criteria blocked, per-user permission enforcement (403), report-before-decision (409),
 prompt-injection resume flagged but not rejected, injection never bypasses human review,
 protected attributes excluded before embedding, missing evidence never a negative claim,
 re-analysis retry cap, job deletion cascade, bulk upload partial failure, four-role permissions, On Hold,
@@ -194,7 +220,6 @@ Dataset: 8 synthetic resumes × 5 criteria = 40 labelled queries (28 positive, 1
 `BAAI/bge-small-en-v1.5`, top-3. Includes contextually similar but different experience,
 alternative phrasing, a prompt-injection resume and a counterfactual pair.
 
-- Recall@3: 28/28 (100%)
 - Precision@3: 80/84 (95%)
 - Evidence support rate: 28/28
 - Citation accuracy: 28/28
@@ -238,18 +263,22 @@ RAG, validation, demo script and likely judge questions), see `docs/PROJECT_GUID
 
 1. Log in as recruiter → create a job with 3–5 criteria (policy warnings shown).
 2. Log in as hiring manager → approve criteria.
-3. Log in as recruiter → upload several synthetic resumes (`sample_data/resumes/*.pdf`).
-4. Open the job dashboard → start screening for individual candidates.
-5. Watch RAG: top-3 chunks per criterion in the Evidence Explorer (chunk id, similarity, page).
-6. Gemini assessment → Responsible-AI validation → LangGraph pauses at `human_review`.
-7. Log in as recruiter → accept/override with a mandatory rationale → final report; open the Resume PDF tab.
-8. Prepare the post-decision e-mail, confirm it, and show that the audit log records “prepared, not sent”.
-9. Candidate B (gaps): `Not Evidenced` shown honestly, never a negative claim.
-10. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
-11. Optionally record an externally-given assessment; verify it is an intermediate stage, not a decision.
-12. Log in as HR compliance → fairness, evidence quality, incidents and governance; log in as administrator
-    → assign multiple roles, inspect effective access and view/export or clear audit history. Other roles can export only their own activity from the Dashboard.
-13. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
+3. Log in as recruiter → upload several synthetic resumes (`sample_data/resumes/*.pdf`); each approved-job upload appears in HR as `Applied`.
+4. Start screening from Candidate Intake or the job dashboard; the same HR application advances to `Screening`.
+5. Select two candidates in the job pipeline and compare their saved criteria statuses, exact quotes,
+   page references, parsed resume sections, projects, strengths, and evidence gaps.
+6. Watch RAG: top-3 chunks per criterion in the Evidence Explorer (chunk id, similarity, page).
+7. Gemini assessment → Responsible-AI validation → LangGraph pauses at `human_review`.
+8. Log in as recruiter → accept/override with a mandatory rationale → final report; open the Resume PDF tab.
+9. Prepare the post-decision e-mail, confirm it, and show that the audit log records “prepared, not sent”.
+10. Candidate B (gaps): `Not Evidenced` shown honestly, never a negative claim.
+11. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
+12. Log in as HR Operations → schedule interviews, review selected candidates, track document statuses,
+    prepare letters for manager approval, update onboarding, and review governance incidents in the
+    same workspace. Log in as administrator
+    → edit each user's resource permissions and view/export or clear audit history. Other roles can export only their own activity from the Dashboard.
+13. In HR Operations, simulate interview invitations, document requests, approved offers, and joining letters; the UI records timestamps and clearly states that no email is delivered.
+14. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
 
 Fake LLM output is never represented as live Gemini output.
 
@@ -277,3 +306,5 @@ Fake LLM output is never represented as live Gemini output.
 - Fairness checking is a limited counterfactual pair, not a statistical benchmark.
 - No OCR/DOCX, no cloud deployment (out of MVP scope). Bulk upload is supported, but each candidate is
   still screened and decided individually.
+- HR email delivery is simulated only; no SMTP transport is configured. Sensitive document contents
+  are deliberately not stored in FairHire; only request and verification metadata is tracked.

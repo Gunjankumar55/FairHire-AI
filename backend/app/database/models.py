@@ -1,13 +1,8 @@
-"""SQLAlchemy tables for the FairHire AI prototype.
+"""SQLAlchemy tables for FairHire's recruitment and HR operations workflows."""
+from datetime import date, datetime, timezone
 
-Kept deliberately small: User, Job (with versioned + approved criteria), Candidate, Resume,
-ResumeChunk, ScreeningRun, Assessment, HumanDecision and AuditEvent. A screening run stores the
-exact criteria version, model/embedding configuration and evidence it used so a report can always
-be explained after the fact.
-"""
-from datetime import datetime, timezone
-
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text,
+                        UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
@@ -18,15 +13,16 @@ def utcnow() -> datetime:
 
 
 class User(Base):
-    """Demo identity. Roles are the only permission source - the frontend cannot grant them."""
+    """Demo identity with role-backed defaults and optional administrator-set permissions."""
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    role: Mapped[str] = mapped_column(String(30))  # recruiter | hiring_manager | compliance | system_admin
+    role: Mapped[str] = mapped_column(String(30))  # Internal workflow capability.
     roles: Mapped[list] = mapped_column(JSON, default=list)
+    permissions: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -132,7 +128,6 @@ class ScreeningRun(Base):
     criteria_version: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(24), default="created", index=True)
     pipeline_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    pipeline_stage_note: Mapped[str] = mapped_column(Text, default="")
     graph_thread_id: Mapped[str] = mapped_column(String(80), unique=True)
 
     embedding_model: Mapped[str] = mapped_column(String(120), default="")
@@ -168,6 +163,9 @@ class ScreeningRun(Base):
         back_populates="screening_run", cascade="all, delete-orphan", order_by="Assessment.id"
     )
     decision: Mapped["HumanDecision | None"] = relationship(
+        back_populates="screening_run", cascade="all, delete-orphan", uselist=False
+    )
+    hr_case: Mapped["HRCase | None"] = relationship(
         back_populates="screening_run", cascade="all, delete-orphan", uselist=False
     )
 
@@ -215,6 +213,108 @@ class HumanDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     screening_run: Mapped[ScreeningRun] = relationship(back_populates="decision")
+
+
+class HRCase(Base):
+    """HR coordination state for one job application; recruiter decisions remain authoritative."""
+
+    __tablename__ = "hr_cases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    screening_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("screening_runs.id"), unique=True, index=True, nullable=True
+    )
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id"), index=True)
+    application_status: Mapped[str] = mapped_column(String(30), default="applied", index=True)
+
+    offer_status: Mapped[str] = mapped_column(String(30), default="not_started")
+    offer_subject: Mapped[str] = mapped_column(String(200), default="")
+    offer_body: Mapped[str] = mapped_column(Text, default="")
+    offer_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    offer_compensation: Mapped[str] = mapped_column(String(200), default="")
+    offer_location: Mapped[str] = mapped_column(String(200), default="")
+    offer_employment_type: Mapped[str] = mapped_column(String(100), default="")
+    offer_created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    offer_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    offer_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    offer_approval_note: Mapped[str] = mapped_column(Text, default="")
+    offer_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    offer_response: Mapped[str] = mapped_column(String(20), default="pending")
+
+    background_status: Mapped[str] = mapped_column(String(20), default="not_started")
+    bank_details_received: Mapped[bool] = mapped_column(Boolean, default=False)
+    joining_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    joining_subject: Mapped[str] = mapped_column(String(200), default="")
+    joining_body: Mapped[str] = mapped_column(Text, default="")
+    joining_letter_status: Mapped[str] = mapped_column(String(30), default="not_started")
+    joining_created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    joining_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    joining_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    joining_approval_note: Mapped[str] = mapped_column(Text, default="")
+    joining_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    screening_run: Mapped[ScreeningRun | None] = relationship(back_populates="hr_case")
+    interview: Mapped["HRInterview | None"] = relationship(
+        back_populates="hr_case", cascade="all, delete-orphan", uselist=False
+    )
+    documents: Mapped[list["HRDocument"]] = relationship(
+        back_populates="hr_case", cascade="all, delete-orphan", order_by="HRDocument.id"
+    )
+
+
+class HRInterview(Base):
+    __tablename__ = "hr_interviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), unique=True)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    mode: Mapped[str] = mapped_column(String(20))
+    interviewer: Mapped[str] = mapped_column(String(160))
+    recipient: Mapped[str] = mapped_column(String(200))
+    invitation_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    hr_case: Mapped[HRCase] = relationship(back_populates="interview")
+
+
+class HRDocument(Base):
+    __tablename__ = "hr_documents"
+    __table_args__ = (UniqueConstraint("hr_case_id", "document_type"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), index=True)
+    document_type: Mapped[str] = mapped_column(String(40))
+    label: Mapped[str] = mapped_column(String(120))
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    rejection_reason: Mapped[str] = mapped_column(Text, default="")
+    request_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    hr_case: Mapped[HRCase] = relationship(back_populates="documents")
+
+
+class HRLetterTemplate(Base):
+    __tablename__ = "hr_letter_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20), unique=True)
+    subject_template: Mapped[str] = mapped_column(String(200))
+    body_template: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
 
 
 class AuditEvent(Base):

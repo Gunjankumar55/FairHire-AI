@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { api } from "../api.js";
 
 const METRIC_HELP = {
-  recall_at_3: ["Recall@3", "Share of labelled criteria whose expected resume section appeared in the top-3 retrieved chunks."],
   evidence_support_rate: ["Evidence support rate", "Share of supporting quotes that actually appear in the cited chunk."],
   citation_accuracy: ["Citation accuracy", "Share of cited chunk ids that are real chunks retrieved for that criterion."],
   missing_evidence_accuracy: ["Missing-evidence accuracy", "Share of no-evidence criteria correctly marked Not Evidenced instead of invented."],
@@ -62,7 +61,6 @@ export default function EvaluationLab() {
           {data && data.status === "available" && (
             <>
               <div className="stat-grid">
-                <div className="stat-card"><div className="stat-value">{data.metrics?.recall_at_3 ?? "—"}</div><div className="stat-label">Recall@3</div></div>
                 <div className="stat-card"><div className="stat-value">{data.metrics?.evidence_support_rate ?? "—"}</div><div className="stat-label">Evidence support</div></div>
                 <div className="stat-card"><div className="stat-value">{data.metrics?.citation_accuracy ?? "—"}</div><div className="stat-label">Citation accuracy</div></div>
                 <div className="stat-card"><div className="stat-value">{data.metrics?.missing_evidence_accuracy ?? "—"}</div><div className="stat-label">Missing evidence</div></div>

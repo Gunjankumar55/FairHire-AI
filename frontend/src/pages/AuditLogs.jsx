@@ -6,7 +6,7 @@ import { formatIST } from "../utils/formatDate.js";
 const ROLE_LABEL = {
   recruiter: "Recruiter",
   hiring_manager: "Hiring manager",
-  compliance: "HR compliance",
+  hr_operations: "HR Operations",
   system_admin: "System administrator",
   system: "System",
 };

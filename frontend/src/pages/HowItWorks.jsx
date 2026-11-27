@@ -266,7 +266,7 @@ export default function HowItWorks() {
           </ul>
           <div>
             <div className="callout-note">
-              <strong>Role gates:</strong> Hiring managers approve criteria; recruiters review evidence and decide; HR Compliance checks fairness and incidents; system admins manage roles and access.
+              <strong>Role gates:</strong> Hiring managers approve criteria; recruiters review evidence and decide; HR Operations reviews incidents and governance; system admins manage roles and access.
             </div>
             <div className="callout-note" style={{ marginTop: 12 }}>
               <strong>Audit trail:</strong> Each key event records its actor, action, and visibility.

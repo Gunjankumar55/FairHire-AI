@@ -206,7 +206,7 @@ def test_full_audit_view_is_admin_only_and_other_roles_can_export_their_activity
         json={"action": "override", "final_decision": "shortlist", "rationale": "Evidence checked."},
     )
 
-    for role in ("recruiter", "hiring_manager", "compliance"):
+    for role in ("recruiter", "hiring_manager", "hr_operations"):
         assert client.get("/audit-logs", headers=headers_for(role)).status_code == 403
 
     admin_rows = client.get("/audit-logs", headers=headers_for("system_admin"))

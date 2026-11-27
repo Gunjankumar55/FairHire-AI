@@ -1,4 +1,4 @@
-"""HR Compliance / Responsible AI dashboards.
+"""HR governance and incident review API.
 
 Everything here is computed from stored records or from the real evaluation files in docs/.
 Nothing is hard-coded as a result.
@@ -12,21 +12,20 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import PROJECT_ROOT, settings
-from app.core.security import get_current_user
+from app.core.security import require_roles
 from app.database.connection import get_db
 from app.database.models import Candidate, HumanDecision, Job, Resume, ScreeningRun, User
 from app.responsible_ai.criteria_policy import PROHIBITED_PATTERNS
 
-router = APIRouter(tags=["compliance"])
+router = APIRouter(tags=["governance"])
 
 GOVERNANCE = [
-    "A person makes every shortlist, interview, hold or reject decision.",
+    "A recruiter makes every shortlist, interview, hold, reject or selection decision.",
     "A final report is created only after the reviewer records a reason.",
     "Personal traits that are unrelated to the job are excluded from screening.",
     "Personal contact details are hidden before AI review; only summary counts are kept.",
     "Instructions embedded in a resume are treated as untrusted text, not followed.",
     "Assessment statements must be supported by a quote from the resume.",
-    "Quality checks use repeatable sample data and are not entered by hand.",
     "This demo uses test sign-in; use synthetic or otherwise approved resume data.",
 ]
 
@@ -63,7 +62,7 @@ def _read_docs(name: str) -> dict | None:
 
 
 @router.get("/compliance/dashboard")
-def compliance_dashboard(user: User = Depends(get_current_user),
+def compliance_dashboard(user: User = Depends(require_roles("hr_operations")),
                          db: Session = Depends(get_db)):
     runs = db.query(ScreeningRun).all()
     decisions = db.query(HumanDecision).all()
@@ -74,7 +73,7 @@ def compliance_dashboard(user: User = Depends(get_current_user),
     override_count = sum(1 for d in decisions if d.action == "override")
     incidents = []
     # Routine "missing evidence" / "partial evidence" notes are expected review information, not
-    # incidents. Only errors and material warnings belong on the compliance attention list.
+    # incidents. Only errors and material warnings belong on the HR review list.
     routine_flags = {"missing_evidence", "partial_evidence", "low_confidence"}
     for run in runs:
         all_flags = (run.validation or {}).get("flags") or []
@@ -136,7 +135,6 @@ def compliance_dashboard(user: User = Depends(get_current_user),
         },
         "evaluation": {
             "status": "available" if evaluation else "not_run",
-            "recall_at_3": ((evaluation or {}).get("metrics") or {}).get("recall_at_3"),
             "precision_at_3": ((evaluation or {}).get("metrics") or {}).get("precision_at_3"),
             "citation_accuracy": ((evaluation or {}).get("metrics") or {}).get("citation_accuracy"),
             "missing_evidence_accuracy": ((evaluation or {}).get("metrics") or {}).get(
@@ -169,5 +167,5 @@ def compliance_dashboard(user: User = Depends(get_current_user),
 
 
 @router.get("/compliance/governance")
-def governance_notes(user: User = Depends(get_current_user)):
+def governance_notes(user: User = Depends(require_roles("hr_operations"))):
     return {"notes": GOVERNANCE, "policy_version": "responsible-ai-v1"}

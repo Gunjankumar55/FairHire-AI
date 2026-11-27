@@ -60,7 +60,6 @@ export default function ScreeningDetail({ user }) {
     reason: DECISION_REASONS[0],
     notes: "",
   });
-  const [assessmentNotes, setAssessmentNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfError, setPdfError] = useState("");
@@ -100,20 +99,6 @@ export default function ScreeningDetail({ user }) {
       setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "Human decision recorded and final report generated.");
       setReview((r) => ({ ...r, notes: "" }));
       setTab(action === "request_reanalysis" ? "assessment" : "report");
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-
-  const recordAssessment = async () => {
-    setError(""); setNotice(""); setBusy(true);
-    try {
-      const updated = await api(`/screenings/${id}/assessment`, {
-        method: "POST",
-        body: { notes: assessmentNotes },
-      });
-      setRun(updated);
-      setAssessmentNotes("");
-      setNotice("Assessment step recorded. FairHire did not send a test or message.");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -234,9 +219,9 @@ export default function ScreeningDetail({ user }) {
             <div className="candidate-meta">
               <span>Reference {candidateReference(run.candidate_reference)}</span>
               <span>•</span>
-              <span>{run.resume_filename}</span>
-              <span>•</span>
               <span>{run.page_count} page{run.page_count === 1 ? "" : "s"}</span>
+              <span>•</span>
+              <span>Application <StatusBadge value={run.application_status} /></span>
             </div>
             <div style={{ marginTop: 10 }}><ProfileLinks links={run.links} /></div>
             {canRecruit(user) && (
@@ -638,31 +623,6 @@ export default function ScreeningDetail({ user }) {
             <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
           </div>
 
-          {run.stage === "assessment" && (
-            <div className="callout-note">
-              <strong>Assessment given.</strong> {run.pipeline_stage_note} FairHire does not send an assessment or message.
-            </div>
-          )}
-          {canRecruit(user) && run.status === "awaiting_review" && run.stage !== "assessment" && !run.human_decision && (
-            <div className="decision-box">
-              <h3>Give assessment</h3>
-              <p className="muted small">
-                Record an assessment given through your existing process. This action only updates the pipeline; it does not send a test.
-              </p>
-              <label>Assessment details
-                <textarea
-                  rows={2}
-                  value={assessmentNotes}
-                  onChange={(e) => setAssessmentNotes(e.target.value)}
-                  placeholder="For example: coding assessment given on 12 June; due date 16 June."
-                />
-              </label>
-              <button className="btn" disabled={busy || !assessmentNotes.trim()} onClick={recordAssessment}>
-                {busy ? "Recording…" : "Mark assessment given"}
-              </button>
-            </div>
-          )}
-
           {run.human_decision ? (
             <div className="decision-box">
               <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
@@ -690,6 +650,7 @@ export default function ScreeningDetail({ user }) {
                   <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                     <option value="shortlist">Shortlist for next round</option>
                     <option value="interview">Interview</option>
+                    <option value="selected">Selected</option>
                     <option value="hold">On hold</option>
                     <option value="reject">Reject</option>
                   </select>

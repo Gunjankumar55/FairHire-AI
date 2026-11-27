@@ -28,7 +28,12 @@ def _read(name: str) -> dict:
 
 @router.get("/evaluation")
 def evaluation(user: User = Depends(get_current_user)):
-    return _read("evaluation_results.json")
+    data = _read("evaluation_results.json")
+    if data.get("status") == "available":
+        data = {**data, "metrics": dict(data.get("metrics") or {})}
+        data["metrics"].pop("recall_at_3", None)
+        data["method"] = "Measured on labelled synthetic criteria and their supporting resume sections."
+    return data
 
 
 @router.get("/fairness")

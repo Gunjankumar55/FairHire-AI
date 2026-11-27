@@ -32,7 +32,7 @@
       "type": "string"
     },
     {
-      "key": "compliance_token",
+      "key": "hr_token",
       "value": "",
       "type": "string"
     },
@@ -162,7 +162,7 @@
       ]
     },
     {
-      "name": "3. Login as HR compliance",
+      "name": "3. Login as HR Operations",
       "request": {
         "method": "POST",
         "url": "{{base_url}}/auth/login",
@@ -174,7 +174,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\"email\": \"compliance@fairhire.demo\"}",
+          "raw": "{\"email\": \"hr@fairhire.demo\"}",
           "options": {
             "raw": {
               "language": "json"
@@ -187,7 +187,7 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.environment.set('compliance_token', pm.response.json().token);",
+              "pm.environment.set('hr_token', pm.response.json().token);",
               "pm.test('status is 200', function () { pm.response.to.have.status(200); });"
             ]
           }
@@ -584,42 +584,6 @@
       ]
     },
     {
-      "name": "13a. Record assessment given outside FairHire (recruiter)",
-      "request": {
-        "method": "POST",
-        "url": "{{base_url}}/screenings/{{screening_id}}/assessment",
-        "header": [
-          {
-            "key": "Authorization",
-            "value": "Bearer {{token}}"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\"notes\": \"Coding assessment given externally; due Friday.\"}",
-          "options": {
-            "raw": {
-              "language": "json"
-            }
-          }
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test('assessment stage is intermediate', function () { pm.response.to.have.status(200); pm.expect(pm.response.json().stage).to.eql('assessment'); pm.expect(pm.response.json().human_decision).to.eql(null); });"
-            ]
-          }
-        }
-      ]
-    },
-    {
       "name": "14. Authorized human review (recruiter)",
       "request": {
         "method": "POST",
@@ -868,14 +832,14 @@
       ]
     },
     {
-      "name": "22. Compliance dashboard (HR compliance)",
+      "name": "22. Governance dashboard (HR Operations)",
       "request": {
         "method": "GET",
         "url": "{{base_url}}/compliance/dashboard",
         "header": [
           {
             "key": "Authorization",
-            "value": "Bearer {{compliance_token}}"
+            "value": "Bearer {{hr_token}}"
           }
         ]
       },
@@ -916,14 +880,14 @@
       ]
     },
     {
-      "name": "24. Audit CSV export (own activity for HR compliance)",
+      "name": "24. Audit CSV export (own activity for HR Operations)",
       "request": {
         "method": "GET",
         "url": "{{base_url}}/audit-logs/export?outcome=success",
         "header": [
           {
             "key": "Authorization",
-            "value": "Bearer {{compliance_token}}"
+            "value": "Bearer {{hr_token}}"
           }
         ]
       },

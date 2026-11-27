@@ -23,7 +23,6 @@ export default function Dashboard({ user }) {
 
   const awaiting = screenings.filter((s) => s.stage === "awaiting_review");
   const attention = screenings.filter((s) => s.stage === "manual_review");
-  const assessmentGiven = screenings.filter((s) => s.stage === "assessment");
   const byJob = (jobId) => screenings.filter((s) => s.job_id === jobId);
   const recent = screenings.slice(0, 6);
   const firstName = (user?.name || "there").split(" ")[0];
@@ -94,14 +93,6 @@ export default function Dashboard({ user }) {
           <strong>{attention.length} screening run{attention.length === 1 ? "" : "s"} need attention.</strong>{" "}
           A workflow stage did not complete; the recruiter must inspect the failure and record an
           accountable manual decision. <Link to="/screening">Open screening runs →</Link>
-        </div>
-      )}
-
-      {!!assessmentGiven.length && (
-        <div className="alert info">
-          <strong>{assessmentGiven.length} candidate{assessmentGiven.length === 1 ? "" : "s"} have an assessment recorded.</strong>{" "}
-          The assessment stage is not a final decision. Review the evidence and record the next human decision.
-          {" "}<Link to="/screening">View screening runs →</Link>
         </div>
       )}
 
@@ -182,18 +173,20 @@ export default function Dashboard({ user }) {
         )}
       </section>
 
-      <section className="panel callout">
-        <h2>How a decision is made</h2>
-        <div className="flow">
-          <span>Resume intake</span><i>→</i><span>Chunk + embed</span><i>→</i><span>Top-3 retrieval</span>
-          <i>→</i><span>Grounded assessment</span><i>→</i><span>Responsible-AI checks</span>
-          <i>→</i><span className="flow-accent">Human review pause</span><i>→</i><span>Report + audit trail</span>
-        </div>
-        <p className="muted small mb-0">
-          A report cannot exist until a person records a decision and a rationale. Missing evidence is
-          shown as “Not Evidenced”, never as a negative claim about the candidate.
-        </p>
-      </section>
+      {isAdmin && (
+        <section className="panel callout">
+          <h2>How a decision is made</h2>
+          <div className="flow">
+            <span>Resume intake</span><i>→</i><span>Chunk + embed</span><i>→</i><span>Top-3 retrieval</span>
+            <i>→</i><span>Grounded assessment</span><i>→</i><span>Responsible-AI checks</span>
+            <i>→</i><span className="flow-accent">Human review pause</span><i>→</i><span>Report + audit trail</span>
+          </div>
+          <p className="muted small mb-0">
+            A report cannot exist until a person records a decision and a rationale. Missing evidence is
+            shown as “Not Evidenced”, never as a negative claim.
+          </p>
+        </section>
+      )}
     </div>
   );
 }

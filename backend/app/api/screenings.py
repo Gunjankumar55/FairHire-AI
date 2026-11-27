@@ -6,6 +6,7 @@ The LangGraph interrupt is real: `POST /screenings` runs until the human_review 
 import csv
 import io
 import json
+import logging
 import re
 import uuid
 from collections import Counter
@@ -22,40 +23,41 @@ from app.core.config import settings
 from app.core.security import get_current_user, has_role, require_roles, user_roles
 from app.database.connection import get_db
 from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HumanDecision, Job,
-                                 Resume, ScreeningRun, User)
+                                 HRCase, HRDocument, Resume, ScreeningRun, User)
 from app.graph.workflow import build_workflow
+from app.responsible_ai.pii import mask_pii
 from app.services import audit
+from app.services.assessment import LLMError, get_llm_client, pairwise_evidence_pick
 from app.services.communication import draft_candidate_email, extract_email
 from app.services.links import extract_links
 
 router = APIRouter(tags=["screenings"])
+logger = logging.getLogger(__name__)
 
-DECISIONS = {"shortlist", "reject", "interview", "hold"}
+DECISIONS = {"shortlist", "reject", "interview", "hold", "selected"}
 
 STAGES = [
     ("screening", "Screening"),
     ("awaiting_review", "Awaiting review"),
     ("manual_review", "Needs attention"),
-    ("assessment", "Assessment given"),
     ("shortlist", "Shortlist for next round"),
     ("interview", "Interview"),
+    ("selected", "Selected"),
     ("hold", "On hold"),
     ("reject", "Rejected"),
 ]
 STAGE_LABELS = dict(STAGES)
-ALL_ROLES = ["recruiter", "hiring_manager", "compliance", "system_admin"]
+ALL_ROLES = ["recruiter", "hiring_manager", "hr_operations", "system_admin"]
 
 
 def _stage(run: ScreeningRun) -> str:
     if run.decision:
         return run.decision.final_decision if run.decision.final_decision in (
-            "shortlist", "interview", "hold", "reject") else "awaiting_review"
+            "shortlist", "interview", "selected", "hold", "reject") else "awaiting_review"
     if run.status in ("created", "processing"):
         return "screening"
     if run.status in ("manual_review", "failed"):
         return "manual_review"
-    if run.pipeline_stage == "assessment":
-        return "assessment"
     if run.status == "awaiting_review":
         return "awaiting_review"
     return "awaiting_review"
@@ -65,7 +67,7 @@ def _audit_visible_to(action: str) -> list[str]:
     """Role-scoped audit visibility.
 
     Final-decision events are visible to the people accountable for them: the recruiter who
-    records the decision, HR Compliance and the System Administrator. Operational events
+    records the decision, HR Operations and the System Administrator. Operational events
     (job creation, approvals, uploads, workflow runs) remain visible to every role.
     """
     if action.startswith(("admin.", "audit.")):
@@ -73,7 +75,7 @@ def _audit_visible_to(action: str) -> list[str]:
     if action.startswith(("screening.human_decision", "screening.accept", "screening.override",
                           "screening.hold", "screening.review", "screening.reanalysis",
                           "screening.communication")):
-        return ["recruiter", "compliance", "system_admin"]
+        return ["recruiter", "hr_operations", "system_admin"]
     return ALL_ROLES
 
 
@@ -86,10 +88,6 @@ class ReviewIn(BaseModel):
     action: str = Field(pattern="^(accept|override|request_reanalysis)$")
     final_decision: str | None = None
     rationale: str = Field(min_length=1, max_length=4000)
-
-class AssessmentGivenIn(BaseModel):
-    notes: str = Field(min_length=1, max_length=2000)
-
 
 def _err(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
@@ -249,7 +247,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
         "id": run.id,
         "status": run.status,
         "pipeline_stage": run.pipeline_stage,
-        "pipeline_stage_note": run.pipeline_stage_note,
+        "application_status": run.hr_case.application_status if run.hr_case else "screening",
         "stage": _stage(run),
         "stage_label": STAGE_LABELS.get(_stage(run), run.status),
         "job": {
@@ -339,6 +337,20 @@ def start_screening(
     db.add(run)
     db.commit()
     db.refresh(run)
+    hr_case = (db.query(HRCase)
+               .filter(
+                   HRCase.job_id == job.id,
+                   HRCase.resume_id == resume.id,
+                   HRCase.screening_run_id.is_(None),
+               )
+               .order_by(HRCase.id)
+               .first())
+    if hr_case is None:
+        hr_case = HRCase(job_id=job.id, resume_id=resume.id, application_status="applied")
+        db.add(hr_case)
+    hr_case.screening_run_id = run.id
+    db.commit()
+    db.refresh(run)
     audit.record(db, user=user, action="screening.start", entity_type="screening_run",
                  entity_id=run.id, correlation_id=run.correlation_id,
                  detail={"job_id": job.id, "resume_id": resume.id, "criteria_version": job.version})
@@ -368,6 +380,8 @@ def start_screening(
     except Exception as exc:
         run.status = "failed"
         run.errors = [{"code": "workflow_failed", "message": str(exc)}]
+        if run.hr_case:
+            run.hr_case.application_status = "screening"
         db.commit()
         raise _err(500, "workflow_failed", "The screening workflow failed. See audit logs.")
 
@@ -375,6 +389,9 @@ def start_screening(
     interrupted = bool(snapshot.next)
     state = dict(snapshot.values) if snapshot.values else result
     _sync(db, run, state, interrupted)
+    if run.hr_case:
+        run.hr_case.application_status = "screening"
+        db.commit()
     return _run_detail(run, db)
 
 
@@ -402,6 +419,7 @@ def list_screenings(user: User = Depends(get_current_user), db: Session = Depend
             "evidence_coverage": run.evidence_coverage,
             "validation_flags": len((run.validation or {}).get("flags", [])),
             "decision": run.decision.final_decision if run.decision else None,
+            "application_status": run.hr_case.application_status if run.hr_case else "screening",
             "reanalysis_count": run.reanalysis_count,
             "created_at": run.created_at.isoformat() if run.created_at else None,
         })
@@ -468,6 +486,29 @@ def review_screening(
             original_recommendation=recommendation, rationale=rationale,
         ))
         run.pipeline_stage = payload.final_decision
+        if run.hr_case:
+            status_by_decision = {
+                "shortlist": "shortlisted",
+                "interview": "interview",
+                "selected": "selected",
+                "hold": "on_hold",
+                "reject": "rejected",
+            }
+            run.hr_case.application_status = status_by_decision[payload.final_decision]
+            if payload.final_decision == "selected":
+                existing_documents = {
+                    document.document_type for document in run.hr_case.documents
+                }
+                for document_type, label in (
+                    ("pan", "PAN"),
+                    ("aadhaar", "Aadhaar"),
+                    ("education", "Educational certificates"),
+                    ("experience", "Experience letters"),
+                ):
+                    if document_type not in existing_documents:
+                        run.hr_case.documents.append(HRDocument(
+                            document_type=document_type, label=label, status="pending"
+                        ))
     audit.record(db, user=user, action=f"screening.{payload.action}", entity_type="screening_run",
                  entity_id=run.id, correlation_id=run.correlation_id,
                  detail={"final_decision": payload.final_decision,
@@ -477,39 +518,6 @@ def review_screening(
     interrupted = bool(snapshot.next)
     state = dict(snapshot.values) if snapshot.values else {}
     _sync(db, run, state, interrupted)
-    db.refresh(run)
-    return _run_detail(run, db)
-
-
-@router.post("/screenings/{screening_id}/assessment")
-def record_assessment_given(
-    screening_id: int,
-    payload: AssessmentGivenIn,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
-    db: Session = Depends(get_db),
-):
-    """Record an assessment step completed outside FairHire; this does not send a test."""
-    run = db.get(ScreeningRun, screening_id)
-    if not run:
-        raise _err(404, "screening_not_found", "Screening run not found.")
-    if run.status != "awaiting_review" or not run.assessments:
-        raise _err(409, "assessment_stage_unavailable",
-                   "A completed evidence review is required before recording an assessment.")
-    if run.pipeline_stage == "assessment":
-        raise _err(409, "assessment_already_recorded",
-                   "An assessment has already been recorded for this screening.")
-    notes = payload.notes.strip()
-    if not notes:
-        raise _err(422, "assessment_details_required",
-                   "Describe the assessment that was given.")
-    run.pipeline_stage = "assessment"
-    run.pipeline_stage_note = notes
-    audit.record(
-        db, user=user, action="screening.assessment_given", entity_type="screening_run",
-        entity_id=run.id, correlation_id=run.correlation_id,
-        detail={"notes": notes},
-    )
-    db.commit()
     db.refresh(run)
     return _run_detail(run, db)
 
@@ -636,6 +644,7 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
         stage = _stage(run)
         candidates.append({
             "screening_id": run.id,
+            "criteria_version": run.criteria_version,
             "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
             "candidate_label": candidate.display_name if candidate else None,
             "resume_filename": resume.original_filename if resume else None,
@@ -648,12 +657,13 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "validation_flags": len((run.validation or {}).get("flags", [])),
             "validation_fatal": bool((run.validation or {}).get("fatal")),
             "decision": decision.final_decision if decision else None,
+            "application_status": run.hr_case.application_status if run.hr_case else "screening",
             "decision_action": decision.action if decision else None,
             "decision_rationale": decision.rationale if decision else None,
-            "pipeline_stage_note": run.pipeline_stage_note,
             "reviewer_name": reviewer.name if reviewer else None,
             "reanalysis_count": run.reanalysis_count,
             "report_available": run.report is not None,
+            "assessments_available": bool(run.assessments),
             "created_at": run.created_at.isoformat() if run.created_at else None,
         })
     counts = Counter(c["stage"] for c in candidates)
@@ -676,6 +686,193 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
         "counts": {key: counts.get(key, 0) for key, _ in STAGES},
         "total_candidates": len(candidates),
         "candidates": candidates,
+    }
+
+
+def _comparison_candidate(db: Session, run: ScreeningRun, criteria: list[dict]) -> dict:
+    detail = _run_detail(run, db)
+    resume = db.get(Resume, run.resume_id)
+    sections = {
+        "education": [],
+        "experience": [],
+        "skills": [],
+        "projects": [],
+        "additional": [],
+    }
+    section_names = {
+        "education": "education",
+        "experience": "experience",
+        "skills": "skills",
+        "projects": "projects",
+        "certifications": "additional",
+        "achievements": "additional",
+    }
+    for section in (resume.sections or []) if resume else []:
+        category = section_names.get(str(section.get("name", "")).lower())
+        text = str(section.get("text", "")).strip()
+        if category and text:
+            sections[category].append({
+                "name": section.get("name", category),
+                "text": text,
+                "pages": section.get("pages") or [],
+            })
+
+    assessments = {item["criterion_id"]: item for item in detail["assessments"]}
+    criterion_rows = []
+    strengths = []
+    evidence_gaps = []
+    for criterion in criteria:
+        assessment = assessments.get(criterion["id"])
+        row = {
+            "id": criterion["id"],
+            "name": criterion["name"],
+            "type": criterion.get("type", ""),
+            "description": criterion.get("description", ""),
+            "status": assessment["status"] if assessment else None,
+            "quote": assessment["supporting_text"] if assessment else "",
+            "page_refs": assessment["page_refs"] if assessment else [],
+            "section_refs": assessment["section_refs"] if assessment else [],
+        }
+        criterion_rows.append(row)
+        if row["status"] in ("Evidenced", "Partially Evidenced") and row["quote"]:
+            strengths.append({
+                "criterion_name": row["name"],
+                "status": row["status"],
+                "quote": row["quote"],
+                "page_refs": row["page_refs"],
+            })
+        elif row["status"] == "Not Evidenced":
+            evidence_gaps.append(row["name"])
+
+    return {
+        "screening_id": run.id,
+        "candidate_label": detail["candidate_label"] or "Candidate",
+        "candidate_reference": detail["candidate_reference"],
+        "resume_filename": detail["resume_filename"],
+        "criteria_version": run.criteria_version,
+        "criteria": criterion_rows,
+        "sections": sections,
+        "strengths": strengths,
+        "additional_strengths": sections["additional"],
+        "evidence_gaps": evidence_gaps,
+    }
+
+
+def _comparison_summary_payload(candidates: list[dict]) -> list[dict]:
+    return [
+        {
+            "candidate_reference": candidate["candidate_reference"],
+            "criteria": [
+                {
+                    "name": item["name"],
+                    "type": item["type"],
+                    "status": item["status"],
+                    "supporting_quote": mask_pii(item["quote"]).text[:500] if item["quote"] else "",
+                }
+                for item in candidate["criteria"]
+            ],
+            "resume_strengths": [
+                {
+                    "section": item["name"],
+                    "text": mask_pii(item["text"]).text[:500],
+                }
+                for item in candidate["additional_strengths"][:3]
+            ],
+            "evidence_gaps": candidate["evidence_gaps"],
+        }
+        for candidate in candidates
+    ]
+
+
+@router.get("/jobs/{job_id}/comparison")
+def compare_candidates(
+    job_id: int,
+    screening_ids: list[int] = Query(...),
+    user: User = Depends(require_roles("recruiter", "hiring_manager", allow_admin=False)),
+    db: Session = Depends(get_db),
+):
+    if len(screening_ids) != 2 or screening_ids[0] == screening_ids[1]:
+        raise _err(422, "invalid_comparison",
+                   "Choose exactly two distinct screening runs to compare.")
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+
+    runs = [db.get(ScreeningRun, screening_id) for screening_id in screening_ids]
+    if any(run is None for run in runs):
+        raise _err(404, "screening_not_found", "One or more screening runs were not found.")
+    if any(run.job_id != job.id for run in runs):
+        raise _err(422, "different_job",
+                   "Both candidates must belong to the same selected job.")
+    if any(not run.assessments for run in runs):
+        raise _err(409, "assessments_unavailable",
+                   "Both candidates need completed criterion assessments before comparison.")
+
+    criteria = [_run_criteria(run, job) for run in runs]
+    criteria_keys = [
+        [(item.get("id"), item.get("name"), item.get("type")) for item in rows]
+        for rows in criteria
+    ]
+    if runs[0].criteria_version != runs[1].criteria_version or criteria_keys[0] != criteria_keys[1]:
+        raise _err(409, "criteria_version_mismatch",
+                   "Candidates must have assessments from the same approved criteria version.")
+    if not criteria[0]:
+        raise _err(409, "criteria_unavailable",
+                   "The approved criteria used for these assessments are unavailable.")
+
+    candidates = [
+        _comparison_candidate(db, run, criteria[0])
+        for run in runs
+    ]
+    summary_payload = _comparison_summary_payload(candidates)
+    winner_reference, winner_rationale = pairwise_evidence_pick(summary_payload)
+    try:
+        llm_client = get_llm_client()
+        summary = llm_client.summarize_comparison(summary_payload)
+        expected_references = {row["candidate_reference"] for row in summary_payload}
+        summary_references = [row.candidate_reference for row in summary.candidate_summaries]
+        if len(summary_references) != len(expected_references) or set(summary_references) != expected_references:
+            raise LLMError("The comparison summary did not contain exactly the requested candidates.")
+        if summary.winner_reference is not None and summary.winner_reference not in expected_references:
+            raise LLMError("The comparison summary selected a candidate outside the requested pair.")
+        if summary.winner_reference is not None and not summary.winner_rationale.strip():
+            raise LLMError("The comparison summary did not explain its evidence-based pick.")
+        ai_summary = {
+            "status": "available",
+            "provider": llm_client.provider,
+            "model": llm_client.model,
+            "winner_reference": winner_reference,
+            "winner_rationale": winner_rationale,
+            "candidate_summaries": [
+                {
+                    "candidate_reference": row.candidate_reference,
+                    "key_points": [point.strip()[:240] for point in row.key_points[:4] if point.strip()],
+                }
+                for row in summary.candidate_summaries
+            ],
+            "shared_observations": [
+                point.strip()[:240]
+                for point in summary.shared_observations[:4]
+                if point.strip()
+            ],
+        }
+    except LLMError as exc:
+        logger.warning("Candidate comparison AI summary unavailable: %s", exc)
+        ai_summary = {
+            "status": "unavailable",
+            "message": "AI summary could not be generated. Saved comparison evidence is still available.",
+            "winner_reference": winner_reference,
+            "winner_rationale": winner_rationale,
+        }
+
+    return {
+        "job": {
+            "id": job.id,
+            "title": job.title,
+            "criteria_version": runs[0].criteria_version,
+        },
+        "candidates": candidates,
+        "ai_summary": ai_summary,
     }
 
 
@@ -726,7 +923,6 @@ _ACTION_LABELS = {
     "screening.reanalysis": "Re-analysis requested",
     "screening.communication_prepared": "Candidate e-mail prepared (not sent)",
     "screening.report_generated": "Final report generated",
-    "screening.assessment_given": "Assessment stage noted",
     "audit.logs_cleared": "Audit history cleared",
     "user.role_update": "User role updated",
 }

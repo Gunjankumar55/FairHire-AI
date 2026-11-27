@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import ProfileLinks from "../components/ProfileLinks.jsx";
 import { canRecruit } from "../utils/access.js";
 
 export default function CandidateIntake({ user }) {
@@ -10,6 +9,8 @@ export default function CandidateIntake({ user }) {
   const [jobId, setJobId] = useState("");
   const [files, setFiles] = useState([]);
   const [results, setResults] = useState(null);
+  const [pendingApplications, setPendingApplications] = useState([]);
+  const [pendingRefresh, setPendingRefresh] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,6 +32,18 @@ export default function CandidateIntake({ user }) {
   }, [wantedJob]);
 
   const selectedJob = useMemo(() => jobs.find((j) => String(j.id) === String(jobId)), [jobs, jobId]);
+
+  useEffect(() => {
+    if (!jobId) {
+      setPendingApplications([]);
+      return undefined;
+    }
+    let active = true;
+    api(`/resumes/pending-screening?job_id=${encodeURIComponent(jobId)}`)
+      .then((rows) => { if (active) setPendingApplications(rows); })
+      .catch((e) => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [jobId, pendingRefresh]);
 
   const addFiles = (list) => {
     const incomingAll = Array.from(list || []);
@@ -55,8 +68,10 @@ export default function CandidateIntake({ user }) {
     try {
       const fd = new FormData();
       files.forEach((file) => fd.append("files", file));
+      fd.append("job_id", jobId);
       const data = await api("/resumes/upload-batch", { method: "POST", form: fd });
       setResults(data);
+      setPendingRefresh((value) => value + 1);
       if (data.uploaded.length) {
         setNotice(`${data.uploaded.length} resume${data.uploaded.length === 1 ? "" : "s"} parsed and ready.`);
       }
@@ -70,29 +85,32 @@ export default function CandidateIntake({ user }) {
   };
 
   const startAll = async () => {
-    if (!results?.uploaded?.length || !jobId) return;
+    if (!pendingApplications.length || !jobId) return;
+    const screeningJobId = jobId;
+    const applications = pendingApplications;
     setError(""); setNotice(""); setBusy(true);
     const errors = [];
     let done = 0;
-    for (const resume of results.uploaded) {
-      setProgress({ done, total: results.uploaded.length, name: resume.original_filename });
+    for (const application of applications) {
+      setProgress({ done, total: applications.length, name: application.candidate_label });
       try {
         await api("/screenings", {
           method: "POST",
-          body: { job_id: Number(jobId), resume_id: resume.id },
+          body: { job_id: Number(screeningJobId), resume_id: application.resume_id },
         });
       } catch (err) {
-        errors.push(`${resume.original_filename}: ${err.message}`);
+        errors.push(`${application.original_filename}: ${err.message}`);
       }
       done += 1;
-      setProgress({ done, total: results.uploaded.length, name: resume.original_filename });
+      setProgress({ done, total: applications.length, name: application.candidate_label });
     }
     setBusy(false);
+    setPendingRefresh((value) => value + 1);
     if (errors.length) {
       setError(`Some screenings failed: ${errors.join(" · ")}`);
       setNotice("Successful runs are waiting for review.");
     } else {
-      navigate(`/jobs/${jobId}`);
+      navigate(`/jobs/${screeningJobId}`);
     }
   };
 
@@ -193,9 +211,7 @@ export default function CandidateIntake({ user }) {
                   <div key={r.id} className="upload-row">
                     <span>
                       <strong>{r.candidate_label}</strong>
-                      <span className="muted small"> · {r.original_filename} · {r.page_count} page(s)</span>
-                      <div style={{ marginTop: 6 }}><ProfileLinks links={r.links} compact /></div>
-                      {!r.links?.length && <div className="muted small" style={{ marginTop: 4 }}>Profile links will appear here if found in the resume.</div>}
+                      <span className="muted small"> · {r.page_count} page(s)</span>
                     </span>
                     <StatusBadge value={r.parse_status} />
                   </div>
@@ -208,23 +224,40 @@ export default function CandidateIntake({ user }) {
                 ))}
               </div>
 
-              {!!results.uploaded.length && (
-                <div style={{ marginTop: 14 }}>
-                  <button className="btn" disabled={busy || !jobId} onClick={startAll}>
-                    {busy ? "Running screenings…" : `Start screening for ${results.uploaded.length} candidate${results.uploaded.length === 1 ? "" : "s"}`}
-                  </button>
-                  {progress && (
-                    <>
-                      <div className="progress-line">
-                        <div style={{ width: `${Math.round((progress.done / Math.max(progress.total, 1)) * 100)}%` }} />
-                      </div>
-                      <p className="muted small" style={{ marginTop: 6 }}>
-                        {progress.done} of {progress.total} complete · {progress.name}
-                      </p>
-                    </>
-                  )}
-                </div>
-              )}
+            </div>
+          )}
+
+          {!!pendingApplications.length && (
+            <div className="result-box" style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+              <div className="row space-between">
+                <h3 className="mb-0">Applications awaiting screening</h3>
+                <span className="pill">{pendingApplications.length}</span>
+              </div>
+              <div className="upload-results">
+                {pendingApplications.map((application) => (
+                  <div className="upload-row" key={application.application_id}>
+                    <span>
+                      <strong>{application.candidate_label}</strong>
+                    </span>
+                    <StatusBadge value="applied" />
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 14 }}>
+                <button className="btn" disabled={busy || !jobId} onClick={startAll}>
+                  {busy ? "Running screenings…" : `Start screening for ${pendingApplications.length} candidate${pendingApplications.length === 1 ? "" : "s"}`}
+                </button>
+                {progress && (
+                  <>
+                    <div className="progress-line">
+                      <div style={{ width: `${Math.round((progress.done / Math.max(progress.total, 1)) * 100)}%` }} />
+                    </div>
+                    <p className="muted small" style={{ marginTop: 6 }}>
+                      {progress.done} of {progress.total} complete · {progress.name}
+                    </p>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </section>

@@ -30,11 +30,10 @@ prediction, or probability of being hired.
    protected-attribute references, unsupported negative claims, and unsupported experience claims.
    Duplicate citation IDs are errors. A model-reported contradiction is a reviewer warning; the
    system does not independently determine whether two claims conflict.
-7. **Human review and next step.** The workflow pauses for a reviewer. A recruiter may record that an
-   assessment was given outside FairHire, with notes. That stage does not send an assessment or
-   message and does not replace the final human decision.
+7. **Human review.** The workflow pauses for a recruiter to review the cited evidence and record the
+   final decision. FairHire does not create an external assessment step.
 8. **Final decision and report.** Only an authorized recruiter records **Shortlist for next round**,
-   **Interview**, **On hold**, or **Reject**, together with a rationale. The report is unavailable
+   **Interview**, **Selected**, **On hold**, or **Reject**, together with a rationale. The report is unavailable
    until that decision exists. The original AI advisory remains separate from the human decision.
 
 ## Evidence statuses
@@ -124,9 +123,7 @@ inspection. A fatal citation or safety error prevents the assessment from being 
 
 ## Pipeline stages and final decisions
 
-Pipeline stages describe work in progress: screening, awaiting review, needs attention, and assessment
-given. **Assessment given** is a recruiter-recorded external step with required notes; FairHire does
-not send or administer a test. It is not a decision and does not unlock the report.
+Pipeline stages describe work in progress: screening, awaiting review, and needs attention.
 
 The separate final decision is one of:
 
@@ -140,21 +137,21 @@ the original advisory and is visible in the report and audit record.
 
 ## Roles and resource permissions
 
-An administrator can assign multiple existing roles to a user. The server combines their permissions
-per resource; frontend role controls are presentation only. The following table describes base
-resource permissions. Business-specific route checks still apply (for example, final decisions require
-the recruiter role).
+Admins configure read/write/delete resource permissions per user. The table below describes the
+default permissions for each workflow role; an explicit user configuration replaces those defaults.
+Business-specific route checks still apply (for example, final decisions require the recruiter role).
 
-| Role | Users & settings | Jobs & criteria | Candidates & resumes | Screenings & reports | Audit logs | Compliance & governance |
-|---|---|---|---|---|---|---|
-| Recruiter | — | Read / write / delete | Read / write | Read / write | Read | — |
-| Hiring manager | — | Read / write | Read | Read | Read | Read |
-| HR Compliance | — | Read | Read | Read | Read | Read / write |
-| System administrator | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete |
+| Role | Users & settings | Jobs & criteria | Candidates & resumes | Screenings & reports | Audit logs | Governance & review | HR operations |
+|---|---|---|---|---|---|---|---|
+| Recruiter | — | Read / write / delete | Read / write | Read / write | Read | — | — |
+| Hiring manager | — | Read / write | Read | Read | Read | — | — |
+| HR Operations | — | Read | Read | Read | Read | Read / write | Read / write |
+| System administrator | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete | Read / write / delete |
 
-**HR Compliance** reviews fairness results, evidence quality, validation incidents, governance notes,
-and visible audit events. This role does not record the recruiter's final candidate decision.
-Permission changes invalidate the user's existing role token; the user must sign in again.
+**HR Operations** coordinates hiring logistics, reviews screening incidents and governance notes, and
+can export its own activity. It does not record the recruiter's final candidate decision.
+Permission changes take effect immediately. HR has read access to Jobs & criteria for dashboard context
+but does not gain criteria approval or final-decision authority.
 
 ## Audit retention
 

@@ -21,26 +21,27 @@ rejects unsupported claims, and checks every citation. A six-node LangGraph work
 `interrupt()` and stores its state in SQLite. A recruiter inspects the evidence and records the final
 decision with a rationale. Only then can a report exist. Email is prepared, never sent.
 
-**Key sentence for judges:** *“The AI assembles evidence and explains it; the human decides, and the
-system makes that boundary impossible to bypass.”*
+**Key sentence for judges:** _“The AI assembles evidence and explains it; the human decides, and the
+system makes that boundary impossible to bypass.”_
 
 ---
 
 ## 2. Problem, users and boundaries
 
 ### Problem
+
 - Manual screening is slow and inconsistent.
 - Generic LLM screening invents claims, hides its sources, and can encode bias.
 - Recruiters need speed; organisations need auditability and human accountability.
 
 ### Users and what they can do
 
-| Role | Main abilities | Cannot |
-|---|---|---|
-| Recruiter | Create/edit jobs, upload resumes, run screening, record intermediate assessment note, record the final decision, prepare email | Approve criteria, change roles, approve own criteria |
-| Hiring manager | Approve criteria, view every job pipeline | Record candidate decisions |
-| HR compliance / Responsible AI reviewer | View fairness, evidence quality, screenings needing attention and governance notes; export own activity | Record candidate decisions or approve criteria |
-| System administrator | Manage roles, inspect composed access, browse/export/clear the full audit history | Automatically bypass the decision gate |
+| Role                                    | Main abilities                                                                                                                 | Cannot                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Recruiter                               | Create/edit jobs, upload resumes, run screening, record the final decision, prepare email | Approve criteria, change permissions, approve own criteria |
+| Hiring manager                          | Approve criteria, view every job pipeline                                                                                      | Record candidate decisions                           |
+| HR Operations                           | Coordinate interviews, documents, offers and onboarding; review screening incidents and governance notes                  | Record candidate decisions or approve criteria       |
+| System administrator                    | Manage per-user resource permissions, browse/export/clear the full audit history                                                | Automatically bypass the decision gate               |
 
 Only system administrators can browse the full audit history. Other roles can export a CSV containing
 only their own actions from the Dashboard.
@@ -49,7 +50,8 @@ Only a **recruiter** can record the final decision, and the backend enforces thi
 the UI is not the control.
 
 ### What FairHire deliberately does not do
-- It does not rank candidates or produce a hiring probability.
+
+- It does not rank the full candidate pool or produce a hiring probability; pairwise comparison highlights a saved-evidence pick.
 - It does not make or recommend “hire/reject”.
 - It does not send email.
 - It does not use GitHub/LinkedIn/LeetCode/portfolio links in scoring.
@@ -59,19 +61,19 @@ the UI is not the control.
 
 ## 3. Technology stack and why
 
-| Layer | Choice | Reason |
-|---|---|---|
-| Frontend | React + Vite + plain CSS | Fast, small, no UI framework lock-in; readable for a demo |
-| Backend | Python 3.12 + FastAPI | Typed request/response models, automatic OpenAPI docs |
-| Database | SQLite + SQLAlchemy `create_all` | Zero-install demo; additive migrations keep old data |
-| PDF | PyMuPDF | Page-accurate extraction (needed for provenance) |
-| Embeddings | `BAAI/bge-small-en-v1.5` | Local, CPU-friendly, strong short-text retrieval |
-| Vector store | ChromaDB, one collection per resume | Simple isolation and deletion |
-| Workflow | LangGraph + SQLite checkpointer | Real pause/resume with human `interrupt()` |
-| LLM | Google Gemini, configurable model + fallbacks | Evidence writing only; never the decision |
-| PII | Microsoft Presidio (regex fallback) | Detection/masking before model calls and logs |
-| Tests | pytest + Node test runner | Deterministic backend and frontend utility tests |
-| API verification | Postman collection | Reviewers can exercise the endpoints directly |
+| Layer            | Choice                                        | Reason                                                    |
+| ---------------- | --------------------------------------------- | --------------------------------------------------------- |
+| Frontend         | React + Vite + plain CSS                      | Fast, small, no UI framework lock-in; readable for a demo |
+| Backend          | Python 3.12 + FastAPI                         | Typed request/response models, automatic OpenAPI docs     |
+| Database         | SQLite + SQLAlchemy `create_all`              | Zero-install demo; additive migrations keep old data      |
+| PDF              | PyMuPDF                                       | Page-accurate extraction (needed for provenance)          |
+| Embeddings       | `BAAI/bge-small-en-v1.5`                      | Local, CPU-friendly, strong short-text retrieval          |
+| Vector store     | ChromaDB, one collection per resume           | Simple isolation and deletion                             |
+| Workflow         | LangGraph + SQLite checkpointer               | Real pause/resume with human `interrupt()`                |
+| LLM              | Google Gemini, configurable model + fallbacks | Evidence writing only; never the decision                 |
+| PII              | Microsoft Presidio (regex fallback)           | Detection/masking before model calls and logs             |
+| Tests            | pytest + Node test runner                     | Deterministic backend and frontend utility tests          |
+| API verification | Postman collection                            | Reviewers can exercise the endpoints directly             |
 
 The LLM key never reaches the browser. React talks only to FastAPI.
 
@@ -91,7 +93,7 @@ Responsible_Recruitment_Screening_Assistant/
 │  │  │  ├─ rag.py               index, chunks, evidence explorer
 │  │  │  ├─ screenings.py        run, review, report, assessment, email, pipeline,
 │  │  │  │                       audit logs (list/export/delete), dashboard
-│  │  │  ├─ compliance.py        fairness, evidence quality, incidents, governance
+│  │  │  ├─ compliance.py        governance and incident APIs used by HR
 │  │  │  ├─ admin.py             users/roles, configuration overview
 │  │  │  └─ labs.py              evaluation + fairness result readers
 │  │  ├─ core/
@@ -179,11 +181,13 @@ Admin-only audit history (all other roles can export their own activity)
 ```
 
 ### Why criteria approval comes first
+
 Criteria are the measuring stick. If a recruiter could change them after seeing results, the
 assessment would no longer be comparable or auditable. Criteria changes create a new version and clear
 the old approval. Editing only descriptive job details (title, description) keeps the approval.
 
 ### Why a full report requires a human decision
+
 The report is the permanent record. Letting the AI generate it before a decision would blur
 accountability and allow an automated “outcome” to exist. `reporting_node` returns an error and the API
 returns HTTP 409 when `final_decision` or `rationale` is missing.
@@ -192,20 +196,21 @@ returns HTTP 409 when `final_decision` or `rationale` is missing.
 
 ## 6. Data model
 
-| Entity | Purpose | Important fields |
-|---|---|---|
-| `User` | Demo identities and roles | email, name, role, is_active |
-| `Job` | A role being hired for | title, description, skills, version, approval state |
-| `Criterion` | Measurable requirement | name, type (mandatory/preferred), weight, description |
-| `Candidate` | A person/application | name, job link |
-| `Resume` | Uploaded PDF | stored path, extracted text, parsed pages/sections, links, privacy metadata |
-| `ResumeChunk` | Section-aware evidence unit | chunk uid, section, page(s), text |
-| `ScreeningRun` | One resume × one job version | status, criteria snapshot, LLM metadata, retrieved evidence, assessments, validation, coverage, report, timings, errors |
-| `Assessment` | Per-criterion LLM result | status, support quote, evidence ids, confidence, model |
-| `HumanDecision` | Final human outcome | decision, rationale, reviewer, original AI recommendation, timestamp |
-| `AuditEvent` | Append-only activity record | actor, role, action, entity, outcome, timestamp |
+| Entity          | Purpose                      | Important fields                                                                                                        |
+| --------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `User`          | Demo identities and roles    | email, name, role, is_active                                                                                            |
+| `Job`           | A role being hired for       | title, description, skills, version, approval state                                                                     |
+| `Criterion`     | Measurable requirement       | name, type (mandatory/preferred), weight, description                                                                   |
+| `Candidate`     | A person/application         | name, job link                                                                                                          |
+| `Resume`        | Uploaded PDF                 | stored path, extracted text, parsed pages/sections, links, privacy metadata                                             |
+| `ResumeChunk`   | Section-aware evidence unit  | chunk uid, section, page(s), text                                                                                       |
+| `ScreeningRun`  | One resume × one job version | status, criteria snapshot, LLM metadata, retrieved evidence, assessments, validation, coverage, report, timings, errors |
+| `Assessment`    | Per-criterion LLM result     | status, support quote, evidence ids, confidence, model                                                                  |
+| `HumanDecision` | Final human outcome          | decision, rationale, reviewer, original AI recommendation, timestamp                                                    |
+| `AuditEvent`    | Append-only activity record  | actor, role, action, entity, outcome, timestamp                                                                         |
 
 ### Snapshots matter
+
 `screening_runs.criteria_snapshot` and `screening_runs.llm_metadata` freeze exactly what the run used:
 criterion text/weights, provider, model, attempted models, fallback reason and whether the fallback
 succeeded. If a job is edited later, historical candidate pages and final reports do **not** change.
@@ -216,11 +221,13 @@ The API falls back to current criteria only when the run’s stored version stil
 ## 7. RAG pipeline in detail
 
 ### 7.1 Extraction
+
 PyMuPDF extracts text per page. The parser tracks headings (Summary, Skills, Experience, Projects,
 Education, Certifications, Achievements, etc.) to assign sections. Page numbers are preserved because
 every assessment must cite one.
 
 ### 7.2 Privacy transformation (before indexing)
+
 1. Detect PII with Presidio (or regex fallback) and mask it. Only category and count are stored.
 2. Remove lines containing protected/proxy attributes (gender, age, religion/caste, marital/family
    status, nationality, disability, photo). Only removed categories are recorded, never the values.
@@ -229,6 +236,7 @@ every assessment must cite one.
    criteria.
 
 ### 7.3 Chunking
+
 - Walk the resume line by line while tracking the current section.
 - Never mix two sections in one chunk.
 - Pack consecutive lines up to 450 characters.
@@ -236,6 +244,7 @@ every assessment must cite one.
 - Embedded text is `"<section>: <text>"` so short skill lists still match semantically.
 
 ### 7.4 Retrieval
+
 - For each criterion, embed `"<criterion name>. <description>"` with the BGE query prefix.
 - Query the resume’s Chroma collection for a wider candidate pool (default 10).
 - Deduplicate near-identical chunks.
@@ -243,10 +252,12 @@ every assessment must cite one.
 - Keep similarity score, chunk id, section and page for provenance.
 
 ### 7.5 Assessment
+
 One model call per resume receives all criteria plus the selected evidence for each criterion. The
 model must return structured JSON with a status and a supporting quote per criterion.
 
 ### 7.6 Honest statuses
+
 - **Evidenced** — the cited text clearly demonstrates the criterion.
 - **Partially Evidenced** — some related evidence exists but is incomplete.
 - **Not Evidenced** — no supporting evidence was found. This is a statement about the resume, not a
@@ -261,17 +272,17 @@ fit”, “unqualified”, etc.).
 
 `responsible_ai/validation.py` is deterministic and runs after the LLM:
 
-| Check | Failure behavior |
-|---|---|
-| Schema/status values | repair retry, then manual review |
-| Every cited chunk id exists | fatal validation flag |
+| Check                                       | Failure behavior                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------ |
+| Schema/status values                        | repair retry, then manual review                                               |
+| Every cited chunk id exists                 | fatal validation flag                                                          |
 | Quote is actually present in cited chunk(s) | fatal; punctuation/curly quotes normalised, multi-chunk bullet joins supported |
-| Negative/unsupported candidate claim | fatal |
-| Unsupported years-of-experience claim | flagged |
-| Protected-attribute reference | flagged |
-| Low confidence | warning |
-| Duplicate citations | fatal |
-| Contradictory evidence | visible warning |
+| Negative/unsupported candidate claim        | fatal                                                                          |
+| Unsupported years-of-experience claim       | flagged                                                                        |
+| Protected-attribute reference               | flagged                                                                        |
+| Low confidence                              | warning                                                                        |
+| Duplicate citations                         | fatal                                                                          |
+| Contradictory evidence                      | visible warning                                                                |
 
 Validation never “fixes” the model silently. Warnings are shown to the recruiter, and fatal results
 route to human review rather than being auto-finalised.
@@ -287,6 +298,7 @@ status value: Evidenced = 1.0, Partially Evidenced = 0.5, Not Evidenced = 0.0
 
 Mandatory and preferred criteria are reported separately, with counts and gap lists. The advisory text
 can only be one of:
+
 - `manual_review_required`
 - `insufficient_mandatory_evidence`
 - `review_with_caution`
@@ -309,11 +321,13 @@ Six mandatory nodes:
 6. `reporting`
 
 ### Real interrupt
+
 `human_review_node` calls LangGraph’s `interrupt()`. The graph stops. Its state is persisted by
 `SqliteSaver` in `data/checkpoints.db`. When the recruiter submits a decision, the API resumes the same
 thread with `Command(resume=...)`. This survives a backend restart — it is not a normal HTTP pause.
 
 ### Failure routing
+
 - Retrieval, assessment or validation failure → `manual_review` → still reaches `human_review`.
 - Hard resume-processing failure → `failed` → still reaches `human_review`.
 - No failure path can reach `reporting` without a human decision.
@@ -322,6 +336,7 @@ thread with `Command(resume=...)`. This survives a backend restart — it is not
   fallback also fails, the run remains `manual_review` / “Needs attention”.
 
 ### Checkpointing vs database
+
 SQLite `app.db` stores business entities. `checkpoints.db` stores graph execution state. They are
 separate on purpose: checkpoint internals should not pollute the domain schema.
 
@@ -342,6 +357,7 @@ GEMINI_API_KEY=...
 `LLM_PROVIDER=fake` runs fully offline with deterministic output for tests and backup demos.
 
 Fallback policy:
+
 - Provider/auth/quota/unavailability failures may use the deterministic evidence fallback.
 - Unexpected assessment failures go to manual review instead of pretending to be a model result.
 - The run stores provider, model, attempted models, fallback reason and success.
@@ -352,40 +368,39 @@ Fallback policy:
 
 ## 12. API surface (high level)
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/auth/demo-users` | seeded demo identities |
-| POST | `/auth/login` | demo login; returns HMAC bearer token |
-| GET | `/auth/me` | current user |
-| POST/GET | `/jobs`, `/jobs/{id}` | create/list/get jobs |
-| PUT | `/jobs/{id}` | edit job details (keeps approval) |
-| PUT | `/jobs/{id}/criteria` | revise criteria (new version, clears approval) |
-| POST | `/jobs/{id}/approve` | hiring-manager approval |
-| DELETE | `/jobs/{id}` | cascade delete |
-| GET | `/jobs/{id}/pipeline` | visible per-job pipeline |
-| POST | `/resumes/upload` | upload one PDF |
-| POST | `/resumes/upload-batch` | upload several PDFs with partial-failure reporting |
-| GET | `/resumes/{id}/file` | authenticated PDF streaming |
-| PUT | `/resumes/{id}/links` | recruiter-supplied profile links |
-| POST | `/rag/index/{resume_id}` | build chunks/embeddings |
-| GET | `/rag/chunks/{resume_id}` | inspect chunks |
-| GET | `/rag/evidence` | evidence preview for a resume + job |
-| POST | `/screenings` | start a run (requires approved criteria) |
-| GET | `/screenings`, `/screenings/{id}` | list/detail with snapshot + metadata |
-| POST | `/screenings/{id}/review` | record human decision or resume after interrupt |
-| POST | `/screenings/{id}/assessment` | intermediate “assessment given” note |
-| GET | `/screenings/{id}/report` | final report; 409 before decision |
-| POST | `/screenings/{id}/communication/draft` | draft email text |
-| POST | `/screenings/{id}/communication/prepare` | mark prepared, never sent |
-| GET | `/dashboard` | role-scoped summary |
-| GET | `/audit-logs` | admin-only filtered audit history |
-| GET | `/audit-logs/export` | admin export; other roles may export only their own actions |
-| DELETE | `/audit-logs` | admin-only clear, itself audited |
-| GET | `/compliance/dashboard` | fairness, evidence quality, incidents |
-| GET | `/compliance/governance` | governance view |
-| GET | `/admin/overview` | users, roles, read-only config |
-| PATCH | `/admin/users/{id}` | role assignment |
-| GET | `/evaluation`, `/fairness` | measured results from `docs/*.json` |
+| Method   | Path                                     | Purpose                                                     |
+| -------- | ---------------------------------------- | ----------------------------------------------------------- |
+| GET      | `/auth/demo-users`                       | seeded demo identities                                      |
+| POST     | `/auth/login`                            | demo login; returns HMAC bearer token                       |
+| GET      | `/auth/me`                               | current user                                                |
+| POST/GET | `/jobs`, `/jobs/{id}`                    | create/list/get jobs                                        |
+| PUT      | `/jobs/{id}`                             | edit job details (keeps approval)                           |
+| PUT      | `/jobs/{id}/criteria`                    | revise criteria (new version, clears approval)              |
+| POST     | `/jobs/{id}/approve`                     | hiring-manager approval                                     |
+| DELETE   | `/jobs/{id}`                             | cascade delete                                              |
+| GET      | `/jobs/{id}/pipeline`                    | visible per-job pipeline                                    |
+| POST     | `/resumes/upload`                        | upload one PDF                                              |
+| POST     | `/resumes/upload-batch`                  | upload several PDFs with partial-failure reporting          |
+| GET      | `/resumes/{id}/file`                     | authenticated PDF streaming                                 |
+| PUT      | `/resumes/{id}/links`                    | recruiter-supplied profile links                            |
+| POST     | `/rag/index/{resume_id}`                 | build chunks/embeddings                                     |
+| GET      | `/rag/chunks/{resume_id}`                | inspect chunks                                              |
+| GET      | `/rag/evidence`                          | evidence preview for a resume + job                         |
+| POST     | `/screenings`                            | start a run (requires approved criteria)                    |
+| GET      | `/screenings`, `/screenings/{id}`        | list/detail with snapshot + metadata                        |
+| POST     | `/screenings/{id}/review`                | record human decision or resume after interrupt             |
+| GET      | `/screenings/{id}/report`                | final report; 409 before decision                           |
+| POST     | `/screenings/{id}/communication/draft`   | draft email text                                            |
+| POST     | `/screenings/{id}/communication/prepare` | mark prepared, never sent                                   |
+| GET      | `/dashboard`                             | role-scoped summary                                         |
+| GET      | `/audit-logs`                            | admin-only filtered audit history                           |
+| GET      | `/audit-logs/export`                     | admin export; other roles may export only their own actions |
+| DELETE   | `/audit-logs`                            | admin-only clear, itself audited                            |
+| GET      | `/compliance/dashboard`                  | HR-only incidents, governance notes and operational summaries |
+| GET      | `/compliance/governance`                 | HR governance checklist                                      |
+| GET      | `/admin/overview`                        | users, roles, read-only config                              |
+| PATCH    | `/admin/users/{id}`                      | per-user resource permissions and account status            |
+| GET      | `/evaluation`, `/fairness`               | measured results from `docs/*.json`                         |
 
 Errors are structured: **401** missing/invalid token, **403** insufficient role, **404** not found,
 **409** workflow conflict (e.g. report before decision), **422** validation error.
@@ -394,21 +409,22 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 
 ## 13. Frontend map
 
-| Page | Purpose | Notable behavior |
-|---|---|---|
-| `Login.jsx` | demo sign-in | no fake password field; scroll-safe; demo identities |
-| `Dashboard.jsx` | overview | per-job counts, awaiting review, needs attention, decisions |
-| `Jobs.jsx` | jobs + criteria | create/edit, approval state, per-job screening summary |
-| `JobDashboard.jsx` | one job pipeline | stage cards including assessment, manual review, on hold; inline decision |
-| `CandidateIntake.jsx` | upload | reacts to `?job=`, drag/drop, batch upload, name guidance |
-| `ScreeningList.jsx` | all runs | job/stage/search filters, profile links, decision access |
-| `ScreeningDetail.jsx` | evidence review | coverage, criteria snapshot, citations, green keyword highlighting, PDF tab, decision form, report, email, admin-only technical metadata |
-| `Compliance.jsx` | fairness and quality | consistency, evidence quality, decision mix, governance, runs needing attention |
-| `Admin.jsx` | administration | role assignment, effective access, key-configured status (never the key) |
-| `AuditLogs.jsx` | audit explorer | admin-only full history, IST timestamps, useful CSV export and clear |
-| `HowItWorks.jsx` | explanation | large vertically stacked diagrams, sample evidence table |
+| Page                  | Purpose              | Notable behavior                                                                                                                         |
+| --------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `Login.jsx`           | demo sign-in         | no fake password field; scroll-safe; demo identities                                                                                     |
+| `Dashboard.jsx`       | overview             | per-job counts, awaiting review, needs attention, decisions                                                                              |
+| `Jobs.jsx`            | jobs + criteria      | create/edit, approval state, per-job screening summary                                                                                   |
+| `JobDashboard.jsx`    | one job pipeline     | stage cards including manual review and on hold; candidate comparison; inline decision                                                   |
+| `CandidateIntake.jsx` | upload               | reacts to `?job=`, drag/drop, batch upload, name guidance                                                                                |
+| `ScreeningList.jsx`   | all runs             | job/stage/search filters, profile links, decision access                                                                                 |
+| `ScreeningDetail.jsx` | evidence review      | coverage, criteria snapshot, citations, green keyword highlighting, PDF tab, decision form, report, email, admin-only technical metadata |
+| `Compliance.jsx`      | HR governance        | governance tasks, operational reviews and runs needing attention                                                                          |
+| `Admin.jsx`           | administration       | per-user read/write/delete permissions, account status, key-configured status (never the key)                                            |
+| `AuditLogs.jsx`       | audit explorer       | admin-only full history, IST timestamps, useful CSV export and clear                                                                     |
+| `HowItWorks.jsx`      | explanation          | large vertically stacked diagrams, sample evidence table                                                                                 |
 
 ### Candidate page details
+
 - Criteria always come from the run’s snapshot, so historical runs stay accurate.
 - Each evidence quote highlights approved-criterion terms using a state-free matcher
   (`frontend/src/utils/highlight.js`), so repeated terms and regex characters are safe.
@@ -422,8 +438,8 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 
 - Bearer tokens are HMAC-signed and re-validated on every protected request.
 - Roles are read from the database, not trusted from the frontend.
-- Multiple roles combine server-defined read/write/delete permissions.
-- Role changes require a new sign-in.
+- Resource permissions are configured per user and take effect immediately.
+- Workflow-specific actions retain server-side role checks (for example, final candidate decisions).
 - Screening requires the criteria version to be approved.
 - Resume PDFs are streamed through an authenticated endpoint; there is no public file URL.
 - Prompt injection is treated as untrusted data and excluded from evidence.
@@ -438,6 +454,7 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 ## 15. Email: prepared, not sent
 
 Flow:
+
 1. Recruiter edits a draft.
 2. Recruiter explicitly confirms.
 3. The backend records `prepared, not sent`.
@@ -465,9 +482,9 @@ missing-evidence semantics, criteria snapshots, manual-review routing, fallback 
 link extraction, candidate-name inference, email preparation, PDF serving, audit export/delete.
 
 ### Retrieval evaluation (`docs/evaluation_results.json`)
+
 8 synthetic resumes × 5 criteria = 40 labelled queries (28 positive, 12 missing-evidence):
 
-- Recall@3: 28/28 (100%)
 - Precision@3: 80/84 (95%)
 - Evidence support rate: 28/28
 - Citation accuracy: 28/28
@@ -477,6 +494,7 @@ link extraction, candidate-name inference, email preparation, PDF serving, audit
 Assessments in this evaluation use the deterministic fake client and are labelled as such.
 
 ### Fairness check (`docs/fairness_results.json`)
+
 One counterfactual pair differing only in identity details: 1/1 invariant, 0 differences, chunks
 identical after identity-header removal. This is a limited check, not proof of fairness.
 
@@ -500,8 +518,8 @@ identical after identity-header removal. This is a limited check, not proof of f
 9. Open the Resume PDF tab (authenticated streaming).
 10. Show a second candidate with gaps: “Not Evidenced”, never a negative claim.
 11. Show the injection resume: detected, excluded, human review still required.
-12. **Compliance**: fairness, evidence quality, incidents, governance.
-13. **Admin**: assign a second role, show composed access, export audit CSV.
+12. **HR**: review governance tasks and operational work.
+13. **Admin**: edit a user's read/write/delete access and export audit CSV.
 14. Explain deterministic fallback and the difference from live Gemini.
 
 ---
@@ -509,38 +527,45 @@ identical after identity-header removal. This is a limited check, not proof of f
 ## 18. Presentation talking points
 
 ### Why RAG instead of sending the whole resume?
+
 - Less prompt injection surface.
 - Lower token cost and latency.
 - Traceable citations: the recruiter can jump to the exact page and section.
 - Smaller context means the model is less likely to wander.
 
 ### Why top-3?
+
 - BRD requirement.
 - Forces the system to select the strongest evidence rather than dumping text.
 - A wider candidate pool (10) is searched first, then deduplicated and diversified, so top-3 is not
   simply “the first three”.
 
 ### Why validate the LLM?
+
 - LLMs fabricate quotes and make negative claims.
 - Deterministic checks are cheap and independently testable.
 - Fatal issues route to human review, not silent correction.
 
 ### Why snapshots?
+
 - Jobs change. Historical candidate decisions must remain explainable.
 - Snapshotting criteria and model metadata makes every run reproducible and auditable.
 
 ### Why LangGraph?
+
 - Human review is a real interruption, not a UI modal.
 - Checkpointing survives restarts.
 - Failure routing is explicit and testable.
 - The graph documents the mandatory workflow.
 
 ### Why not just let the AI decide?
+
 - Accountability cannot be delegated to a model.
 - Legal/ethical requirements demand a named human decision and rationale.
 - The system treats the model as an evidence summariser, not an authority.
 
 ### What is the evidence coverage number?
+
 - A transparent weighted arithmetic summary of visible statuses.
 - Not a probability, ranking, or quality score.
 - Mandatory and preferred criteria are shown separately.
@@ -646,5 +671,5 @@ Minimum set to understand before presenting:
 
 ---
 
-*This guide describes the implemented system. Where a number is quoted (tests, metrics), it comes from
-the verified local run or the committed `docs/*.json` results.*
+_This guide describes the implemented system. Where a number is quoted (tests, metrics), it comes from
+the verified local run or the committed `docs/_.json` results.\*

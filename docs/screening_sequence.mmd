@@ -5,7 +5,7 @@ sequenceDiagram
     participant DB as SQLite
     participant VD as ChromaDB
     participant GM as Gemini
-    participant Comp as HR Compliance
+    participant HR as HR Operations
     participant Admin as System Administrator
 
     Rec->>FE: create job + 3-5 criteria
@@ -34,11 +34,6 @@ sequenceDiagram
 
     Rec->>FE: open run, inspect cited evidence + authenticated PDF
     FE->>BE: GET /screenings/{id}, GET /resumes/{id}/file
-    opt Assessment given outside FairHire
-        Rec->>FE: record assessment details
-        FE->>BE: POST /screenings/{id}/assessment
-        BE->>DB: pipeline stage + audit event (no test sent)
-    end
     Rec->>FE: accept/override + shortlist-next-round/interview/hold/reject + rationale
     FE->>BE: POST /screenings/{id}/review (recruiter token)
     BE->>BE: Command(resume=decision), graph resumes
@@ -52,9 +47,9 @@ sequenceDiagram
     BE->>DB: audit "prepared, not sent"
     BE-->>FE: mailto: link (recruiter sends from own client)
 
-    Comp->>FE: compliance dashboard
+    HR->>FE: governance and incident review
     FE->>BE: GET /compliance/dashboard
-    BE-->>FE: fairness, incidents, governance, decision mix
+    BE-->>FE: incidents, governance notes, recruiter decisions
 
     Admin->>FE: clear stored audit events (explicit confirmation)
     FE->>BE: DELETE /audit-logs

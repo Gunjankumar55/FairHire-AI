@@ -2,32 +2,53 @@ import React, { useEffect, useState } from "react";
 import { api, fetchBlob } from "../api.js";
 import { hasRole } from "../utils/access.js";
 
-const ROLES = ["recruiter", "hiring_manager", "compliance", "system_admin"];
-const ROLE_LABEL = {
-  recruiter: "Recruiter",
-  hiring_manager: "Hiring manager",
-  compliance: "HR compliance",
-  system_admin: "System administrator",
-};
+const ACTIONS = ["read", "write", "delete"];
 
 export default function Admin({ user }) {
   const [data, setData] = useState(null);
+  const [permissionDrafts, setPermissionDrafts] = useState({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
 
-  const load = () => api("/admin/overview").then(setData).catch((e) => setError(e.message));
+  const load = async () => {
+    try {
+      const result = await api("/admin/overview");
+      setData(result);
+      setPermissionDrafts(Object.fromEntries(
+        result.users.map((row) => [row.id, row.permissions])
+      ));
+      setError("");
+    } catch (e) { setError(e.message); }
+  };
   useEffect(() => { load(); }, []);
 
   const saveUser = async (row, patch) => {
     setBusy(String(row.id)); setError(""); setNotice("");
     try {
       const result = await api(`/admin/users/${row.id}`, { method: "PATCH", body: patch });
-      setNotice(result.changed ? `${row.name} updated. They must sign in again for a role change.` : "No change.");
+      setNotice(result.changed ? `${row.name} updated. ${result.note}` : "No change.");
       await load();
     } catch (e) { setError(e.message); }
     finally { setBusy(""); }
   };
+
+  const changePermission = (userId, resource, action, checked) => {
+    setPermissionDrafts((current) => {
+      const next = { ...current[userId] };
+      const actions = next[resource] || [];
+      next[resource] = checked
+        ? [...new Set([...actions, action])].sort()
+        : actions.filter((value) => value !== action);
+      return { ...current, [userId]: next };
+    });
+  };
+
+  const savePermissions = (row) => saveUser(row, { permissions: permissionDrafts[row.id] });
+  const resetPermissions = (row) => setPermissionDrafts((current) => ({
+    ...current,
+    [row.id]: row.permissions,
+  }));
 
   const exportAudit = async () => {
     setError("");
@@ -60,7 +81,7 @@ export default function Admin({ user }) {
       <header className="page-head">
         <div>
           <h1>Administration</h1>
-          <p>Manage user roles, their combined access, and read-only system settings.</p>
+          <p>Manage each account’s resource access with clear read, write, and delete permissions.</p>
         </div>
         <button className="btn ghost" onClick={exportAudit}>Export audit CSV</button>
       </header>
@@ -77,64 +98,73 @@ export default function Admin({ user }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Users &amp; roles</h2>
+          <h2>Users &amp; permissions</h2>
           <span className="pill">{data.counts.active_users} active</span>
         </div>
+        <p className="muted small">
+          Grant only the access each person needs. Workflow-specific actions such as final recruiter
+          decisions and letter approval remain protected separately.
+        </p>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Assigned roles</th><th>Effective access</th><th>Decisions</th><th>Active</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Resource access</th><th>Decisions</th><th>Active</th></tr></thead>
             <tbody>
               {data.users.map((u) => (
                 <tr key={u.id}>
                   <td>{u.name}</td>
                   <td className="small">{u.email}</td>
                   <td>
-                    <details>
-                      <summary>{u.roles.map((r) => ROLE_LABEL[r]).join(", ")}</summary>
-                      <div className="stack" style={{ marginTop: 8 }}>
-                        {ROLES.map((r) => (
-                          <label key={r} className="small" style={{ display: "flex", gap: 7, alignItems: "center" }}>
-                            <input
-                              type="checkbox"
-                              checked={u.roles.includes(r)}
-                              disabled={busy === String(u.id) || (u.roles.length === 1 && u.roles.includes(r))}
-                              onChange={(e) => {
-                                const roles = e.target.checked
-                                  ? [...u.roles, r]
-                                  : u.roles.filter((assigned) => assigned !== r);
-                                saveUser(u, { roles });
-                              }}
-                            />
-                            {ROLE_LABEL[r]}
-                          </label>
-                        ))}
+                    <details className="permission-editor">
+                      <summary>Edit access</summary>
+                      <div className="table-wrap">
+                        <table className="permission-matrix">
+                          <thead><tr><th>Workspace area</th>{ACTIONS.map((action) => <th key={action}>{action}</th>)}</tr></thead>
+                          <tbody>
+                            {Object.entries(data.resources).map(([resource, label]) => (
+                              <tr key={resource}>
+                                <th scope="row">{label}</th>
+                                {ACTIONS.map((action) => {
+                                  const locked = u.id === user.id &&
+                                    resource === "users_settings" &&
+                                    ["read", "write"].includes(action);
+                                  return (
+                                    <td key={action}>
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`${label} ${action} for ${u.name}`}
+                                        checked={(permissionDrafts[u.id]?.[resource] || []).includes(action)}
+                                        disabled={busy === String(u.id) || locked}
+                                        onChange={(event) => changePermission(
+                                          u.id, resource, action, event.target.checked
+                                        )}
+                                      />
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                    </details>
-                  </td>
-                  <td>
-                    <details>
-                      <summary>View permissions</summary>
-                      <ul className="plain-list small">
-                        {Object.entries(u.effective_permissions)
-                          .filter(([, actions]) => actions.length)
-                          .map(([resource, actions]) => (
-                            <li key={resource}>{data.resources[resource]}: {actions.join(", ")}</li>
-                          ))}
-                      </ul>
+                      {u.id === user.id && <p className="muted small">Your own Users &amp; settings read/write access is required and cannot be removed.</p>}
+                      <div className="row">
+                        <button className="btn small" disabled={busy === String(u.id)} onClick={() => savePermissions(u)}>Save permissions</button>
+                        <button className="btn ghost small" disabled={busy === String(u.id)} onClick={() => resetPermissions(u)}>Reset changes</button>
+                      </div>
                     </details>
                   </td>
                   <td>{u.decisions_recorded}</td>
                   <td>
-                    <input type="checkbox" checked={u.active} disabled={busy === String(u.id)}
+                    <input type="checkbox" aria-label={`Active account for ${u.name}`}
+                           checked={u.active} disabled={busy === String(u.id) || u.id === user.id}
                            onChange={(e) => saveUser(u, { active: e.target.checked })} />
                   </td>
-                  <td className="muted small">{u.id === user.id ? "you" : ""}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="muted small mb-0">{data.notes[1]}</p>
+        <p className="muted small mb-0">Permission changes take effect immediately. Inactive accounts cannot sign in.</p>
       </section>
 
       <div className="two-col">
@@ -182,13 +212,6 @@ export default function Admin({ user }) {
             <span key={a.action} className="pill"><code>{a.action}</code> · {a.count}</span>
           ))}
         </div>
-      </section>
-      <section className="panel">
-        <h2>HR compliance role</h2>
-        <p className="muted mb-0">
-          HR Compliance can review fairness checks, evidence quality, validation incidents, and governance
-          notes. This role does not make the recruiter's final candidate decision.
-        </p>
       </section>
     </div>
   );

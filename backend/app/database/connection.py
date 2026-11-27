@@ -1,4 +1,5 @@
 from sqlalchemy import create_engine
+from sqlalchemy.schema import CreateTable
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.core.config import settings
@@ -23,22 +24,85 @@ def get_db():
 
 
 def seed_demo_users(db) -> None:
-    """Create the four demo identities once. There are no passwords by design."""
+    """Create demo identities and migrate the retired Compliance/HR accounts."""
     from app.core.security import DEMO_USERS, ROLES
     from app.database.models import User
 
+    priya = db.query(User).filter(User.email == "compliance@fairhire.demo").first()
+    asha = db.query(User).filter(User.email == "hr@fairhire.demo").first()
+    if priya and asha and priya.id != asha.id:
+        asha.email = f"retired-asha-{asha.id}@fairhire.invalid"
+        asha.name = "Retired Asha HR Operations"
+        asha.role = "retired"
+        asha.roles = []
+        asha.active = False
+        db.flush()
+    if priya:
+        priya.name = "Priya HR Operations"
+        priya.email = "hr@fairhire.demo"
+        priya.role = "hr_operations"
+        priya.roles = ["hr_operations"]
+        priya.active = True
+    elif asha:
+        asha.name = "Priya HR Operations"
+        asha.role = "hr_operations"
+        asha.roles = ["hr_operations"]
+        asha.active = True
+
+    db.flush()
     for spec in DEMO_USERS:
         existing = db.query(User).filter(User.email == spec["email"]).first()
         if not existing:
             db.add(User(name=spec["name"], email=spec["email"], role=spec["role"],
                         roles=[spec["role"]], active=True))
-    # Older demo databases may still contain the retired "reviewer" identity. Deactivate any
-    # account whose role no longer exists so it cannot sign in with broken permissions.
+    # Deactivate accounts left with roles that are no longer supported.
     for legacy in db.query(User).filter(User.role.notin_(list(ROLES))).all():
         legacy.active = False
     for existing in db.query(User).filter(User.role.in_(list(ROLES))).all():
         if not existing.roles:
             existing.roles = [existing.role]
+    db.commit()
+
+
+def seed_hr_cases(db) -> None:
+    """Create HR tracking rows for screening runs created before the HR module existed."""
+    from app.database.models import HRCase, HRDocument, ScreeningRun
+
+    status_by_decision = {
+        "shortlist": "shortlisted",
+        "interview": "interview",
+        "selected": "selected",
+        "hold": "on_hold",
+        "reject": "rejected",
+    }
+    for run in db.query(ScreeningRun).all():
+        if run.hr_case:
+            continue
+        decision = run.decision.final_decision if run.decision else None
+        case = HRCase(
+            screening_run_id=run.id,
+            job_id=run.job_id,
+            resume_id=run.resume_id,
+            application_status=status_by_decision.get(decision, "screening"),
+        )
+        db.add(case)
+        db.flush()
+        if decision == "selected":
+            db.add_all([
+                HRDocument(
+                    hr_case_id=case.id,
+                    document_type=document_type,
+                    label=label,
+                    status="pending",
+                    required=False,
+                )
+                for document_type, label in (
+                    ("pan", "PAN"),
+                    ("aadhaar", "Aadhaar"),
+                    ("education", "Educational certificates"),
+                    ("experience", "Experience letters"),
+                )
+            ])
     db.commit()
 
 
@@ -56,16 +120,17 @@ def _ensure_columns() -> None:
         }
         if "roles" not in user_columns:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN roles JSON")
+        if "permissions" not in user_columns:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN permissions JSON")
 
         screening_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(screening_runs)")
         }
         for column in ("criteria_snapshot", "llm_metadata", "pipeline_stage",
-                       "pipeline_stage_note", "retrieval_candidate_k"):
+                       "retrieval_candidate_k"):
             if column not in screening_columns:
                 sql_type = {
                     "pipeline_stage": "VARCHAR(30)",
-                    "pipeline_stage_note": "TEXT NOT NULL DEFAULT ''",
                     "retrieval_candidate_k": "INTEGER NOT NULL DEFAULT 10",
                 }.get(column, "JSON")
                 conn.exec_driver_sql(
@@ -80,6 +145,46 @@ def _ensure_columns() -> None:
                 "ALTER TABLE assessments ADD COLUMN contradictory_evidence BOOLEAN NOT NULL DEFAULT 0"
             )
 
+        hr_case_columns = {
+            row[1]: row for row in conn.exec_driver_sql("PRAGMA table_info(hr_cases)")
+        }
+        if hr_case_columns and (
+            "job_id" not in hr_case_columns
+            or "resume_id" not in hr_case_columns
+            or "screening_run_id" not in hr_case_columns
+            or hr_case_columns.get("screening_run_id", [None, None, None, 0])[3]
+        ):
+            from app.database.models import HRCase
+
+            create_sql = str(CreateTable(HRCase.__table__).compile(dialect=conn.dialect))
+            conn.exec_driver_sql(
+                create_sql.replace("CREATE TABLE hr_cases", "CREATE TABLE hr_cases_new", 1)
+            )
+            target_columns = [column.name for column in HRCase.__table__.columns]
+            preparer = conn.dialect.identifier_preparer
+            selections = []
+            for name in target_columns:
+                quoted = preparer.quote(name)
+                if name == "job_id":
+                    source = "hr_cases.job_id" if name in hr_case_columns else "screening_runs.job_id"
+                    selections.append(f"COALESCE({source}, screening_runs.job_id)")
+                elif name == "resume_id":
+                    source = "hr_cases.resume_id" if name in hr_case_columns else "screening_runs.resume_id"
+                    selections.append(f"COALESCE({source}, screening_runs.resume_id)")
+                elif name in hr_case_columns:
+                    selections.append(f"hr_cases.{quoted}")
+                else:
+                    raise RuntimeError(f"Cannot migrate existing hr_cases column: {name}")
+            columns_sql = ", ".join(preparer.quote(name) for name in target_columns)
+            conn.exec_driver_sql(
+                f"INSERT INTO hr_cases_new ({columns_sql}) "
+                f"SELECT {', '.join(selections)} FROM hr_cases "
+                "LEFT JOIN screening_runs ON screening_runs.id = hr_cases.screening_run_id"
+            )
+            conn.exec_driver_sql("DROP TABLE hr_cases")
+            conn.exec_driver_sql("ALTER TABLE hr_cases_new RENAME TO hr_cases")
+            for index in HRCase.__table__.indexes:
+                index.create(conn, checkfirst=True)
 
 def init_db() -> None:
     from app.database import models  # noqa: F401  (registers tables on Base)
@@ -89,5 +194,6 @@ def init_db() -> None:
     db = SessionLocal()
     try:
         seed_demo_users(db)
+        seed_hr_cases(db)
     finally:
         db.close()

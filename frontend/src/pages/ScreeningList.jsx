@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import ProfileLinks from "../components/ProfileLinks.jsx";
 import { canRecordDecision, canRecruit } from "../utils/access.js";
 import { candidateReference } from "../utils/formatDate.js";
 
@@ -10,7 +9,6 @@ const STAGE_FILTERS = [
   ["all", "All"],
   ["awaiting_review", "Awaiting review"],
   ["manual_review", "Needs attention"],
-  ["assessment", "Assessment given"],
   ["shortlist", "Shortlist for next round"],
   ["interview", "Interview"],
   ["hold", "On hold"],
@@ -37,7 +35,7 @@ export default function ScreeningList({ user }) {
     if (jobFilter !== "all" && String(r.job_id) !== jobFilter) return false;
     if (stage !== "all" && r.stage !== stage) return false;
     if (query) {
-      const hay = `${r.candidate_label} ${r.candidate_reference} ${r.resume_filename} ${r.job_title}`.toLowerCase();
+      const hay = `${r.candidate_label} ${r.candidate_reference} ${r.job_title}`.toLowerCase();
       if (!hay.includes(query.toLowerCase())) return false;
     }
     return true;
@@ -65,7 +63,7 @@ export default function ScreeningList({ user }) {
               <option value="all">All jobs</option>
               {jobs.map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
             </select>
-            <input className="search" placeholder="Search candidate or file…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" placeholder="Search candidate or job…" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <span className="muted small">{shown.length} of {rows.length} runs</span>
         </div>
@@ -85,7 +83,7 @@ export default function ScreeningList({ user }) {
               <thead>
                 <tr>
                   <th>Candidate</th><th>Job</th><th>Stage</th><th>Evidence coverage</th>
-                  <th>Decision</th><th>Links</th><th />
+                  <th>Decision</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -93,7 +91,7 @@ export default function ScreeningList({ user }) {
                   <tr key={r.id}>
                     <td>
                       <Link to={`/screening/${r.id}`}><strong>{r.candidate_label || r.candidate_reference}</strong></Link>
-                      <div className="muted small">Reference {candidateReference(r.candidate_reference)} · {r.resume_filename}</div>
+                      <div className="muted small">Reference {candidateReference(r.candidate_reference)}</div>
                     </td>
                     <td>
                       <Link to={`/jobs/${r.job_id}`}>{r.job_title}</Link>
@@ -102,7 +100,6 @@ export default function ScreeningList({ user }) {
                     <td><StatusBadge value={r.stage} /></td>
                     <td>{r.evidence_coverage == null ? "—" : `${r.evidence_coverage}%`}</td>
                     <td>{r.decision ? <StatusBadge value={r.decision} /> : <span className="muted small">Pending</span>}</td>
-                    <td><ProfileLinks links={r.links} compact /></td>
                     <td><Link className="link" to={`/screening/${r.id}`}>Open →</Link></td>
                   </tr>
                 ))}
@@ -112,12 +109,6 @@ export default function ScreeningList({ user }) {
         )}
       </section>
 
-      <div className="callout-note">
-        <strong>Reading the stage:</strong> “Awaiting review” means the evidence is ready for a person.
-        “Needs attention” means one step did not complete and the resume should be checked manually.
-        Only an authorized recruiter records whether an assessment was given and the final
-        Shortlist for next round, Interview, On hold or Reject decision.
-      </div>
     </div>
   );
 }

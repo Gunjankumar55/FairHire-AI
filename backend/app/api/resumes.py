@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import Candidate, Resume, User
+from app.database.models import Candidate, HRCase, Job, Resume, User
 from app.responsible_ai.content_safety import detect_prompt_injection
 from app.services import audit
 from app.services.links import extract_links
@@ -135,7 +135,7 @@ def _payload(resume: Resume) -> dict:
 
 
 async def _read_and_store(
-    db: Session, user: User, file: UploadFile, candidate_label: str | None
+    db: Session, user: User, file: UploadFile, candidate_label: str | None, job: Job | None
 ) -> Resume:
     filename = os.path.basename(file.filename or "")
     if not filename.lower().endswith(".pdf"):
@@ -174,23 +174,40 @@ async def _read_and_store(
         parse_status="flagged" if flags else "parsed",
     )
     db.add(resume)
+    db.flush()
+    if job:
+        db.add(HRCase(job_id=job.id, resume_id=resume.id, application_status="applied"))
     db.commit()
     db.refresh(resume)
     audit.record(db, user=user, action="resume.upload", entity_type="resume", entity_id=resume.id,
                  detail={"page_count": resume.page_count, "injection_flags": len(flags),
-                         "filename": filename})
+                         "filename": filename, "job_id": job.id if job else None})
     db.commit()
     return resume
+
+
+def _approved_job(db: Session, job_id: int | None) -> Job | None:
+    if job_id is None:
+        return None
+    job = db.get(Job, job_id)
+    if not job:
+        raise _error(404, "job_not_found", "Job not found.")
+    if job.approval_status != "approved":
+        raise _error(409, "criteria_not_approved",
+                     "An application can only be created for a job with approved criteria.")
+    return job
 
 
 @router.post("/upload", response_model=ResumeOut, status_code=201)
 async def upload_resume(
     file: UploadFile = File(...),
     candidate_label: str = Form(""),
+    job_id: int | None = Form(None),
     user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
-    resume = await _read_and_store(db, user, file, candidate_label)
+    job = _approved_job(db, job_id)
+    resume = await _read_and_store(db, user, file, candidate_label, job)
     return _payload(resume)
 
 
@@ -198,15 +215,17 @@ async def upload_resume(
 async def upload_resumes_batch(
     files: list[UploadFile] = File(...),
     candidate_label: str = Form(""),
+    job_id: int | None = Form(None),
     user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
     """Upload several resumes in one go. One bad file never discards the successful ones."""
+    job = _approved_job(db, job_id)
     uploaded: list[dict] = []
     failed: list[dict] = []
     for file in files:
         try:
-            resume = await _read_and_store(db, user, file, candidate_label or None)
+            resume = await _read_and_store(db, user, file, candidate_label or None, job)
             uploaded.append(_payload(resume))
         except HTTPException as exc:
             detail = exc.detail if isinstance(exc.detail, dict) else {}
@@ -223,6 +242,33 @@ async def upload_resumes_batch(
                 "message": "The file could not be processed.",
             })
     return {"uploaded": uploaded, "failed": failed, "total": len(files)}
+
+
+@router.get("/pending-screening")
+def pending_screening_applications(
+    job_id: int,
+    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    db: Session = Depends(get_db),
+):
+    if not db.get(Job, job_id):
+        raise _error(404, "job_not_found", "Job not found.")
+    cases = (
+        db.query(HRCase)
+        .filter(HRCase.job_id == job_id, HRCase.screening_run_id.is_(None))
+        .order_by(HRCase.id)
+        .all()
+    )
+    pending = []
+    for case in cases:
+        resume = db.get(Resume, case.resume_id)
+        if resume:
+            pending.append({
+                "application_id": case.id,
+                "resume_id": resume.id,
+                "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
+                "original_filename": resume.original_filename,
+            })
+    return pending
 
 
 @router.get("/{resume_id}", response_model=ResumeOut)

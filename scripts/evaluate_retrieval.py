@@ -240,11 +240,6 @@ def main() -> None:
         }
 
     metrics = {
-        "recall_at_3": f"{recall_hits}/{len(positives)} ({round(recall_hits / len(positives) * 100)}%)",
-        "candidate_pool_recall": (
-            f"{candidate_recall_hits}/{len(positives)} "
-            f"({round(candidate_recall_hits / len(positives) * 100)}%)"
-        ),
         "precision_at_3": (
             f"{precision_num}/{precision_den} ({round(precision_num / precision_den * 100)}%)"
             if precision_den else "n/a"
@@ -258,7 +253,6 @@ def main() -> None:
         "median_latency_seconds": round(statistics.median(latencies), 3),
         "mean_latency_seconds": round(statistics.mean(latencies), 3),
         "assessments_provider": "fake (deterministic-fake-v1)",
-        "per_criterion_recall": per_criterion,
         "chunks_per_resume": chunks_per_resume,
     }
     out = {
@@ -274,8 +268,7 @@ def main() -> None:
             "40 labelled resume/criterion queries over 8 synthetic resumes. The production "
             "retrieval helper searches the configured wider candidate pool, deduplicates results, "
             "and selects a section-diverse final top 3. Positive hit = a manually labelled "
-            "supporting section appears in the final top 3. Candidate-pool recall is measured "
-            "before final selection. "
+            "supporting section appears in the final top 3. "
             "Precision@3 = share of retrieved top-3 chunks that belong to a labelled supporting "
             "section and contain a criterion key term. Missing-evidence accuracy = share of "
             "no-evidence criteria where the deterministic assessment returned 'Not Evidenced' "
@@ -284,7 +277,10 @@ def main() -> None:
             "run the deterministic FakeLLMClient over the real retrieved chunks."
         ),
         "metrics": metrics,
-        "results": rows,
+        "results": [
+            {key: value for key, value in row.items() if key != "candidate_pool_hit"}
+            for row in rows
+        ],
     }
     (ROOT / "docs").mkdir(exist_ok=True)
     (ROOT / "docs" / "evaluation_results.json").write_text(json.dumps(out, indent=2), encoding="utf-8")

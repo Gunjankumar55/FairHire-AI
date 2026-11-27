@@ -248,7 +248,6 @@ export default function Jobs({ user }) {
             const runs = runsFor(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
             const attention = runs.filter((r) => r.stage === "manual_review").length;
-            const assessment = runs.filter((r) => r.stage === "assessment").length;
             const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className={`job-card ${editingId === job.id ? "editing" : ""}`} key={job.id}>
@@ -260,7 +259,6 @@ export default function Jobs({ user }) {
                   Job #{job.id} · criteria v{job.version} · {runs.length} candidate{runs.length === 1 ? "" : "s"}
                   {pending > 0 && <> · <strong>{pending} awaiting review</strong></>}
                   {attention > 0 && <> · <strong>{attention} need attention</strong></>}
-                  {assessment > 0 && <> · {assessment} assessment given</>}
                   {decided > 0 && <> · {decided} decided</>}
                 </div>
                 <ul className="criteria-list">

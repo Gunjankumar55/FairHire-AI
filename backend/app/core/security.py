@@ -27,7 +27,7 @@ load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 _AUTH_SECRET = os.getenv("AUTH_SECRET", "dev-only-insecure-secret-change-me").encode()
 TOKEN_TTL_SECONDS = int(os.getenv("TOKEN_TTL_SECONDS", "43200"))  # 12h demo session
 
-ROLES = ("recruiter", "hiring_manager", "compliance", "system_admin")
+ROLES = ("recruiter", "hiring_manager", "hr_operations", "system_admin")
 
 RESOURCES = {
     "users_settings": "Users & settings",
@@ -35,7 +35,8 @@ RESOURCES = {
     "candidates_resumes": "Candidates & resumes",
     "screenings_reports": "Screenings & reports",
     "audit_logs": "Audit logs",
-    "compliance_governance": "Compliance & governance",
+    "compliance_governance": "Governance & review",
+    "hr_operations": "HR operations",
 }
 ROLE_PERMISSIONS = {
     "recruiter": {
@@ -43,31 +44,31 @@ ROLE_PERMISSIONS = {
         "candidates_resumes": ("read", "write"),
         "screenings_reports": ("read", "write"),
         "audit_logs": ("read",),
-        "compliance_governance": ("read",),
     },
     "hiring_manager": {
         "jobs_criteria": ("read", "write"),
         "candidates_resumes": ("read",),
         "screenings_reports": ("read",),
         "audit_logs": ("read",),
-        "compliance_governance": ("read",),
     },
-    "compliance": {
+    "hr_operations": {
         "jobs_criteria": ("read",),
         "candidates_resumes": ("read",),
         "screenings_reports": ("read",),
         "audit_logs": ("read",),
+        "hr_operations": ("read", "write"),
         "compliance_governance": ("read", "write"),
     },
     "system_admin": {
         resource: ("read", "write", "delete") for resource in RESOURCES
     },
 }
+PERMISSION_ACTIONS = ("read", "write", "delete")
 
 DEMO_USERS = [
     {"name": "Riya Recruiter", "email": "recruiter@fairhire.demo", "role": "recruiter"},
     {"name": "Mohan Hiring Manager", "email": "manager@fairhire.demo", "role": "hiring_manager"},
-    {"name": "Priya Compliance", "email": "compliance@fairhire.demo", "role": "compliance"},
+    {"name": "Priya HR Operations", "email": "hr@fairhire.demo", "role": "hr_operations"},
     {"name": "Arun Administrator", "email": "admin@fairhire.demo", "role": "system_admin"},
 ]
 
@@ -126,6 +127,14 @@ def has_role(user: User, role: str) -> bool:
 
 
 def effective_permissions(user: User) -> dict[str, list[str]]:
+    if user.permissions is not None:
+        return {
+            resource: sorted({
+                action for action in (user.permissions.get(resource) or [])
+                if action in PERMISSION_ACTIONS
+            })
+            for resource in RESOURCES
+        }
     permissions = {resource: set() for resource in RESOURCES}
     for role in user_roles(user):
         for resource, actions in ROLE_PERMISSIONS[role].items():
@@ -134,6 +143,13 @@ def effective_permissions(user: User) -> dict[str, list[str]]:
 
 
 def _request_resource(path: str) -> str | None:
+    if path == "/hr/approvals" or (
+        path.startswith("/hr/")
+        and path.endswith(("/offer/approve", "/joining-letter/approve"))
+    ):
+        return "jobs_criteria"
+    if path.startswith("/hr"):
+        return "hr_operations"
     if path.startswith(("/admin", "/users")):
         return "users_settings"
     if path.startswith("/jobs"):

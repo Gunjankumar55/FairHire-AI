@@ -2,10 +2,10 @@ import React, { useEffect, useState } from "react";
 import { api, setSession } from "../api.js";
 
 const ROLE_CAN = {
-  recruiter: "Create jobs, upload resumes, run screening, and record final decisions",
-  hiring_manager: "Approve criteria and review hiring recommendations",
-  compliance: "Review fairness and screening quality; export your own activity",
-  system_admin: "Manage users, roles, configuration, and audit visibility",
+  recruiter: "Manage jobs and candidates, run screening, and record hiring decisions",
+  hiring_manager: "Approve job criteria and review candidates; no recruiter decision access by default",
+  hr_operations: "Coordinate interviews, verify documents, prepare approved letters, and manage onboarding and governance",
+  system_admin: "Manage users, roles, and system settings with broad workspace access",
 };
 
 export default function Login({ onLogin }) {
@@ -62,22 +62,9 @@ export default function Login({ onLogin }) {
     <div className="login-screen login-redesign">
       <div className="login-hero">
         <div className="login-brand">
-          <div className="brand-mark large">FH</div>
-          <div>
-            <h1>FairHire AI</h1>
-            <p className="brand-sub">Responsible recruitment workspace</p>
-          </div>
+          <img className="login-logo" src="/fairhire-logo.png" alt="FairHire AI" />
         </div>
         <p className="login-tag">Hire with clarity, evidence, and human control.</p>
-        <p className="muted" style={{ maxWidth: 560 }}>
-          FairHire helps teams screen resumes against approved criteria, trace every assessment to source evidence, and keep final decisions accountable.
-        </p>
-        <div className="hero-feature-grid">
-          <div className="hero-feature"><strong>Evidence-linked</strong><span>Every status ties to resume quote, page, and source.</span></div>
-          <div className="hero-feature"><strong>Role-based</strong><span>Recruiter, hiring manager, compliance, and admin access.</span></div>
-          <div className="hero-feature"><strong>Responsible AI</strong><span>PII masking, protected-attribute checks, audit trail.</span></div>
-          <div className="hero-feature"><strong>Human decision</strong><span>AI assists; people make the final call.</span></div>
-        </div>
       </div>
 
       <div className="login-card login-card-modern">

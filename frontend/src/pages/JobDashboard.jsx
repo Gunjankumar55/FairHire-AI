@@ -1,30 +1,20 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import ProfileLinks from "../components/ProfileLinks.jsx";
-import { canRecordDecision, canRecruit } from "../utils/access.js";
+import { canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference } from "../utils/formatDate.js";
 
-const PHASES = ["Evidence assessment", "Human review", "Assessment step", "Final decision"];
-
-function phaseFor(stage) {
-  if (stage === "screening") return 0;
-  if (stage === "awaiting_review" || stage === "manual_review") return 1;
-  if (stage === "assessment") return 2;
-  return 3;
-}
-
 export default function JobDashboard({ user }) {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("all");
   const [decisionFor, setDecisionFor] = useState(null);
-  const [assessmentFor, setAssessmentFor] = useState(null);
-  const [assessmentNotes, setAssessmentNotes] = useState("");
+  const [comparisonSelection, setComparisonSelection] = useState([]);
   const [review, setReview] = useState({
     final_decision: "interview",
     action: "accept",
@@ -32,9 +22,13 @@ export default function JobDashboard({ user }) {
     notes: "",
   });
   const [busy, setBusy] = useState(false);
+  const canCompare = hasAnyRole(user, ["recruiter", "hiring_manager"]);
 
   const load = () => api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => {
+    setComparisonSelection([]);
+    load();
+  }, [id]);
 
   const counts = data?.counts || {};
   const candidates = useMemo(() => {
@@ -42,6 +36,16 @@ export default function JobDashboard({ user }) {
     if (filter === "all") return rows;
     return rows.filter((c) => c.stage === filter);
   }, [data, filter]);
+  const selectedCriteriaVersion = data?.candidates.find((candidate) =>
+    comparisonSelection.includes(candidate.screening_id)
+  )?.criteria_version;
+
+  const compareSelected = () => {
+    if (comparisonSelection.length !== 2) return;
+    const params = new URLSearchParams();
+    comparisonSelection.forEach((screeningId) => params.append("screening_ids", screeningId));
+    navigate(`/jobs/${id}/compare?${params.toString()}`);
+  };
 
   const submitDecision = async (screeningId) => {
     setError(""); setNotice(""); setBusy(true);
@@ -63,21 +67,6 @@ export default function JobDashboard({ user }) {
         notes: "",
       });
       load();
-    } catch (e) { setError(e.message); }
-    finally { setBusy(false); }
-  };
-
-  const recordAssessment = async (screeningId) => {
-    setError(""); setNotice(""); setBusy(true);
-    try {
-      await api(`/screenings/${screeningId}/assessment`, {
-        method: "POST",
-        body: { notes: assessmentNotes },
-      });
-      setNotice("Assessment step recorded. No test or message was sent by FairHire.");
-      setAssessmentFor(null);
-      setAssessmentNotes("");
-      await load();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -114,9 +103,9 @@ export default function JobDashboard({ user }) {
         <div className="stage-card"><div className="n">{data.total_candidates}</div><div className="l">Total candidates</div></div>
         <div className="stage-card"><div className="n">{counts.awaiting_review || 0}</div><div className="l">Awaiting review</div></div>
         <div className="stage-card"><div className="n">{counts.manual_review || 0}</div><div className="l">Needs attention</div></div>
-        <div className="stage-card"><div className="n">{counts.assessment || 0}</div><div className="l">Assessment given</div></div>
         <div className="stage-card"><div className="n">{counts.shortlist || 0}</div><div className="l">Shortlist for next round</div></div>
         <div className="stage-card"><div className="n">{counts.interview || 0}</div><div className="l">Interview</div></div>
+        <div className="stage-card"><div className="n">{counts.selected || 0}</div><div className="l">Selected</div></div>
         <div className="stage-card"><div className="n">{counts.hold || 0}</div><div className="l">On hold</div></div>
         <div className="stage-card"><div className="n">{counts.reject || 0}</div><div className="l">Rejected</div></div>
       </div>
@@ -129,8 +118,24 @@ export default function JobDashboard({ user }) {
               Every candidate, every stage. A human decision is required before a report is produced.
             </p>
           </div>
-          <button className="btn ghost small" onClick={load}>Refresh</button>
+          <div className="row">
+            {canCompare && (
+              <button
+                className="btn small"
+                disabled={comparisonSelection.length !== 2}
+                onClick={compareSelected}
+              >
+                Compare candidates ({comparisonSelection.length}/2)
+              </button>
+            )}
+            <button className="btn ghost small" onClick={load}>Refresh</button>
+          </div>
         </div>
+        {canCompare && (
+          <p className="muted small">
+            Select two candidates assessed against the same criteria version. This is an evidence view, not a ranking or recommendation.
+          </p>
+        )}
 
         <div className="pipeline-filters">
           <button className={`filter-chip ${filter === "all" ? "active" : ""}`} onClick={() => setFilter("all")}>
@@ -153,10 +158,8 @@ export default function JobDashboard({ user }) {
 
         <div className="pipeline-list">
           {candidates.map((c) => {
-            const phase = phaseFor(c.stage);
-            const decided = ["shortlist", "interview", "hold", "reject"].includes(c.stage);
             const canReview = canRecordDecision(user) &&
-              ["awaiting_review", "manual_review", "assessment"].includes(c.stage);
+              ["awaiting_review", "manual_review"].includes(c.stage);
             return (
               <article className="pipeline-row" key={c.screening_id}>
                 <div>
@@ -164,55 +167,25 @@ export default function JobDashboard({ user }) {
                     <Link to={`/screening/${c.screening_id}`}>{c.candidate_label || c.candidate_reference}</Link>
                   </div>
                   <div className="candidate-sub">
-                    Reference {candidateReference(c.candidate_reference)} · {c.resume_filename}
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <ProfileLinks links={c.links} compact />
+                    Reference {candidateReference(c.candidate_reference)}
                   </div>
                 </div>
 
-                <div>
-                  <div className="stage-track">
-                    {PHASES.map((label, i) => (
-                      <div
-                        key={label}
-                        className={`stage-step ${i < phase ? "done" : ""} ${i === phase ? (c.stage === "manual_review" ? "attention" : decided ? "decision" : "current") : ""}`}
-                      >
-                        <div className="stage-bar" />
-                        <div className="stage-caption">{label}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <StatusBadge value={c.stage} />
-                    {c.pipeline_stage_note && (
-                      <div className="muted small" style={{ marginTop: 4 }}>{c.pipeline_stage_note}</div>
-                    )}
-                  </div>
+                <div className="pipeline-status">
+                  <span className="muted small">Current status:</span>
+                  <StatusBadge value={c.stage} />
                 </div>
 
                 <div className="pipeline-decision">
                   <div className="muted small">Evidence coverage</div>
                   <strong>{c.evidence_coverage == null ? "—" : `${c.evidence_coverage}%`}</strong>
-                  {decided ? (
-                    <div style={{ marginTop: 6 }}>
-                      <div className="muted small">Decision by {c.reviewer_name || "the recruiter"}</div>
-                      {c.decision_rationale && (
-                        <div className="muted small" title={c.decision_rationale}>
-                          “{c.decision_rationale.slice(0, 90)}{c.decision_rationale.length > 90 ? "…" : ""}”
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="muted small" style={{ marginTop: 6 }}>No human decision yet</div>
-                  )}
                 </div>
 
                 <div className="pipeline-actions row">
-                  <Link className="btn ghost small" to={`/screening/${c.screening_id}`}>Open</Link>
+                  <Link className="btn ghost small pipeline-open-action" to={`/screening/${c.screening_id}`}>Open</Link>
                   {canReview && (
                     <button
-                      className="btn small"
+                      className="btn small pipeline-final-action"
                       onClick={() => {
                         setDecisionFor(decisionFor === c.screening_id ? null : c.screening_id);
                         setReview({
@@ -226,42 +199,32 @@ export default function JobDashboard({ user }) {
                       {decisionFor === c.screening_id ? "Close" : "Final decision"}
                     </button>
                   )}
-                  {canRecruit(user) && c.stage === "awaiting_review" && (
-                    <button
-                      className="btn ghost small"
-                      onClick={() => {
-                        setAssessmentFor(assessmentFor === c.screening_id ? null : c.screening_id);
-                        setAssessmentNotes("");
-                      }}
+                  {canCompare && (
+                    <label
+                      className="comparison-select pipeline-compare-action"
+                      title={!c.assessments_available ? "Comparison is available after screening is complete." : undefined}
                     >
-                      {assessmentFor === c.screening_id ? "Close" : "Give assessment"}
-                    </button>
+                      <input
+                        type="checkbox"
+                        checked={comparisonSelection.includes(c.screening_id)}
+                        disabled={
+                          !c.assessments_available ||
+                          (comparisonSelection.length >= 2 && !comparisonSelection.includes(c.screening_id)) ||
+                          (comparisonSelection.length > 0 &&
+                            c.criteria_version !== selectedCriteriaVersion &&
+                            !comparisonSelection.includes(c.screening_id))
+                        }
+                        onChange={(event) => {
+                          setComparisonSelection((selected) => event.target.checked
+                            ? [...selected, c.screening_id]
+                            : selected.filter((screeningId) => screeningId !== c.screening_id));
+                        }}
+                        aria-label={`Select ${c.candidate_label || c.candidate_reference} for comparison`}
+                      />
+                      Compare
+                    </label>
                   )}
                 </div>
-
-                {assessmentFor === c.screening_id && (
-                  <div className="decision-inline" style={{ gridColumn: "1 / -1" }}>
-                    <h3>Record an assessment step</h3>
-                    <p className="muted small">
-                      This records an assessment given outside FairHire. It does not send a test or message.
-                    </p>
-                    <label>Assessment details
-                      <textarea
-                        rows={2}
-                        value={assessmentNotes}
-                        onChange={(e) => setAssessmentNotes(e.target.value)}
-                        placeholder="For example: coding assessment sent on 12 June; due date 16 June."
-                      />
-                    </label>
-                    <button
-                      className="btn"
-                      disabled={busy || !assessmentNotes.trim()}
-                      onClick={() => recordAssessment(c.screening_id)}
-                    >
-                      {busy ? "Recording…" : "Mark assessment given"}
-                    </button>
-                  </div>
-                )}
 
                 {decisionFor === c.screening_id && (
                   <div className="decision-inline" style={{ gridColumn: "1 / -1" }}>
@@ -270,6 +233,7 @@ export default function JobDashboard({ user }) {
                         <select value={review.final_decision} onChange={(e) => setReview({ ...review, final_decision: e.target.value })}>
                           <option value="shortlist">Shortlist for next round</option>
                           <option value="interview">Interview</option>
+                          <option value="selected">Selected</option>
                           <option value="hold">On hold</option>
                           <option value="reject">Reject</option>
                         </select>
@@ -316,39 +280,22 @@ export default function JobDashboard({ user }) {
         </div>
       </section>
 
-      <div className="two-col">
-        <section className="panel">
-          <h2>Approved criteria</h2>
-          {job.description && <p className="muted">{job.description}</p>}
-          <ol className="criteria-list numbered">
-            {criteria.map((c) => (
-              <li key={c.id}>
-                <strong>{c.name}</strong> <span className={`tag ${c.type}`}>{c.type}</span>
-                <div className="muted small">{c.description || "No measurable description."} · weight {c.weight}</div>
-              </li>
-            ))}
-          </ol>
-          <p className="muted small mb-0">
-            The pipeline always uses this approved criteria version. Editing criteria creates a new
-            version and clears the approval.
-          </p>
-        </section>
-
-        <section className="panel">
-          <h2>What the pipeline means</h2>
-          <ul className="plain-list">
-            <li><strong>Screening &amp; AI assessment</strong> — the resume is parsed, chunked and searched; the model proposes evidence only.</li>
-            <li><strong>Human review</strong> — the workflow pauses so the recruiter can read the cited resume evidence and any attention notes.</li>
-            <li><strong>Assessment step</strong> — the recruiter may record that an assessment was given externally; FairHire does not send one.</li>
-            <li><strong>Final decision</strong> — the recruiter records shortlist for next round, interview, hold or reject with a mandatory rationale.</li>
-          </ul>
-          <div className="callout-note">
-            <strong>No automatic rejection.</strong> “Not Evidenced” means the resume did not contain the
-            evidence; it is not a claim that the candidate lacks the skill. HR Compliance reviews
-            fairness and governance, while the recruiter remains responsible for the final decision.
-          </div>
-        </section>
-      </div>
+      <section className="panel">
+        <h2>Approved criteria</h2>
+        {job.description && <p className="muted">{job.description}</p>}
+        <ol className="criteria-list numbered">
+          {criteria.map((c) => (
+            <li key={c.id}>
+              <strong>{c.name}</strong> <span className={`tag ${c.type}`}>{c.type}</span>
+              <div className="muted small">{c.description || "No measurable description."} · weight {c.weight}</div>
+            </li>
+          ))}
+        </ol>
+        <p className="muted small mb-0">
+          The pipeline always uses this approved criteria version. Editing criteria creates a new
+          version and clears the approval.
+        </p>
+      </section>
     </div>
   );
 }

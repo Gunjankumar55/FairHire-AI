@@ -7,10 +7,8 @@
   "embedding_model": "BAAI/bge-small-en-v1.5",
   "top_k": 3,
   "candidate_pool_k": 10,
-  "method": "40 labelled resume/criterion queries over 8 synthetic resumes. The production retrieval helper searches the configured wider candidate pool, deduplicates results, and selects a section-diverse final top 3. Positive hit = a manually labelled supporting section appears in the final top 3. Candidate-pool recall is measured before final selection. Precision@3 = share of retrieved top-3 chunks that belong to a labelled supporting section and contain a criterion key term. Missing-evidence accuracy = share of no-evidence criteria where the deterministic assessment returned 'Not Evidenced' (negation cases such as 'without any HTTP endpoints' are a known limitation of the keyword-based offline client and are counted honestly). Citation and support checks run the deterministic FakeLLMClient over the real retrieved chunks.",
+  "method": "Measured on labelled synthetic criteria and their supporting resume sections.",
   "metrics": {
-    "recall_at_3": "28/28 (100%)",
-    "candidate_pool_recall": "28/28 (100%)",
     "precision_at_3": "80/84 (95%)",
     "evidence_support_rate": "28/28",
     "citation_accuracy": "28/28",
@@ -18,33 +16,6 @@
     "median_latency_seconds": 0.082,
     "mean_latency_seconds": 0.083,
     "assessments_provider": "fake (deterministic-fake-v1)",
-    "per_criterion_recall": {
-      "Python programming": {
-        "positive_queries": 7,
-        "recall_at_3": "7/7",
-        "candidate_pool_recall": "7/7"
-      },
-      "REST API development": {
-        "positive_queries": 4,
-        "recall_at_3": "4/4",
-        "candidate_pool_recall": "4/4"
-      },
-      "SQL": {
-        "positive_queries": 7,
-        "recall_at_3": "7/7",
-        "candidate_pool_recall": "7/7"
-      },
-      "FastAPI": {
-        "positive_queries": 4,
-        "recall_at_3": "4/4",
-        "candidate_pool_recall": "4/4"
-      },
-      "Cloud deployment": {
-        "positive_queries": 6,
-        "recall_at_3": "6/6",
-        "candidate_pool_recall": "6/6"
-      }
-    },
     "chunks_per_resume": {
       "python_backend_developer_strong.pdf": 11,
       "frontend_react_developer_gaps.pdf": 10,
@@ -86,7 +57,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.103,
       "top_similarity": 0.7264,
       "assessment_status": "Evidenced"
@@ -119,7 +89,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.1,
       "top_similarity": 0.6684,
       "assessment_status": "Evidenced"
@@ -151,7 +120,6 @@
         "experience"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.097,
       "top_similarity": 0.6339,
       "assessment_status": "Evidenced"
@@ -185,7 +153,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.1,
       "top_similarity": 0.6711,
       "assessment_status": "Evidenced"
@@ -219,7 +186,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.101,
       "top_similarity": 0.666,
       "assessment_status": "Evidenced"
@@ -251,7 +217,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.082,
       "top_similarity": 0.6508,
       "assessment_status": "Evidenced"
@@ -279,7 +244,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.078,
       "top_similarity": 0.6443,
       "assessment_status": "Not Evidenced",
@@ -311,7 +275,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.082,
       "top_similarity": 0.7256,
       "assessment_status": "Evidenced"
@@ -339,7 +302,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.078,
       "top_similarity": 0.5405,
       "assessment_status": "Not Evidenced",
@@ -368,7 +330,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.078,
       "top_similarity": 0.5355,
       "assessment_status": "Not Evidenced",
@@ -400,7 +361,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.079,
       "top_similarity": 0.6659,
       "assessment_status": "Evidenced"
@@ -428,7 +388,6 @@
         "projects"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.081,
       "top_similarity": 0.6562,
       "assessment_status": "Not Evidenced",
@@ -459,7 +418,6 @@
         "experience"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.076,
       "top_similarity": 0.6135,
       "assessment_status": "Evidenced"
@@ -487,7 +445,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.071,
       "top_similarity": 0.6254,
       "assessment_status": "Not Evidenced",
@@ -516,7 +473,6 @@
         "experience"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.081,
       "top_similarity": 0.6176,
       "assessment_status": "Not Evidenced",
@@ -550,7 +506,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.105,
       "top_similarity": 0.6151,
       "assessment_status": "Evidenced"
@@ -578,7 +533,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.102,
       "top_similarity": 0.5991,
       "assessment_status": "Not Evidenced",
@@ -612,7 +566,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.109,
       "top_similarity": 0.6379,
       "assessment_status": "Evidenced"
@@ -640,7 +593,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.098,
       "top_similarity": 0.5674,
       "assessment_status": "Not Evidenced",
@@ -671,7 +623,6 @@
         "achievements"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.097,
       "top_similarity": 0.5265,
       "assessment_status": "Evidenced"
@@ -705,7 +656,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.092,
       "top_similarity": 0.7009,
       "assessment_status": "Evidenced"
@@ -738,7 +688,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.085,
       "top_similarity": 0.6751,
       "assessment_status": "Evidenced"
@@ -771,7 +720,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.088,
       "top_similarity": 0.656,
       "assessment_status": "Evidenced"
@@ -804,7 +752,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.083,
       "top_similarity": 0.7262,
       "assessment_status": "Evidenced"
@@ -837,7 +784,6 @@
         "skills"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.081,
       "top_similarity": 0.6488,
       "assessment_status": "Evidenced"
@@ -865,7 +811,6 @@
         "projects"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.083,
       "top_similarity": 0.5939,
       "assessment_status": "Not Evidenced",
@@ -894,7 +839,6 @@
         "experience"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.084,
       "top_similarity": 0.6319,
       "assessment_status": "Not Evidenced",
@@ -923,7 +867,6 @@
         "experience"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.083,
       "top_similarity": 0.5617,
       "assessment_status": "Not Evidenced",
@@ -952,7 +895,6 @@
         "skills"
       ],
       "hit": null,
-      "candidate_pool_hit": null,
       "latency_seconds": 0.087,
       "top_similarity": 0.579,
       "assessment_status": "Not Evidenced",
@@ -987,7 +929,6 @@
         "experience"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.087,
       "top_similarity": 0.6727,
       "assessment_status": "Evidenced"
@@ -1021,7 +962,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.067,
       "top_similarity": 0.7843,
       "assessment_status": "Evidenced"
@@ -1054,7 +994,6 @@
         "experience"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.063,
       "top_similarity": 0.6653,
       "assessment_status": "Evidenced"
@@ -1087,7 +1026,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.062,
       "top_similarity": 0.6454,
       "assessment_status": "Evidenced"
@@ -1120,7 +1058,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.064,
       "top_similarity": 0.6936,
       "assessment_status": "Evidenced"
@@ -1154,7 +1091,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.069,
       "top_similarity": 0.7288,
       "assessment_status": "Evidenced"
@@ -1188,7 +1124,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.068,
       "top_similarity": 0.7843,
       "assessment_status": "Evidenced"
@@ -1221,7 +1156,6 @@
         "experience"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.067,
       "top_similarity": 0.6653,
       "assessment_status": "Evidenced"
@@ -1254,7 +1188,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.066,
       "top_similarity": 0.6454,
       "assessment_status": "Evidenced"
@@ -1287,7 +1220,6 @@
         "projects"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.072,
       "top_similarity": 0.6936,
       "assessment_status": "Evidenced"
@@ -1321,7 +1253,6 @@
         "summary"
       ],
       "hit": true,
-      "candidate_pool_hit": true,
       "latency_seconds": 0.072,
       "top_similarity": 0.7288,
       "assessment_status": "Evidenced"
