@@ -276,10 +276,6 @@ export default function CandidateIntake({ user }) {
                   </li>
                 ))}
               </ol>
-              <div className="callout-note">
-                Retrieval returns the top 3 chunks per criterion. Missing evidence is recorded as
-                “Not Evidenced”, never as a negative claim. Every run pauses for the recruiter.
-              </div>
             </>
           )}
         </section>

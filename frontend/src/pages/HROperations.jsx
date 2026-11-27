@@ -28,6 +28,7 @@ export default function HROperations({ approvalsOnly = false }) {
   const [governanceData, setGovernanceData] = useState(null);
   const [governanceError, setGovernanceError] = useState("");
   const [cases, setCases] = useState([]);
+  const [approvalsLoading, setApprovalsLoading] = useState(approvalsOnly);
   const [caseId, setCaseId] = useState(null);
   const casePanelRef = useRef(null);
   const [templates, setTemplates] = useState(EMPTY_TEMPLATES);
@@ -80,6 +81,7 @@ export default function HROperations({ approvalsOnly = false }) {
 
   const load = async () => {
     setError("");
+    if (approvalsOnly) setApprovalsLoading(true);
     try {
       if (approvalsOnly) {
         setCases(await api("/hr/approvals"));
@@ -100,6 +102,8 @@ export default function HROperations({ approvalsOnly = false }) {
       }
     } catch (e) {
       setError(e.message);
+    } finally {
+      if (approvalsOnly) setApprovalsLoading(false);
     }
   };
 
@@ -296,7 +300,8 @@ export default function HROperations({ approvalsOnly = false }) {
         </header>
         {error && <div className="alert error">{error}</div>}
         {notice && <div className="alert success">{notice}</div>}
-        {!cases.length && <div className="panel empty">No HR letters are waiting for approval.</div>}
+        {approvalsLoading && <div className="panel empty">Loading letter requests…</div>}
+        {!approvalsLoading && !error && !cases.length && <div className="panel empty">No HR letters are waiting for approval.</div>}
         {cases.map((row) => (
           <section className="panel" key={row.id}>
             <h2>{row.candidate_label} · {row.job_title}</h2>
@@ -577,7 +582,7 @@ export default function HROperations({ approvalsOnly = false }) {
                   <button className="btn ghost small" disabled={busy !== "" || !offerTerms.start_date}
                           onClick={previewOffer}>Generate / refresh preview</button>
                   {selectedCase.offer.status === "approved" && (
-                    <button className="btn small" disabled={busy !== ""} onClick={sendOffer}>Simulate approved offer send</button>
+                    <button className="btn small" disabled={busy !== ""} onClick={sendOffer}>Send approved offer (simulated)</button>
                   )}
                 </div>
                 {selectedCase.offer.sent_at && <p className="muted small">Offer simulated as sent {formatIST(selectedCase.offer.sent_at)}. No email was delivered.</p>}
@@ -618,7 +623,7 @@ export default function HROperations({ approvalsOnly = false }) {
                   <button className="btn ghost" disabled={busy !== "" || !selectedCase.onboarding.joining_date || selectedCase.offer.response !== "accepted"}
                           onClick={previewJoining}>Generate joining letter preview</button>
                   {selectedCase.onboarding.joining_letter_status === "approved" && (
-                    <button className="btn" disabled={busy !== ""} onClick={sendJoining}>Simulate approved joining-letter send</button>
+                    <button className="btn" disabled={busy !== ""} onClick={sendJoining}>Send approved joining letter (simulated)</button>
                   )}
                 </div>
                 {selectedCase.offer.response !== "accepted" && (
@@ -642,18 +647,22 @@ export default function HROperations({ approvalsOnly = false }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Letter templates</h2>
+          <h2>Reusable letter templates</h2>
           <select value={templateKind} onChange={(e) => setTemplateKind(e.target.value)}>
             <option value="offer">Offer</option><option value="joining">Joining</option>
           </select>
         </div>
-        <p className="muted small">Supported fields: {(templates[templateKind]?.available_fields || []).map((field) => `{{${field}}}`).join(", ")}</p>
+        <p className="muted small">
+          Save changes the reusable text used for future candidate previews; it does not send anything.
+          Open a candidate to generate a letter, request manager approval, then send it from that profile.
+        </p>
+        <p className="muted small">Available fields: {(templates[templateKind]?.available_fields || []).map((field) => `{{${field}}}`).join(", ")}</p>
         <div className="stack">
           <label>Subject template<input value={templateDraft.subject_template}
             onChange={(e) => setTemplateDraft({ ...templateDraft, subject_template: e.target.value })} /></label>
           <label>Body template<textarea rows={7} value={templateDraft.body_template}
             onChange={(e) => setTemplateDraft({ ...templateDraft, body_template: e.target.value })} /></label>
-          <button className="btn ghost" disabled={busy !== ""} onClick={updateTemplate}>Save template</button>
+          <button className="btn ghost" disabled={busy !== ""} onClick={updateTemplate}>Save reusable template</button>
         </div>
       </section>
 

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canRecordDecision, canRecruit, hasRole } from "../utils/access.js";
+import { canRecordDecision, canRecruit, hasAnyRole, hasRole } from "../utils/access.js";
 import { candidateReference } from "../utils/formatDate.js";
 
 export default function Dashboard({ user }) {
@@ -10,6 +10,8 @@ export default function Dashboard({ user }) {
   const [screenings, setScreenings] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
+  const [pendingLetterApprovals, setPendingLetterApprovals] = useState(null);
+  const [approvalsError, setApprovalsError] = useState("");
 
   useEffect(() => {
     Promise.all([api("/dashboard"), api("/screenings"), api("/jobs")])
@@ -21,12 +23,27 @@ export default function Dashboard({ user }) {
       .catch((e) => setError(e.message));
   }, []);
 
+  useEffect(() => {
+    if (!hasAnyRole(user, ["hiring_manager", "system_admin"])) return;
+    api("/hr/approvals")
+      .then(setPendingLetterApprovals)
+      .catch((e) => setApprovalsError(e.message));
+  }, [user]);
+
   const awaiting = screenings.filter((s) => s.stage === "awaiting_review");
   const attention = screenings.filter((s) => s.stage === "manual_review");
   const byJob = (jobId) => screenings.filter((s) => s.job_id === jobId);
   const recent = screenings.slice(0, 6);
   const firstName = (user?.name || "there").split(" ")[0];
   const isAdmin = hasRole(user, "system_admin");
+  const letterApprovalRequests = (pendingLetterApprovals || []).flatMap((row) => [
+    ...(row.offer.status === "pending_approval"
+      ? [{ key: `offer-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Offer letter", subject: row.offer.subject }]
+      : []),
+    ...(row.onboarding.joining_letter_status === "pending_approval"
+      ? [{ key: `joining-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Joining letter", subject: row.onboarding.joining_subject }]
+      : []),
+  ]);
 
   const exportMyActivity = async () => {
     try {
@@ -94,6 +111,33 @@ export default function Dashboard({ user }) {
           A workflow stage did not complete; the recruiter must inspect the failure and record an
           accountable manual decision. <Link to="/screening">Open screening runs →</Link>
         </div>
+      )}
+
+      {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Letter requests for your approval</h2>
+              <p className="muted small mb-0">HR-prepared offer and joining letters appear here for your review.</p>
+            </div>
+            <Link to="/hr/approvals" className="btn ghost small">Open approvals</Link>
+          </div>
+          {approvalsError && <div className="alert error">{approvalsError}</div>}
+          {!approvalsError && pendingLetterApprovals === null && <div className="empty">Loading approval requests…</div>}
+          {!approvalsError && pendingLetterApprovals !== null && !letterApprovalRequests.length && (
+            <div className="empty">No letter requests are waiting for your approval.</div>
+          )}
+          {!!letterApprovalRequests.length && (
+            <ul className="plain-list">
+              {letterApprovalRequests.map((request) => (
+                <li key={request.key}>
+                  <strong>{request.kind}</strong> · {request.candidate} · {request.job}
+                  {request.subject && <div className="muted small">{request.subject}</div>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       <section className="panel">

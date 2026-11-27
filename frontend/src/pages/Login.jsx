@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { api, setSession } from "../api.js";
 
-const ROLE_CAN = {
-  recruiter: "Manage jobs and candidates, run screening, and record hiring decisions",
-  hiring_manager: "Approve job criteria and review candidates; no recruiter decision access by default",
-  hr_operations: "Coordinate interviews, verify documents, prepare approved letters, and manage onboarding and governance",
-  system_admin: "Manage users, roles, and system settings with broad workspace access",
+const ROLE_LABELS = {
+  recruiter: "Recruiter",
+  hiring_manager: "Hiring Manager",
+  hr_operations: "HR Operations",
+  system_admin: "Administrator",
 };
 
 export default function Login({ onLogin }) {
@@ -69,11 +69,11 @@ export default function Login({ onLogin }) {
 
       <div className="login-card login-card-modern">
         <h2>Sign in</h2>
-        <p className="muted">Choose your profile to continue. Press Enter or click Sign in.</p>
+        <p className="muted">Select a role or enter its email.</p>
         {notice && <div className="alert warn">{notice}</div>}
         {error && <div className="alert error">{error}</div>}
 
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); login(); }}>
+        <form className="stack login-form" onSubmit={(e) => { e.preventDefault(); login(); }}>
           <label>Email / profile
             <input
               list="demo-users"
@@ -86,13 +86,10 @@ export default function Login({ onLogin }) {
               {users.map((u) => <option key={u.email} value={u.email}>{u.name} — {u.role.replace("_", " ")}</option>)}
             </datalist>
           </label>
-          <p className="muted small mb-0">
-            Demo profiles use email-only sign-in. This is a local prototype identity flow, not production authentication.
-          </p>
           <button type="submit" className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
 
-        <div className="login-divider"><span>Quick profiles</span></div>
+        <div className="login-divider"><span>Profiles</span></div>
         <div className="demo-users compact">
           {users.map((u) => (
             <button
@@ -107,7 +104,7 @@ export default function Login({ onLogin }) {
               <span className={`avatar role-${u.role}`}>{u.name.slice(0, 1)}</span>
               <span className="demo-user-text">
                 <strong>{u.name}</strong>
-                <small>{u.role.replace("_", " ")} · {ROLE_CAN[u.role]}</small>
+                <small>{ROLE_LABELS[u.role] || u.role.replace("_", " ")}</small>
               </span>
               <span className="demo-user-go">{busy && selected?.email === u.email ? "…" : "→"}</span>
             </button>

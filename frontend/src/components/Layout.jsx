@@ -29,7 +29,7 @@ const links = [
   { to: "/candidates", label: "Candidates", icon: "users", roles: ["recruiter", "hiring_manager"] },
   { to: "/screening", label: "Screening runs", icon: "runs" },
   { to: "/hr", label: "HR operations", icon: "users", roles: ["hr_operations"] },
-  { to: "/hr/approvals", label: "HR approvals", icon: "shield", roles: ["hiring_manager"] },
+  { to: "/hr/approvals", label: "Letter approvals", icon: "shield", roles: ["hiring_manager"] },
   { to: "/admin", label: "Administration", icon: "settings", roles: ["system_admin"] },
   { to: "/how-it-works", label: "How it works", icon: "help", roles: ["system_admin"] },
   { to: "/audit", label: "Audit logs", icon: "history", roles: ["system_admin"] },
