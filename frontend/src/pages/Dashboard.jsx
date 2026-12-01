@@ -12,6 +12,7 @@ export default function Dashboard({ user }) {
   const [error, setError] = useState("");
   const [pendingLetterApprovals, setPendingLetterApprovals] = useState(null);
   const [approvalsError, setApprovalsError] = useState("");
+  const [hrNotifications, setHrNotifications] = useState([]);
 
   useEffect(() => {
     Promise.all([api("/dashboard"), api("/screenings"), api("/jobs")])
@@ -28,6 +29,11 @@ export default function Dashboard({ user }) {
     api("/hr/approvals")
       .then(setPendingLetterApprovals)
       .catch((e) => setApprovalsError(e.message));
+  }, [user]);
+
+  useEffect(() => {
+    if (!hasRole(user, "hr_operations")) return;
+    api("/hr/notifications").then(setHrNotifications).catch(() => setHrNotifications([]));
   }, [user]);
 
   const awaiting = screenings.filter((s) => s.stage === "awaiting_review");
@@ -95,6 +101,17 @@ export default function Dashboard({ user }) {
         </div>
       </div>
 
+      {!!hrNotifications.length && (
+        <div className="alert warn hr-highlight" role="status">
+          <strong>
+            {hrNotifications.length} recruiter hand-off{hrNotifications.length === 1 ? "" : "s"} waiting for HR.
+          </strong>{" "}
+          {hrNotifications[0].candidate_label} · {hrNotifications[0].job_title} —{" "}
+          {hrNotifications[0].message || hrNotifications[0].kind.replaceAll("_", " ")}.{" "}
+          <Link to="/hr">Open HR Operations →</Link>
+        </div>
+      )}
+
       {!!awaiting.length && (
         <div className="alert info">
           <strong>{awaiting.length} candidate{awaiting.length === 1 ? "" : "s"} need a human decision.</strong>{" "}
@@ -158,7 +175,7 @@ export default function Dashboard({ user }) {
             const runs = byJob(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
             const attention = runs.filter((r) => r.stage === "manual_review").length;
-            const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "selected", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className="job-card" key={job.id}>
                 <div className="row space-between">
@@ -174,6 +191,9 @@ export default function Dashboard({ user }) {
                 </div>
                 <div className="job-actions">
                   <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
+                  {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
+                    <Link className="btn ghost small" to={`/manager-digest/${job.id}`}>Sign-off digest</Link>
+                  )}
                   <Link className="btn ghost small" to={`/candidates?job=${job.id}`}>Add candidates</Link>
                 </div>
               </article>

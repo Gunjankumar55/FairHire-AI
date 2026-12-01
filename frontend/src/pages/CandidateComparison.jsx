@@ -160,7 +160,7 @@ export default function CandidateComparison() {
             <div className="comparison-heading-title">
               <h2>{candidate.candidate_label}</h2>
               {winnerReference && (
-                <span className={`badge ${candidate.candidate_reference === winnerReference ? "green" : "red"}`}>
+                <span className={`badge ${candidate.candidate_reference === winnerReference ? "green" : "slate"}`}>
                   {candidate.candidate_reference === winnerReference ? "Evidence pick" : "Other candidate"}
                 </span>
               )}

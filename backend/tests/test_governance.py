@@ -52,6 +52,20 @@ def test_on_hold_decision_is_recorded_and_reported(client, headers_for):
     assert report["human_decision"]["final_decision"] == "hold"
 
 
+def test_selected_decision_is_in_governance_and_admin_policy(client, headers_for):
+    _run(client, headers_for, decision="selected")
+
+    governance = client.get(
+        "/compliance/dashboard", headers=headers_for("hr_operations")
+    ).json()
+    admin = client.get(
+        "/admin/overview", headers=headers_for("system_admin")
+    ).json()
+
+    assert governance["decision_mix"]["selected"] == 1
+    assert admin["policy"]["decision_options"]["selected"] == "Selected"
+
+
 def test_email_draft_requires_decision_and_records_prepared_not_sent(client, headers_for):
     _, _, pending = _run(client, headers_for)
     draft = client.post(
@@ -94,6 +108,28 @@ def test_email_draft_requires_decision_and_records_prepared_not_sent(client, hea
         ).json()
     }
     assert "screening.communication_prepared" in actions
+
+
+def test_hr_operations_can_prepare_candidate_communication(client, headers_for):
+    _, _, run = _run(client, headers_for, decision="interview")
+    hr = headers_for("hr_operations")
+    draft = client.post(
+        f"/screenings/{run['id']}/communication/draft",
+        headers=hr,
+        json={"recipient": "candidate@example.com", "note": "HR follow-up."},
+    )
+    assert draft.status_code == 200, draft.text
+    body = draft.json()
+
+    prepared = client.post(
+        f"/screenings/{run['id']}/communication/prepare",
+        headers=hr,
+        json={"recipient": "candidate@example.com", "subject": body["subject"],
+              "body": body["body"], "prepared_confirmed": True},
+    )
+    assert prepared.status_code == 200, prepared.text
+    assert prepared.json()["status"] == "prepared_not_sent"
+    assert prepared.json()["sent"] is False
 
 
 def test_pdf_is_served_only_with_auth(anon_client, client, headers_for):

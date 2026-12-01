@@ -18,6 +18,23 @@ def test_index_then_chunks(client):
     assert all("Aarav" not in c["text"] for c in chunks)  # header not indexed
 
 
+def test_index_excludes_protected_attributes(client):
+    """BRD 5.5 applies to the standalone indexing API too, not only the screening node."""
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("p.pdf", make_pdf([
+            SAMPLE_RESUME + "\nGender: Female\nMarital status: Single"
+        ]), "application/pdf")},
+    ).json()
+    response = client.post(f"/rag/index/{resume['id']}")
+    assert response.status_code == 200, response.text
+    assert response.json()["privacy"]["lines_removed"] >= 2
+    chunks = client.get(f"/rag/chunks/{resume['id']}").json()
+    combined = " ".join(chunk["text"] for chunk in chunks)
+    assert "Female" not in combined
+    assert "Marital" not in combined
+
+
 def test_evidence_top3_with_provenance(client):
     job, resume = _setup(client)
     client.post(f"/rag/index/{resume['id']}")

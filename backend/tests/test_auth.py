@@ -1,5 +1,5 @@
 """Demo authentication and backend-enforced role permissions."""
-from app.database.models import User
+from app.database.models import AuditEvent, User
 from app.database.connection import seed_demo_users
 
 JOB = {
@@ -39,9 +39,19 @@ def test_seed_migrates_priya_to_hr_and_retires_asha(db_session_factory):
         roles=["hr_operations"],
         active=True,
     )
-    db.add(asha)
+    legacy = User(
+        name="Riya Recruiter (old demo)",
+        email="recruiter@recruitlens.demo",
+        role="recruiter",
+        roles=["recruiter"],
+        active=True,
+    )
+    db.add_all([asha, legacy])
+    db.flush()
+    # A referenced legacy identity is preserved (inactive) for audit history.
+    db.add(AuditEvent(actor_id=asha.id, actor_role="hr_operations", action="legacy.seed_test"))
     db.commit()
-    priya_id, asha_id = priya.id, asha.id
+    priya_id, asha_id, legacy_id = priya.id, asha.id, legacy.id
 
     seed_demo_users(db)
 
@@ -51,8 +61,11 @@ def test_seed_migrates_priya_to_hr_and_retires_asha(db_session_factory):
     assert migrated_priya.name == "Priya HR Operations"
     assert migrated_priya.active is True
     assert migrated_priya.roles == ["hr_operations"]
+    assert retired_asha is not None
     assert retired_asha.email.endswith("@fairhire.invalid")
     assert retired_asha.active is False
+    # An unreferenced old demo account is removed rather than shown as a duplicate person.
+    assert db.get(User, legacy_id) is None
     assert db.query(User).filter(
         User.active.is_(True), User.role == "hr_operations"
     ).count() == 1

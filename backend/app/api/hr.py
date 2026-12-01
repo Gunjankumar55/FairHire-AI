@@ -12,8 +12,8 @@ from app.core.config import settings
 from app.core.security import require_roles
 from app.database.connection import get_db
 from app.database.models import (
-    Candidate, HRCase, HRDocument, HRInterview, HRLetterTemplate, Job, Resume,
-    ScreeningRun, User,
+    Candidate, HRActionRequest, HRCase, HRDocument, HRInterview, HRLetterTemplate, Job,
+    OfferLetter, OutboxMessage, Resume, ScreeningRun, User,
 )
 from app.services import audit, mail_delivery
 from app.services.communication import extract_email
@@ -125,6 +125,62 @@ def _candidate_details(db: Session, case: HRCase) -> tuple[ScreeningRun | None, 
     return run, job, resume, candidate
 
 
+def _offer_letter(db: Session, case: HRCase) -> OfferLetter | None:
+    return (db.query(OfferLetter)
+            .filter(OfferLetter.hr_case_id == case.id).first())
+
+
+def _offer_state(case: HRCase, letter: OfferLetter | None) -> str:
+    """One lowercase status for the existing HR screens, backed by OfferLetter when present."""
+    if letter:
+        return {
+            "PENDING_MANAGER_APPROVAL": "pending_approval",
+            "MANAGER_APPROVED": "approved",
+            "CHANGES_REQUESTED": "changes_requested",
+            "SENT_TO_CANDIDATE": "sent",
+        }.get(letter.status, case.offer_status)
+    return case.offer_status
+
+
+def _outbox_payload(message: OutboxMessage) -> dict:
+    return {
+        "id": message.id,
+        "kind": message.kind,
+        "recipient": message.recipient,
+        "subject": message.subject,
+        "body": message.body,
+        "status": message.status,
+        "delivery_mode": message.delivery_mode,
+        "offer_letter_id": message.offer_letter_id,
+        "hr_case_id": message.hr_case_id,
+        "screening_run_id": message.screening_run_id,
+        "created_by": message.created_by,
+        "created_at": _datetime_iso(message.created_at),
+    }
+
+
+def _task_payload(db: Session, task: HRActionRequest) -> dict:
+    case = db.get(HRCase, task.hr_case_id)
+    run, job, resume, candidate = _candidate_details(db, case) if case else (None, None, None, None)
+    requester = db.get(User, task.requested_by) if task.requested_by else None
+    return {
+        "id": task.id,
+        "kind": task.kind,
+        "message": task.message,
+        "priority": task.priority,
+        "status": task.status,
+        "requested_by": requester.name if requester else "Recruiter",
+        "created_at": _datetime_iso(task.created_at),
+        "resolved_at": _datetime_iso(task.resolved_at),
+        "resolution_note": task.resolution_note,
+        "hr_case_id": task.hr_case_id,
+        "screening_id": task.screening_run_id,
+        "candidate_label": candidate.display_name if candidate else "Candidate",
+        "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
+        "job_title": job.title if job else "Role",
+    }
+
+
 def _candidate_email(resume: Resume | None, override: str | None = None) -> str:
     recipient = (override or (extract_email(resume.extracted_text) if resume else "")).strip()
     if not _EMAIL.fullmatch(recipient):
@@ -152,6 +208,10 @@ def _case_payload(db: Session, case: HRCase) -> dict:
     interview = case.interview
     decision = run.decision if run else None
     reviewer = db.get(User, decision.reviewer_id) if decision else None
+    letter = _offer_letter(db, case)
+    outbox = (db.query(OutboxMessage)
+              .filter(OutboxMessage.hr_case_id == case.id, OutboxMessage.kind == "offer")
+              .order_by(OutboxMessage.id.desc()).first())
     return {
         "id": case.id,
         "screening_id": run.id if run else None,
@@ -175,7 +235,7 @@ def _case_payload(db: Session, case: HRCase) -> dict:
             "interviewer": interview.interviewer,
             "recipient": interview.recipient,
             "invitation_sent_at": _datetime_iso(interview.invitation_sent_at),
-            "delivery_mode": mail_delivery.DELIVERY_MODE if interview.invitation_sent_at else None,
+            "delivery_mode": interview.delivery_mode if interview.invitation_sent_at else None,
         } if interview else None,
         "documents": [
             {
@@ -186,12 +246,15 @@ def _case_payload(db: Session, case: HRCase) -> dict:
                 "status": document.status,
                 "rejection_reason": document.rejection_reason,
                 "request_sent_at": _datetime_iso(document.request_sent_at),
-                "delivery_mode": mail_delivery.DELIVERY_MODE if document.request_sent_at else None,
+                "delivery_mode": document.delivery_mode if document.request_sent_at else None,
             }
             for document in case.documents
         ],
         "offer": {
-            "status": case.offer_status,
+            "status": _offer_state(case, letter),
+            "letter_id": letter.id if letter else None,
+            "letter_version": letter.version if letter else None,
+            "outbox_id": outbox.id if outbox else None,
             "subject": case.offer_subject,
             "body": case.offer_body,
             "start_date": case.offer_start_date.isoformat() if case.offer_start_date else None,
@@ -200,7 +263,7 @@ def _case_payload(db: Session, case: HRCase) -> dict:
             "employment_type": case.offer_employment_type,
             "approval_note": case.offer_approval_note,
             "sent_at": _datetime_iso(case.offer_sent_at),
-            "delivery_mode": mail_delivery.DELIVERY_MODE if case.offer_sent_at else None,
+            "delivery_mode": case.offer_delivery_mode if case.offer_sent_at else None,
             "response": case.offer_response,
         },
         "onboarding": {
@@ -212,7 +275,7 @@ def _case_payload(db: Session, case: HRCase) -> dict:
             "joining_body": case.joining_body,
             "joining_approval_note": case.joining_approval_note,
             "joining_sent_at": _datetime_iso(case.joining_sent_at),
-            "joining_delivery_mode": mail_delivery.DELIVERY_MODE if case.joining_sent_at else None,
+            "joining_delivery_mode": case.joining_delivery_mode if case.joining_sent_at else None,
         },
     }
 
@@ -241,11 +304,13 @@ def _template_fields(kind: str, subject: str, body: str) -> set[str]:
     return fields
 
 
-def _deliver(recipient: str, subject: str, body: str) -> None:
+def _deliver(recipient: str, subject: str, body: str) -> str:
     try:
-        mail_delivery.simulate_email(recipient, subject, body)
+        return mail_delivery.deliver_email(recipient, subject, body)["delivery_mode"]
     except ValueError as exc:
         raise _err(422, "invalid_email_header", str(exc))
+    except mail_delivery.EmailDeliveryError as exc:
+        raise _err(502, "email_delivery_failed", str(exc))
 
 
 @router.get("/dashboard")
@@ -260,8 +325,15 @@ def hr_dashboard(user: User = Depends(require_roles("hr_operations")),
         and today.isoformat() <= row["onboarding"]["joining_date"] <=
         (today + timedelta(days=30)).isoformat()
     ]
+    pending_tasks = (db.query(HRActionRequest)
+                     .filter(HRActionRequest.status == "pending")
+                     .order_by(HRActionRequest.priority.desc(), HRActionRequest.id.desc())
+                     .all())
+    outbox = (db.query(OutboxMessage).order_by(OutboxMessage.id.desc()).limit(20).all())
     return {
-        "delivery_mode": mail_delivery.DELIVERY_MODE,
+        "delivery_mode": mail_delivery.delivery_mode(),
+        "notifications": [_task_payload(db, task) for task in pending_tasks],
+        "outbox": [_outbox_payload(message) for message in outbox],
         "counts": {
             "applied_applications": sum(row["application_status"] == "applied" for row in payloads),
             "pending_interviews": sum(
@@ -306,6 +378,75 @@ def hr_approval_queue(user: User = Depends(require_roles("hiring_manager")),
         | (HRCase.joining_letter_status == "pending_approval")
     ).order_by(HRCase.updated_at.desc()).all()
     return [_case_payload(db, case) for case in cases]
+
+
+@router.get("/notifications")
+def hr_notifications(user: User = Depends(require_roles("hr_operations")),
+                     db: Session = Depends(get_db)):
+    tasks = (db.query(HRActionRequest)
+             .filter(HRActionRequest.status == "pending")
+             .order_by(HRActionRequest.priority.desc(), HRActionRequest.id.desc()).all())
+    return [_task_payload(db, task) for task in tasks]
+
+
+class NotificationResolveIn(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
+@router.post("/notifications/{task_id}/resolve")
+def resolve_notification(task_id: int, payload: NotificationResolveIn,
+                         user: User = Depends(require_roles("hr_operations")),
+                         db: Session = Depends(get_db)):
+    task = db.get(HRActionRequest, task_id)
+    if not task:
+        raise _err(404, "task_not_found", "HR task not found.")
+    if task.status == "resolved":
+        raise _err(409, "task_already_resolved", "This task is already resolved.")
+    task.status = "resolved"
+    task.resolved_by = user.id
+    task.resolved_at = datetime.now(timezone.utc)
+    task.resolution_note = payload.note.strip()
+    audit.record(db, user=user, action="hr.task_resolved", entity_type="hr_task",
+                 entity_id=task.id, detail={"kind": task.kind, "note": payload.note.strip()})
+    db.commit()
+    return _task_payload(db, task)
+
+
+@router.get("/outbox")
+def get_outbox(user: User = Depends(require_roles("hr_operations", "system_admin")),
+               db: Session = Depends(get_db)):
+    rows = db.query(OutboxMessage).order_by(OutboxMessage.id.desc()).all()
+    return [_outbox_payload(message) for message in rows]
+
+
+@router.get("/outbox/{message_id}")
+def get_outbox_message(message_id: int,
+                       user: User = Depends(require_roles("hr_operations", "system_admin")),
+                       db: Session = Depends(get_db)):
+    message = db.get(OutboxMessage, message_id)
+    if not message:
+        raise _err(404, "outbox_message_not_found", "Outbox message not found.")
+    return _outbox_payload(message)
+
+
+@router.get("/outbox/{message_id}/download")
+def download_outbox_message(message_id: int,
+                            user: User = Depends(require_roles("hr_operations", "system_admin")),
+                            db: Session = Depends(get_db)):
+    from fastapi import Response
+
+    message = db.get(OutboxMessage, message_id)
+    if not message:
+        raise _err(404, "outbox_message_not_found", "Outbox message not found.")
+    text = (
+        f"To: {message.recipient}\nSubject: {message.subject}\n"
+        f"Status: {message.status}\nDelivery: {message.delivery_mode}\n\n{message.body}\n"
+    )
+    filename = f"fairhire-{message.kind}-{message.id}.txt"
+    return Response(
+        content=text, media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/templates")
@@ -367,6 +508,7 @@ def schedule_interview(case_id: int, payload: InterviewIn,
     interview.recipient = recipient
     interview.updated_by = user.id
     interview.invitation_sent_at = None
+    interview.delivery_mode = "simulated"
     audit.record(db, user=user, action="hr.interview_scheduled", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
                  detail={"mode": interview.mode, "scheduled_at": interview.scheduled_at.isoformat()})
@@ -395,14 +537,15 @@ def send_interview_invitation(case_id: int, user: User = Depends(require_roles("
         "Please reply to this email if you need to discuss the scheduled time.\n\n"
         f"Regards,\n{settings.company_name} HR"
     )
-    _deliver(recipient, subject, body)
+    delivery = _deliver(recipient, subject, body)
     interview.invitation_sent_at = datetime.now(timezone.utc)
-    audit.record(db, user=user, action="hr.interview_invitation_simulated", entity_type="hr_case",
+    interview.delivery_mode = delivery
+    audit.record(db, user=user, action="hr.interview_invitation_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
                  detail={"recipient": recipient, "mode": interview.mode,
-                         "delivery_mode": mail_delivery.DELIVERY_MODE})
+                         "delivery_mode": delivery})
     db.commit()
-    return {"sent": True, "delivery_mode": mail_delivery.DELIVERY_MODE,
+    return {"sent": True, "delivery_mode": delivery,
             "case": _case_payload(db, case)}
 
 
@@ -428,16 +571,17 @@ def request_document(case_id: int, document_id: int, recipient: str | None = Non
         "as ordinary email attachments. Contact HR if you need the approved secure submission link.\n\n"
         f"Regards,\n{settings.company_name} HR"
     )
-    _deliver(address, subject, body)
+    delivery = _deliver(address, subject, body)
     document.required = True
     document.request_sent_at = datetime.now(timezone.utc)
+    document.delivery_mode = delivery
     document.updated_by = user.id
-    audit.record(db, user=user, action="hr.document_request_simulated", entity_type="hr_document",
+    audit.record(db, user=user, action="hr.document_request_sent", entity_type="hr_document",
                  entity_id=document.id, correlation_id=run.correlation_id if run else "",
                  detail={"document_type": document.document_type, "recipient": address,
-                         "delivery_mode": mail_delivery.DELIVERY_MODE})
+                         "delivery_mode": delivery})
     db.commit()
-    return {"sent": True, "delivery_mode": mail_delivery.DELIVERY_MODE,
+    return {"sent": True, "delivery_mode": delivery,
             "case": _case_payload(db, case)}
 
 
@@ -507,10 +651,33 @@ def save_offer_draft(case_id: int, payload: LetterDraftIn,
     case.offer_approved_by = None
     case.offer_approved_at = None
     case.offer_approval_note = ""
+    letter = _offer_letter(db, case)
+    if letter:
+        letter.version += 1
+        letter.subject = case.offer_subject
+        letter.body = case.offer_body
+        letter.start_date = payload.start_date
+        letter.employment_type = case.offer_employment_type
+        letter.location = case.offer_location
+        letter.compensation = case.offer_compensation
+        letter.status = "PENDING_MANAGER_APPROVAL"
+        letter.created_by = user.id
+        letter.approved_by = None
+        letter.approved_at = None
+        letter.approval_note = ""
+    else:
+        letter = OfferLetter(
+            hr_case_id=case.id, subject=case.offer_subject, body=case.offer_body,
+            start_date=payload.start_date, employment_type=case.offer_employment_type,
+            location=case.offer_location, compensation=case.offer_compensation,
+            status="PENDING_MANAGER_APPROVAL", created_by=user.id,
+        )
+        db.add(letter)
     run, _, _, _ = _candidate_details(db, case)
     audit.record(db, user=user, action="hr.offer_submitted_for_approval", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
-                 detail={"start_date": payload.start_date.isoformat()})
+                 detail={"start_date": payload.start_date.isoformat(),
+                         "offer_letter_version": letter.version})
     db.commit()
     return _case_payload(db, case)
 
@@ -528,6 +695,20 @@ def approve_offer(case_id: int, payload: ApprovalIn,
     case.offer_approved_by = user.id if payload.decision == "approve" else None
     case.offer_approved_at = datetime.now(timezone.utc) if payload.decision == "approve" else None
     case.offer_approval_note = payload.note.strip()
+    letter = _offer_letter(db, case)
+    if not letter and case.offer_subject:
+        letter = OfferLetter(
+            hr_case_id=case.id, subject=case.offer_subject, body=case.offer_body,
+            start_date=case.offer_start_date, employment_type=case.offer_employment_type,
+            location=case.offer_location, compensation=case.offer_compensation,
+            status="PENDING_MANAGER_APPROVAL", created_by=case.offer_created_by,
+        )
+        db.add(letter)
+    if letter:
+        letter.status = "MANAGER_APPROVED" if payload.decision == "approve" else "CHANGES_REQUESTED"
+        letter.approved_by = user.id if payload.decision == "approve" else None
+        letter.approved_at = datetime.now(timezone.utc) if payload.decision == "approve" else None
+        letter.approval_note = payload.note.strip()
     audit.record(db, user=user, action=f"hr.offer_{payload.decision}", entity_type="hr_case",
                  entity_id=case.id, detail={"note": payload.note.strip()})
     db.commit()
@@ -539,22 +720,46 @@ def send_offer(case_id: int, recipient: str | None = None,
                user: User = Depends(require_roles("hr_operations")),
                db: Session = Depends(get_db)):
     case = _case_or_404(db, case_id)
-    if case.application_status != "selected" or case.offer_status != "approved":
+    letter = _offer_letter(db, case)
+    approved = (
+        (letter is not None and letter.status == "MANAGER_APPROVED")
+        or (letter is None and case.offer_status == "approved")
+    )
+    if case.application_status != "selected" or not approved:
         raise _err(409, "offer_not_approved", "A hiring manager must approve the offer before it is sent.")
     if not case.offer_subject.strip() or not case.offer_body.strip():
         raise _err(409, "offer_draft_missing", "Prepare an offer draft before sending it.")
     run, _, resume, _ = _candidate_details(db, case)
     address = _candidate_email(resume, recipient)
-    _deliver(address, case.offer_subject, case.offer_body)
+    delivery = _deliver(address, case.offer_subject, case.offer_body)
     case.offer_status = "sent"
     case.offer_sent_at = datetime.now(timezone.utc)
+    case.offer_delivery_mode = delivery
     case.offer_response = "pending"
     case.application_status = "onboarding"
-    audit.record(db, user=user, action="hr.offer_simulated", entity_type="hr_case",
+    if letter:
+        letter.status = "SENT_TO_CANDIDATE"
+    message = OutboxMessage(
+        offer_letter_id=letter.id if letter else None,
+        hr_case_id=case.id,
+        screening_run_id=run.id if run else None,
+        kind="offer",
+        recipient=address,
+        subject=case.offer_subject,
+        body=case.offer_body,
+        status="SENT_TO_CANDIDATE",
+        delivery_mode=delivery,
+        created_by=user.id,
+    )
+    db.add(message)
+    audit.record(db, user=user, action="hr.offer_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
-                 detail={"recipient": address, "delivery_mode": mail_delivery.DELIVERY_MODE})
+                 detail={"recipient": address, "delivery_mode": delivery,
+                         "outbox": True})
     db.commit()
-    return {"sent": True, "delivery_mode": mail_delivery.DELIVERY_MODE,
+    db.refresh(message)
+    return {"sent": True, "delivery_mode": delivery,
+            "outbox_message": _outbox_payload(message),
             "case": _case_payload(db, case)}
 
 
@@ -579,6 +784,15 @@ def update_onboarding(case_id: int, payload: OnboardingUpdateIn,
         raise _err(409, "offer_not_sent", "Record an offer response only after the offer is sent.")
     if payload.joined and not case.joining_sent_at:
         raise _err(409, "joining_letter_required", "Send the approved joining letter before marking Joined.")
+    previous_joining_date = case.joining_date
+    previous_response = case.offer_response
+    if payload.joined and (
+        payload.offer_response != "accepted"
+        or previous_joining_date != payload.joining_date
+    ):
+        raise _err(409, "joining_details_changed",
+                   "Keep the accepted offer response and the joining date used for the sent "
+                   "joining letter before marking the candidate Joined.")
 
     case.offer_response = payload.offer_response
     case.background_status = payload.background_status
@@ -587,6 +801,21 @@ def update_onboarding(case_id: int, payload: OnboardingUpdateIn,
     case.application_status = "joined" if payload.joined else (
         "onboarding" if case.offer_status == "sent" else "selected"
     )
+    if (
+        previous_joining_date != case.joining_date
+        or previous_response != case.offer_response
+    ) and case.joining_letter_status != "not_started":
+        # The joining letter embeds the accepted response and joining date. A later change must
+        # invalidate the old draft/approval so stale wording cannot be sent or stay "sent".
+        case.joining_letter_status = "not_started"
+        case.joining_subject = ""
+        case.joining_body = ""
+        case.joining_created_by = None
+        case.joining_approved_by = None
+        case.joining_approved_at = None
+        case.joining_approval_note = ""
+        case.joining_sent_at = None
+        case.joining_delivery_mode = "simulated"
     run, _, _, _ = _candidate_details(db, case)
     audit.record(db, user=user, action="hr.onboarding_updated", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
@@ -672,12 +901,13 @@ def send_joining_letter(case_id: int, recipient: str | None = None,
                    "A hiring manager must approve the joining letter after onboarding checks are complete.")
     run, _, resume, _ = _candidate_details(db, case)
     address = _candidate_email(resume, recipient)
-    _deliver(address, case.joining_subject, case.joining_body)
+    delivery = _deliver(address, case.joining_subject, case.joining_body)
     case.joining_letter_status = "sent"
     case.joining_sent_at = datetime.now(timezone.utc)
-    audit.record(db, user=user, action="hr.joining_letter_simulated", entity_type="hr_case",
+    case.joining_delivery_mode = delivery
+    audit.record(db, user=user, action="hr.joining_letter_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
-                 detail={"recipient": address, "delivery_mode": mail_delivery.DELIVERY_MODE})
+                 detail={"recipient": address, "delivery_mode": delivery})
     db.commit()
-    return {"sent": True, "delivery_mode": mail_delivery.DELIVERY_MODE,
+    return {"sent": True, "delivery_mode": delivery,
             "case": _case_payload(db, case)}

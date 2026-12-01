@@ -3,6 +3,18 @@ import { api, fetchBlob } from "../api.js";
 import { hasRole } from "../utils/access.js";
 
 const ACTIONS = ["read", "write", "delete"];
+const ROLE_TONE = {
+  recruiter: "blue",
+  hiring_manager: "green",
+  hr_operations: "amber",
+  system_admin: "slate",
+};
+
+function accessSummary(permissions) {
+  const areas = Object.entries(permissions || {}).filter(([, actions]) => actions.length);
+  if (!areas.length) return "No access";
+  return `${areas.length} area${areas.length === 1 ? "" : "s"}`;
+}
 
 export default function Admin({ user }) {
   const [data, setData] = useState(null);
@@ -75,13 +87,85 @@ export default function Admin({ user }) {
   if (!data) return <div className="panel empty">Loading administration…</div>;
 
   const model = data.model_configuration;
+  const me = data.users.find((row) => row.id === user.id);
+  const activeUsers = data.users.filter((row) => row.active);
+  const archivedUsers = data.users.filter((row) => !row.active);
+
+  const renderRows = (rows) => rows.map((u) => (
+    <tr key={u.id}>
+      <td>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <strong>{u.name}</strong>
+          {u.id === user.id && <span className="badge blue">You</span>}
+          {!u.active && <span className="badge slate">Inactive</span>}
+        </div>
+        <div className="muted small">{u.email}</div>
+      </td>
+      <td><span className={`badge ${ROLE_TONE[u.role] || "slate"}`}>{u.role_label}</span></td>
+      <td>
+        <details className="permission-editor">
+          <summary>{accessSummary(u.permissions)} · Edit</summary>
+          <div className="table-wrap">
+            <table className="permission-matrix">
+              <thead><tr><th>Workspace area</th>{ACTIONS.map((action) => <th key={action}>{action}</th>)}</tr></thead>
+              <tbody>
+                {Object.entries(data.resources).map(([resource, label]) => (
+                  <tr key={resource}>
+                    <th scope="row">{label}</th>
+                    {ACTIONS.map((action) => {
+                      const locked = u.id === user.id &&
+                        resource === "users_settings" &&
+                        ["read", "write"].includes(action);
+                      return (
+                        <td key={action}>
+                          <input
+                            type="checkbox"
+                            aria-label={`${label} ${action} for ${u.name}`}
+                            checked={(permissionDrafts[u.id]?.[resource] || []).includes(action)}
+                            disabled={busy === String(u.id) || locked}
+                            onChange={(event) => changePermission(
+                              u.id, resource, action, event.target.checked
+                            )}
+                          />
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {u.id === user.id && (
+            <p className="muted small">Your own read and write access to Users &amp; settings is required and cannot be removed.</p>
+          )}
+          <div className="row">
+            <button className="btn small" disabled={busy === String(u.id)} onClick={() => savePermissions(u)}>Save permissions</button>
+            <button className="btn ghost small" disabled={busy === String(u.id)} onClick={() => resetPermissions(u)}>Reset changes</button>
+          </div>
+        </details>
+      </td>
+      <td>{u.decisions_recorded}</td>
+      <td>
+        {u.id === user.id ? (
+          <span className="muted small">Current account</span>
+        ) : (
+          <label className="row" style={{ gap: 6, alignItems: "center" }}>
+            <input type="checkbox" aria-label={`Active account for ${u.name}`}
+                   checked={u.active} disabled={busy === String(u.id)}
+                   onChange={(e) => saveUser(u, { active: e.target.checked })} />
+            <span className="small">{u.active ? "Active" : "Inactive"}</span>
+          </label>
+        )}
+      </td>
+    </tr>
+  ));
 
   return (
     <div>
       <header className="page-head">
         <div>
           <h1>Administration</h1>
-          <p>Manage each account’s resource access with clear read, write, and delete permissions.</p>
+          <p>Manage who can use FairHire and what each person is allowed to do.</p>
         </div>
         <button className="btn ghost" onClick={exportAudit}>Export audit CSV</button>
       </header>
@@ -89,8 +173,26 @@ export default function Admin({ user }) {
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
 
+      {me && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Your administrator account</h2>
+              <p className="muted small mb-0">Signed in as {me.name} · {me.email}</p>
+            </div>
+            <span className={`badge ${ROLE_TONE[me.role] || "slate"}`}>{me.role_label}</span>
+          </div>
+          <ul className="flag-list">
+            <li>You have full access to every workspace area and can manage the people listed below.</li>
+            <li>Permission changes take effect immediately for the affected person.</li>
+            <li>You cannot deactivate your own account or remove your own required access.</li>
+            <li>Final candidate decisions, letter approvals, and audit history stay protected by their own workflow rules.</li>
+          </ul>
+        </section>
+      )}
+
       <div className="stat-grid">
-        <div className="stat-card"><div className="stat-value">{data.counts.users}</div><div className="stat-label">Users</div></div>
+        <div className="stat-card"><div className="stat-value">{data.counts.active_users}</div><div className="stat-label">Active users</div></div>
         <div className="stat-card"><div className="stat-value">{data.counts.jobs}</div><div className="stat-label">Jobs</div></div>
         <div className="stat-card"><div className="stat-value">{data.counts.screenings}</div><div className="stat-label">Screening runs</div></div>
         <div className="stat-card"><div className="stat-value">{data.counts.audit_events}</div><div className="stat-label">Audit events</div></div>
@@ -98,73 +200,67 @@ export default function Admin({ user }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>Users &amp; permissions</h2>
-          <span className="pill">{data.counts.active_users} active</span>
+          <div>
+            <h2>People &amp; permissions</h2>
+            <p className="muted small mb-0">
+              <strong>Read</strong> = view · <strong>Write</strong> = create or edit · <strong>Delete</strong> = remove records.
+            </p>
+          </div>
+          <span className="pill">{activeUsers.length} active</span>
         </div>
-        <p className="muted small">
-          Grant only the access each person needs. Workflow-specific actions such as final recruiter
-          decisions and letter approval remain protected separately.
-        </p>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Resource access</th><th>Decisions</th><th>Active</th></tr></thead>
+            <thead><tr><th>Name &amp; email</th><th>Role</th><th>Permissions</th><th>Decisions</th><th>Status</th></tr></thead>
+            <tbody>{renderRows(activeUsers)}</tbody>
+          </table>
+        </div>
+        {activeUsers.length === 0 && <div className="empty">No active users.</div>}
+        {archivedUsers.length > 0 && (
+          <details className="permission-editor" style={{ marginTop: 16 }}>
+            <summary>Show {archivedUsers.length} inactive account{archivedUsers.length === 1 ? "" : "s"}</summary>
+            <p className="muted small">
+              Inactive accounts cannot sign in. Reactivate one if the person returns.
+            </p>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Name &amp; email</th><th>Role</th><th>Permissions</th><th>Decisions</th><th>Status</th></tr></thead>
+                <tbody>{renderRows(archivedUsers)}</tbody>
+              </table>
+            </div>
+          </details>
+        )}
+        <p className="muted small mb-0" style={{ marginTop: 12 }}>
+          Workflow-specific actions such as final recruiter decisions and letter approval remain
+          protected separately, even when a person has broad workspace access.
+        </p>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Roles at a glance</h2>
+            <p className="muted small mb-0">Roles set sensible defaults; the permission editor above can fine-tune each person.</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Role</th><th>What this role does</th><th>Default access</th></tr></thead>
             <tbody>
-              {data.users.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.name}</td>
-                  <td className="small">{u.email}</td>
-                  <td>
-                    <details className="permission-editor">
-                      <summary>Edit access</summary>
-                      <div className="table-wrap">
-                        <table className="permission-matrix">
-                          <thead><tr><th>Workspace area</th>{ACTIONS.map((action) => <th key={action}>{action}</th>)}</tr></thead>
-                          <tbody>
-                            {Object.entries(data.resources).map(([resource, label]) => (
-                              <tr key={resource}>
-                                <th scope="row">{label}</th>
-                                {ACTIONS.map((action) => {
-                                  const locked = u.id === user.id &&
-                                    resource === "users_settings" &&
-                                    ["read", "write"].includes(action);
-                                  return (
-                                    <td key={action}>
-                                      <input
-                                        type="checkbox"
-                                        aria-label={`${label} ${action} for ${u.name}`}
-                                        checked={(permissionDrafts[u.id]?.[resource] || []).includes(action)}
-                                        disabled={busy === String(u.id) || locked}
-                                        onChange={(event) => changePermission(
-                                          u.id, resource, action, event.target.checked
-                                        )}
-                                      />
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      {u.id === user.id && <p className="muted small">Your own Users &amp; settings read/write access is required and cannot be removed.</p>}
-                      <div className="row">
-                        <button className="btn small" disabled={busy === String(u.id)} onClick={() => savePermissions(u)}>Save permissions</button>
-                        <button className="btn ghost small" disabled={busy === String(u.id)} onClick={() => resetPermissions(u)}>Reset changes</button>
-                      </div>
-                    </details>
-                  </td>
-                  <td>{u.decisions_recorded}</td>
-                  <td>
-                    <input type="checkbox" aria-label={`Active account for ${u.name}`}
-                           checked={u.active} disabled={busy === String(u.id) || u.id === user.id}
-                           onChange={(e) => saveUser(u, { active: e.target.checked })} />
+              {data.roles.map((role) => (
+                <tr key={role.key}>
+                  <td><span className={`badge ${ROLE_TONE[role.key] || "slate"}`}>{role.label}</span></td>
+                  <td className="small">{role.summary}</td>
+                  <td className="small">
+                    {Object.entries(role.default_permissions)
+                      .filter(([, actions]) => actions.length)
+                      .map(([resource, actions]) => `${data.resources[resource]} (${actions.join(", ")})`)
+                      .join(" · ") || "—"}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="muted small mb-0">Permission changes take effect immediately. Inactive accounts cannot sign in.</p>
       </section>
 
       <div className="two-col">
@@ -175,8 +271,8 @@ export default function Admin({ user }) {
             <div><dt>Provider</dt><dd>{model.llm_provider}<small className="muted"> · AI service used for assessment.</small></dd></div>
             <div><dt>Model</dt><dd>{model.llm_model}<small className="muted"> · Primary model for evidence summaries.</small></dd></div>
             <div><dt>Fallbacks</dt><dd>{model.llm_fallback_models.join(", ") || "none"}<small className="muted"> · Tried if the primary model is unavailable.</small></dd></div>
-            <div><dt>Backup provider (planned)</dt><dd>{model.backup_llm_provider || "not configured"}<small className="muted"> · Placeholder only; not used for live requests yet.</small></dd></div>
-            <div><dt>Backup model (planned)</dt><dd>{model.backup_llm_model || "not configured"}<small className="muted"> · Can be set to a compatible Z.ai Flash model when configured.</small></dd></div>
+            <div><dt>Backup provider</dt><dd>{model.backup_llm_provider || "not configured"}<small className="muted"> · Used automatically if the primary provider fails.</small></dd></div>
+            <div><dt>Backup model</dt><dd>{model.backup_llm_model || "not configured"}<small className="muted"> · OpenAI-compatible endpoint, tried after the primary.</small></dd></div>
             <div><dt>Provider fallback</dt><dd>{model.llm_fallback_on_error ? "Enabled" : "Disabled"}<small className="muted"> · Keeps failed provider runs reviewable.</small></dd></div>
             <div><dt>Gemini API key</dt><dd>{model.gemini_api_key_configured ? "Configured (value hidden)" : "Not configured"}<small className="muted"> · Secret value is never displayed.</small></dd></div>
             <div><dt>Prompt version</dt><dd>{model.prompt_version}<small className="muted"> · Identifies the instructions used by this run.</small></dd></div>

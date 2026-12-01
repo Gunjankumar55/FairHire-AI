@@ -41,6 +41,16 @@ def db_session_factory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "checkpoint_db", tmp_path / "checkpoints.db")
     monkeypatch.setattr(settings, "llm_provider", "fake")
     monkeypatch.setattr(settings, "pii_engine", "regex")
+    # Never let credentials from a developer's .env make API tests send real email.
+    for name in (
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
+        "smtp_from",
+        "brevo_api_key",
+        "brevo_sender_email",
+    ):
+        monkeypatch.setattr(settings, name, "")
     # fast deterministic embeddings instead of downloading the real model
     monkeypatch.setattr(embeddings, "embed_documents", lambda texts: [fake_embed(t) for t in texts])
     monkeypatch.setattr(embeddings, "embed_query", fake_embed)

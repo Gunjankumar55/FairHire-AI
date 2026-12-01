@@ -41,12 +41,34 @@ class Settings:
             if m.strip()
         ]
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
-        # Placeholder for a second provider (for example a Z.ai flash model with an
-        # OpenAI-compatible endpoint). It is intentionally not called yet.
+        # Optional second provider (for example a Z.ai flash model) using an OpenAI-compatible
+        # /chat/completions endpoint. When fully configured it is used automatically after the
+        # primary provider fails, or as the primary when LLM_PROVIDER=backup.
         self.backup_llm_provider = os.getenv("BACKUP_LLM_PROVIDER", "").strip().lower()
         self.backup_llm_model = os.getenv("BACKUP_LLM_MODEL", "").strip()
         self.backup_llm_base_url = os.getenv("BACKUP_LLM_BASE_URL", "").strip()
         self.backup_llm_api_key = os.getenv("BACKUP_LLM_API_KEY", "")
+        # HR e-mail delivery stays simulated until Brevo or SMTP is configured.
+        self.smtp_host = os.getenv("SMTP_HOST", "").strip()
+        self.smtp_port = int(os.getenv("SMTP_PORT", "587"))
+        self.smtp_username = os.getenv("SMTP_USERNAME", "").strip()
+        self.smtp_password = os.getenv("SMTP_PASSWORD", "")
+        self.smtp_from = os.getenv("SMTP_FROM", "").strip()
+        self.smtp_use_ssl = os.getenv("SMTP_USE_SSL", "false").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        self.smtp_starttls = os.getenv("SMTP_STARTTLS", "true").strip().lower() in (
+            "1", "true", "yes", "on"
+        )
+        self.smtp_timeout_seconds = int(os.getenv("SMTP_TIMEOUT_SECONDS", "15"))
+        # Brevo (free transactional e-mail API). When a key and a verified sender are set this
+        # takes precedence over SMTP; otherwise delivery stays simulated.
+        self.brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+        self.brevo_sender_email = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+        self.brevo_sender_name = os.getenv("BREVO_SENDER_NAME", self.company_name).strip()
+        self.brevo_api_url = os.getenv(
+            "BREVO_API_URL", "https://api.brevo.com/v3/smtp/email"
+        ).strip()
         self.prompt_version = "assessment-v3"
         self.llm_timeout_seconds = int(os.getenv("LLM_TIMEOUT_SECONDS", "45"))
         self.llm_max_retries = int(os.getenv("LLM_MAX_RETRIES", "2"))

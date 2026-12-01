@@ -23,6 +23,55 @@ def get_db():
         db.close()
 
 
+def prune_legacy_users(db) -> int:
+    """Remove obsolete demo identities that no longer belong to the product.
+
+    Older builds seeded a different demo domain (`@recruitlens.demo`) and a retired HR
+    migration stub (`@fairhire.invalid`). They have no data of their own, so keeping them only
+    clutters user administration. Accounts still referenced by a decision or an audit event are
+    kept and left inactive instead of being deleted.
+    """
+    from app.database.models import (AuditEvent, HRCase, HRDocument, HRInterview,
+                                     HRLetterTemplate, HumanDecision, Job, User)
+
+    references = (
+        (AuditEvent, AuditEvent.actor_id),
+        (HumanDecision, HumanDecision.reviewer_id),
+        (Job, Job.approved_by),
+        (HRCase, HRCase.offer_created_by),
+        (HRCase, HRCase.offer_approved_by),
+        (HRCase, HRCase.joining_created_by),
+        (HRCase, HRCase.joining_approved_by),
+        (HRInterview, HRInterview.updated_by),
+        (HRDocument, HRDocument.updated_by),
+        (HRLetterTemplate, HRLetterTemplate.updated_by),
+    )
+
+    def is_referenced(user_id: int) -> bool:
+        return any(
+            db.query(model).filter(column == user_id).first() is not None
+            for model, column in references
+        )
+
+    removed = 0
+    for candidate in db.query(User).all():
+        email = (candidate.email or "").lower()
+        legacy = email.endswith("@recruitlens.demo") or (
+            email.endswith("@fairhire.invalid") and candidate.role not in (
+                "recruiter", "hiring_manager", "hr_operations", "system_admin"
+            )
+        )
+        if not legacy:
+            continue
+        if is_referenced(candidate.id):
+            candidate.active = False
+        else:
+            db.delete(candidate)
+            removed += 1
+    db.flush()
+    return removed
+
+
 def seed_demo_users(db) -> None:
     """Create demo identities and migrate the retired Compliance/HR accounts."""
     from app.core.security import DEMO_USERS, ROLES
@@ -61,6 +110,7 @@ def seed_demo_users(db) -> None:
     for existing in db.query(User).filter(User.role.in_(list(ROLES))).all():
         if not existing.roles:
             existing.roles = [existing.role]
+    prune_legacy_users(db)
     db.commit()
 
 
@@ -173,6 +223,8 @@ def _ensure_columns() -> None:
                     selections.append(f"COALESCE({source}, screening_runs.resume_id)")
                 elif name in hr_case_columns:
                     selections.append(f"hr_cases.{quoted}")
+                elif name in ("offer_delivery_mode", "joining_delivery_mode"):
+                    selections.append("'simulated'")
                 else:
                     raise RuntimeError(f"Cannot migrate existing hr_cases column: {name}")
             columns_sql = ", ".join(preparer.quote(name) for name in target_columns)
@@ -185,6 +237,22 @@ def _ensure_columns() -> None:
             conn.exec_driver_sql("ALTER TABLE hr_cases_new RENAME TO hr_cases")
             for index in HRCase.__table__.indexes:
                 index.create(conn, checkfirst=True)
+
+        for table, columns in (
+            ("hr_cases", ("offer_delivery_mode", "joining_delivery_mode")),
+            ("hr_interviews", ("delivery_mode",)),
+            ("hr_documents", ("delivery_mode",)),
+        ):
+            existing_columns = {
+                row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            }
+            for column in columns:
+                if column not in existing_columns:
+                    conn.exec_driver_sql(
+                        f"ALTER TABLE {table} ADD COLUMN {column} "
+                        "VARCHAR(20) NOT NULL DEFAULT 'simulated'"
+                    )
+
 
 def init_db() -> None:
     from app.database import models  # noqa: F401  (registers tables on Base)

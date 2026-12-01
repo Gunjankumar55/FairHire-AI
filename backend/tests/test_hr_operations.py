@@ -35,7 +35,7 @@ def _application(client, headers_for, decision):
 def _capture_simulated_delivery(monkeypatch, sent):
     def capture(recipient, subject, body):
         sent.append((recipient, subject, body))
-        return {"delivery_mode": mail_delivery.DELIVERY_MODE}
+        return {"delivery_mode": "simulated"}
 
     monkeypatch.setattr(mail_delivery, "simulate_email", capture)
 
@@ -291,6 +291,19 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert len(sent) == 3
 
 
+def test_deleting_job_removes_hr_applications_and_their_documents(client, headers_for):
+    job, run, case = _application(client, headers_for, "selected")
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert any(row["id"] == case["id"] for row in dashboard["cases"])
+
+    deleted = client.delete(f"/jobs/{job['id']}", headers=headers_for("recruiter"))
+    assert deleted.status_code == 204
+
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    assert not any(row["id"] == case["id"] for row in dashboard["cases"])
+    assert not any(row["job_title"] == job["title"] for row in dashboard["cases"])
+
+
 def test_hr_messages_are_simulated_without_smtp_configuration(client, headers_for):
     job, run, case = _application(client, headers_for, "interview")
     scheduled = client.put(
@@ -313,5 +326,65 @@ def test_hr_messages_are_simulated_without_smtp_configuration(client, headers_fo
     )
     assert response.status_code == 200, response.text
     assert response.json()["delivery_mode"] == "simulated"
+
+
+def test_hr_invitation_records_smtp_delivery_mode(client, headers_for, monkeypatch):
+    _, _, case = _application(client, headers_for, "interview")
+    scheduled = client.put(
+        f"/hr/cases/{case['id']}/interview",
+        headers=headers_for("hr_operations"),
+        json={
+            "scheduled_at": "2026-12-01T10:00:00+05:30",
+            "mode": "video",
+            "interviewer": "Hiring Panel",
+            "recipient": "candidate@example.test",
+        },
+    )
+    assert scheduled.status_code == 200
+    monkeypatch.setattr(
+        mail_delivery, "deliver_email",
+        lambda recipient, subject, body: {"delivery_mode": "smtp"},
+    )
+
+    sent = client.post(
+        f"/hr/cases/{case['id']}/interview/invite",
+        headers=headers_for("hr_operations"),
+    )
+
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["delivery_mode"] == "smtp"
+    assert sent.json()["case"]["interview"]["delivery_mode"] == "smtp"
     dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
     assert dashboard["counts"]["pending_interviews"] == 0
+
+
+def test_hr_email_delivery_failure_does_not_mark_invitation_sent(
+    client, headers_for, monkeypatch
+):
+    _, _, case = _application(client, headers_for, "interview")
+    scheduled = client.put(
+        f"/hr/cases/{case['id']}/interview",
+        headers=headers_for("hr_operations"),
+        json={
+            "scheduled_at": "2026-12-01T10:00:00+05:30",
+            "mode": "video",
+            "interviewer": "Hiring Panel",
+            "recipient": "candidate@example.test",
+        },
+    )
+    assert scheduled.status_code == 200
+
+    def fail_delivery(*_args):
+        raise mail_delivery.EmailDeliveryError("SMTP delivery failed.")
+
+    monkeypatch.setattr(mail_delivery, "deliver_email", fail_delivery)
+    response = client.post(
+        f"/hr/cases/{case['id']}/interview/invite",
+        headers=headers_for("hr_operations"),
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "email_delivery_failed"
+    dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
+    saved = next(row for row in dashboard["cases"] if row["id"] == case["id"])
+    assert saved["interview"]["invitation_sent_at"] is None

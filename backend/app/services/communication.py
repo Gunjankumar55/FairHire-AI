@@ -1,8 +1,8 @@
 """Candidate communication helpers.
 
-FairHire never sends e-mail itself. It creates a draft, the recruiter reviews it, and the
-recruiter's own mail client sends it. This module only builds that draft, using Gemini when it is
-configured and a neutral deterministic template when it is not.
+FairHire always drafts first. The recruiter reviews and explicitly confirms before a message is
+recorded or delivered. Delivery is simulated unless a mail provider is configured, so the demo
+works without SMTP. This module builds the draft and the calendar invite.
 """
 import json
 import os
@@ -153,3 +153,34 @@ def draft_candidate_email(job_title: str, decision: str, candidate_name: str,
     if ai:
         return ai
     return _template(job_title, decision, candidate_name, recruiter_name, note)
+
+
+def build_calendar_invite(title: str, start: str, duration_minutes: int = 30,
+                          attendee: str = "", description: str = "") -> str:
+    """Build a minimal RFC 5545 calendar invite the recruiter can download and attach."""
+    from datetime import datetime, timedelta, timezone
+
+    def stamp(value: datetime) -> str:
+        return value.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    start_at = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=timezone.utc)
+    end_at = start_at + timedelta(minutes=duration_minutes)
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//FairHire AI//Interview//EN",
+        "BEGIN:VEVENT",
+        f"UID:{stamp(start_at)}-{abs(hash(title)) % 100000}@fairhire.local",
+        f"DTSTAMP:{stamp(datetime.now(timezone.utc))}",
+        f"DTSTART:{stamp(start_at)}",
+        f"DTEND:{stamp(end_at)}",
+        f"SUMMARY:{title}",
+    ]
+    if attendee:
+        lines.append(f"ATTENDEE:mailto:{attendee}")
+    if description:
+        lines.append(f"DESCRIPTION:{description.replace(chr(10), ' ')}")
+    lines += ["END:VEVENT", "END:VCALENDAR"]
+    return "\r\n".join(lines) + "\r\n"

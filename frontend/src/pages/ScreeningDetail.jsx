@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, fetchBlob } from "../api.js";
+import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 import { highlightSegments } from "../utils/highlight.js";
-import { canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
+import { canCommunicateCandidates, canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference, formatIST } from "../utils/formatDate.js";
 
@@ -70,6 +71,7 @@ export default function ScreeningDetail({ user }) {
   const [outreachMsg, setOutreachMsg] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [outreachBusy, setOutreachBusy] = useState(false);
+  const [actionCard, setActionCard] = useState(null);
 
   const load = () => api(`/screenings/${id}`).then((data) => {
     setRun(data);
@@ -99,6 +101,14 @@ export default function ScreeningDetail({ user }) {
       setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "Human decision recorded and final report generated.");
       setReview((r) => ({ ...r, notes: "" }));
       setTab(action === "request_reanalysis" ? "assessment" : "report");
+      if (action !== "request_reanalysis") {
+        setActionCard({
+          screeningId: id,
+          candidate: updated.candidate_label || updated.candidate_reference,
+          recipient: updated.candidate_email || "",
+          decision: updated.human_decision?.final_decision,
+        });
+      }
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
@@ -751,9 +761,9 @@ export default function ScreeningDetail({ user }) {
 
               <div className="decision-box">
                 <h3>Post-decision candidate e-mail</h3>
-                {!canRecruit(user) ? (
+                {!canCommunicateCandidates(user) ? (
                   <p className="muted small mb-0">
-                    Only the recruiter prepares and sends candidate communication. You can still read
+                    Recruiters and HR Operations prepare candidate communication. You can still read
                     the full decision record above.
                   </p>
                 ) : (
@@ -883,6 +893,17 @@ export default function ScreeningDetail({ user }) {
             </div>
           )}
         </section>
+      )}
+
+      {actionCard && (
+        <ActionCard
+          screeningId={actionCard.screeningId}
+          candidate={actionCard.candidate}
+          recipient={actionCard.recipient}
+          decision={actionCard.decision}
+          onClose={() => setActionCard(null)}
+          onDone={() => { setActionCard(null); load(); }}
+        />
       )}
     </div>
   );

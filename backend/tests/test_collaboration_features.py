@@ -1,0 +1,205 @@
+"""Rubric library, action cards, manager digest, Kanban moves and the simulated outbox."""
+from tests.helpers import SAMPLE_RESUME, make_pdf
+from tests.test_screening_workflow import _approved_job
+
+
+def _run(client, headers_for, decision=None):
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME + "\nEmail: aarav@example.com"]),
+                        "application/pdf")},
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    if decision:
+        response = client.post(
+            f"/screenings/{run['id']}/review", headers=headers_for("recruiter"),
+            json={"action": "accept", "final_decision": decision, "rationale": "Evidence reviewed."},
+        )
+        assert response.status_code == 200, response.text
+        run = response.json()
+    return job, resume, run
+
+
+def test_approved_criteria_can_be_saved_as_versioned_template(client, headers_for):
+    job, _, _ = _run(client, headers_for)
+    recruiter = headers_for("recruiter")
+    first = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Java Backend Fresher", "description": "Reusable rubric."},
+    )
+    assert first.status_code == 201, first.text
+    assert first.json()["version"] == 1
+    assert len(first.json()["criteria"]) >= 3
+
+    second = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Java Backend Fresher", "description": "Refreshed rubric."},
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["version"] == 2
+
+    listed = client.get("/criteria-templates").json()
+    assert sorted(row["version"] for row in listed) == [1, 2]
+
+
+def test_deleting_a_job_keeps_the_rubric_library(client, headers_for):
+    job, _, _ = _run(client, headers_for)
+    recruiter = headers_for("recruiter")
+    saved = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Survives deletion"},
+    ).json()
+    deleted = client.delete(f"/jobs/{job['id']}", headers=recruiter)
+    assert deleted.status_code == 204, deleted.text
+    templates = client.get("/criteria-templates").json()
+    kept = next(row for row in templates if row["id"] == saved["id"])
+    assert kept["job_id"] is None
+
+
+def test_manager_digest_is_manager_only(client, headers_for):
+    job, _, _ = _run(client, headers_for, decision="shortlist")
+    assert client.get(
+        f"/jobs/{job['id']}/manager-digest", headers=headers_for("recruiter")
+    ).status_code == 403
+    assert client.get(f"/jobs/{job['id']}/manager-digest").status_code in (401, 403)
+
+
+def test_unapproved_job_criteria_cannot_become_a_template(client, headers_for):
+    job = client.post("/jobs", json={
+        "title": "Draft Role",
+        "criteria": [
+            {"name": "Python", "type": "mandatory"},
+            {"name": "SQL", "type": "mandatory"},
+            {"name": "REST", "type": "preferred"},
+        ],
+    }).json()
+    response = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=headers_for("recruiter"),
+        json={"name": "Should not save"},
+    )
+    assert response.status_code == 409
+
+
+def test_action_card_send_is_confirmed_and_stored_in_simulated_outbox(client, headers_for):
+    _, _, run = _run(client, headers_for, decision="shortlist")
+    url = f"/screenings/{run['id']}/communication/send"
+    payload = {
+        "recipient": "candidate@example.com", "subject": "Next step",
+        "body": "Thank you for applying.",
+    }
+    unconfirmed = client.post(url, headers=headers_for("recruiter"), json={**payload, "confirmed": False})
+    assert unconfirmed.status_code == 422
+
+    sent = client.post(url, headers=headers_for("recruiter"), json={**payload, "confirmed": True})
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["delivery_mode"] == "simulated"
+    assert sent.json()["message"]["status"] == "SENT_TO_CANDIDATE"
+
+    outbox = client.get(f"/screenings/{run['id']}/outbox", headers=headers_for("recruiter")).json()
+    assert outbox[0]["subject"] == "Next step"
+
+
+def test_recruiter_can_hand_a_task_to_hr_and_hr_resolves_it(client, headers_for):
+    _, _, run = _run(client, headers_for, decision="interview")
+    delegated = client.post(
+        f"/screenings/{run['id']}/delegate-to-hr", headers=headers_for("recruiter"),
+        json={"kind": "schedule_interview", "message": "Please agree a slot.", "priority": "high"},
+    )
+    assert delegated.status_code == 200, delegated.text
+
+    notifications = client.get("/hr/notifications", headers=headers_for("hr_operations")).json()
+    assert notifications[0]["priority"] == "high"
+    assert notifications[0]["message"] == "Please agree a slot."
+
+    resolved = client.post(
+        f"/hr/notifications/{notifications[0]['id']}/resolve",
+        headers=headers_for("hr_operations"), json={"note": "Slot sent."},
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert client.get("/hr/notifications", headers=headers_for("hr_operations")).json() == []
+
+
+def test_manager_digest_is_compact_and_supports_one_click_sign_off(client, headers_for):
+    job, _, run = _run(client, headers_for, decision="shortlist")
+    digest = client.get(
+        f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
+    )
+    assert digest.status_code == 200, digest.text
+    candidate = digest.json()["candidates"][0]
+    assert candidate["screening_id"] == run["id"]
+    assert "strengths" in candidate and "missing_evidence" in candidate
+    assert "assessment" not in candidate
+
+    signed = client.post(
+        f"/jobs/{job['id']}/manager-digest/{run['id']}",
+        headers=headers_for("hiring_manager"),
+        json={"action": "approve", "note": "Happy to proceed."},
+    )
+    assert signed.status_code == 200, signed.text
+    refreshed = client.get(
+        f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
+    ).json()
+    assert refreshed["candidates"][0]["manager_review"]["action"] == "approve"
+
+
+def test_board_move_updates_state_and_creates_hr_task_for_interview(client, headers_for):
+    job, _, run = _run(client, headers_for)
+    recruiter = headers_for("recruiter")
+    moved = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "human_approved", "rationale": "Strong evidence."},
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["screening"]["human_decision"]["final_decision"] == "shortlist"
+    assert moved.json()["draft"]["recipient"]
+
+    interview = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "interview_scheduled", "rationale": "Invite for interview."},
+    )
+    assert interview.status_code == 200, interview.text
+    assert interview.json()["hr_task"]["kind"] == "schedule_interview"
+    tasks = client.get("/hr/notifications", headers=headers_for("hr_operations")).json()
+    assert tasks[0]["kind"] == "schedule_interview"
+    assert client.get(f"/jobs/{job['id']}/pipeline").json()["candidates"][0]["candidate_email"]
+
+
+def test_offer_uses_offer_letter_and_outbox_tables(client, headers_for):
+    _, _, run = _run(client, headers_for, decision="selected")
+    hr = headers_for("hr_operations")
+    manager = headers_for("hiring_manager")
+    cases = client.get("/hr/dashboard", headers=hr).json()["cases"]
+    case_id = next(row["id"] for row in cases if row["screening_id"] == run["id"])
+    draft = client.put(
+        f"/hr/cases/{case_id}/offer/draft", headers=hr,
+        json={
+            "subject": "Offer - Backend Developer",
+            "body": "We are pleased to offer you the role.",
+            "start_date": "2027-01-04",
+            "employment_type": "Full-time",
+            "location": "Bengaluru",
+            "compensation": "INR 12,00,000",
+        },
+    )
+    assert draft.status_code == 200, draft.text
+    case = draft.json()
+    assert case["offer"]["status"] == "pending_approval"
+    assert case["offer"]["letter_version"] == 1
+
+    approved = client.post(
+        f"/hr/cases/{case_id}/offer/approve", headers=manager,
+        json={"decision": "approve", "note": "Approved."},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["offer"]["status"] == "approved"
+
+    sent = client.post(
+        f"/hr/cases/{case_id}/offer/send", headers=hr,
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["outbox_message"]["status"] == "SENT_TO_CANDIDATE"
+    assert sent.json()["outbox_message"]["delivery_mode"] == "simulated"
+
+    outbox = client.get("/hr/outbox", headers=hr).json()
+    assert outbox[0]["subject"] == "Offer - Backend Developer"

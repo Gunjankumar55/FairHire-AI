@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.database.models import Resume, ResumeChunk
+from app.responsible_ai.protected import exclude_protected_attributes
 from app.services import embeddings, vector_store
 from app.services.chunking import chunk_pages
 
@@ -12,7 +13,10 @@ class NothingToIndex(Exception):
 
 
 def index_resume(db: Session, resume: Resume) -> dict:
-    chunks = chunk_pages(resume.pages)
+    # The standalone /rag/index endpoint must apply the same BRD 5.5 protection as the screening
+    # workflow, otherwise protected/proxy attributes could be embedded through this path.
+    protected = exclude_protected_attributes(resume.pages or [])
+    chunks = chunk_pages(protected.pages)
     if not chunks:
         raise NothingToIndex("No chunks could be created from this resume.")
 
@@ -42,4 +46,5 @@ def index_resume(db: Session, resume: Resume) -> dict:
         "chunks_indexed": len(chunks),
         "embedding_model": settings.embedding_model,
         "dimensions": len(vectors[0]),
+        "privacy": protected.metadata,
     }

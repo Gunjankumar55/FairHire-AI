@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../api.js";
+import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { formatIST } from "../utils/formatDate.js";
 
@@ -51,6 +51,7 @@ export default function HROperations({ approvalsOnly = false }) {
   });
   const [documentEdits, setDocumentEdits] = useState({});
   const [approvalNotes, setApprovalNotes] = useState({});
+  const [outboxMessage, setOutboxMessage] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
@@ -59,6 +60,18 @@ export default function HROperations({ approvalsOnly = false }) {
     () => caseId == null ? null : cases.find((row) => row.id === caseId) || null,
     [cases, caseId]
   );
+  const deliveryMode = data?.delivery_mode || "simulated";
+  const liveEmail = deliveryMode === "smtp" || deliveryMode === "brevo";
+  const mailMisconfigured = ["smtp_misconfigured", "brevo_misconfigured"].includes(deliveryMode);
+  const providerLabel = deliveryMode === "brevo" ? "Brevo" : "the configured mail server";
+  const confirmDelivery = (label, recipient = email) => !mailMisconfigured && window.confirm(
+    liveEmail
+      ? `Send ${label} email to ${recipient} using ${providerLabel}?`
+      : `Mark ${label} as simulated sent? No email will be delivered.`
+  );
+  const deliverySuccess = (label) => liveEmail
+    ? `${label} email sent through ${providerLabel}.`
+    : `${label} marked as simulated sent. No email was delivered.`;
   const interviewCases = cases.filter((row) => row.application_status === "interview");
   const pendingInterviews = interviewCases.filter((row) =>
     !row.interview?.invitation_sent_at
@@ -75,9 +88,11 @@ export default function HROperations({ approvalsOnly = false }) {
     savedInterview.interviewer === interview.interviewer.trim() &&
     savedInterview.recipient === interview.recipient.trim()
   );
-  const invitationBlockers = [
-    !interviewScheduleSaved && "Save the current schedule before sending.",
-  ].filter(Boolean);
+  const canSendInvitation = Boolean(
+    interview.scheduled_at
+    && interview.interviewer.trim()
+    && (interview.recipient.trim() || email.trim())
+  );
 
   const load = async () => {
     setError("");
@@ -151,8 +166,50 @@ export default function HROperations({ approvalsOnly = false }) {
     setError("");
     setNotice("");
     try {
-      await api(path, options);
+      const result = await api(path, options);
       setNotice(success);
+      await load();
+      return result;
+    } catch (e) {
+      setError(e.message);
+      return null;
+    } finally {
+      setBusy("");
+    }
+  };
+
+  // Keep the form in sync with what the server stored (for example the recipient it resolved
+  // from the resume when the field was left blank). Without this the "saved" check never
+  // matches and the invitation button stays disabled.
+  const applyInterview = (saved) => {
+    if (!saved) return;
+    setInterview({
+      scheduled_at: localDateTime(saved.scheduled_at),
+      mode: saved.mode || "video",
+      interviewer: saved.interviewer || "",
+      recipient: saved.recipient || "",
+    });
+    if (saved.recipient) setEmail(saved.recipient);
+  };
+
+  const persistInterview = async () => {
+    const recipient = interview.recipient.trim() || email.trim();
+    const savedCase = await api(`/hr/cases/${selectedCase.id}/interview`, {
+      method: "PUT",
+      body: { ...interview, recipient, scheduled_at: new Date(interview.scheduled_at).toISOString() },
+    });
+    applyInterview(savedCase?.interview);
+    return savedCase;
+  };
+
+  const saveInterview = async () => {
+    if (!selectedCase || !interview.scheduled_at) return;
+    setBusy(`interview-${selectedCase.id}`);
+    setError("");
+    setNotice("");
+    try {
+      await persistInterview();
+      setNotice("Interview schedule saved. You can now send the invitation.");
       await load();
     } catch (e) {
       setError(e.message);
@@ -161,28 +218,36 @@ export default function HROperations({ approvalsOnly = false }) {
     }
   };
 
-  const saveInterview = () => {
-    if (!selectedCase || !interview.scheduled_at) return;
-    perform(`interview-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/interview`, {
-      method: "PUT",
-      body: { ...interview, scheduled_at: new Date(interview.scheduled_at).toISOString() },
-    }, "Interview schedule saved.");
-  };
-
-  const sendInterview = () => {
-    if (!selectedCase) return;
-    perform(`invite-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/interview/invite`, {
-      method: "POST",
-    }, "Interview invitation marked as simulated sent. No email was delivered.");
+  const sendInterview = async () => {
+    if (!selectedCase || !interview.scheduled_at || !interview.interviewer.trim()) return;
+    const recipient = interview.recipient.trim() || email.trim();
+    if (!confirmDelivery("interview invitation", recipient)) return;
+    setBusy(`invite-${selectedCase.id}`);
+    setError("");
+    setNotice("");
+    try {
+      // Saving first makes the demo forgiving: the current form values are always the ones
+      // recorded, even if the user forgot to press "Save schedule".
+      if (!interviewScheduleSaved) await persistInterview();
+      const result = await api(`/hr/cases/${selectedCase.id}/interview/invite`, { method: "POST" });
+      if (result?.case?.interview) applyInterview(result.case.interview);
+      setNotice(deliverySuccess("Interview invitation"));
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
   };
 
   const requestDocument = (document) => {
     if (!selectedCase) return;
+    if (!confirmDelivery(`${document.label} request`)) return;
     const recipient = encodeURIComponent(email);
     const query = recipient ? `?recipient=${recipient}` : "";
     perform(`document-${document.id}`, `/hr/cases/${selectedCase.id}/documents/${document.id}/request${query}`, {
       method: "POST",
-    }, `${document.label} request marked as simulated sent. No email was delivered.`);
+    }, deliverySuccess(`${document.label} request`));
   };
 
   const saveDocument = (document) => {
@@ -216,11 +281,44 @@ export default function HROperations({ approvalsOnly = false }) {
     }, "Offer saved and sent to the hiring manager for approval.");
   };
 
-  const sendOffer = () => {
+  const sendOffer = async () => {
     if (!selectedCase) return;
-    perform(`offer-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/offer/send?recipient=${encodeURIComponent(email)}`, {
-      method: "POST",
-    }, "Approved offer marked as simulated sent. No email was delivered.");
+    if (!confirmDelivery("approved offer")) return;
+    const result = await perform(
+      `offer-${selectedCase.id}`,
+      `/hr/cases/${selectedCase.id}/offer/send?recipient=${encodeURIComponent(email)}`,
+      { method: "POST" },
+      deliverySuccess("Approved offer")
+    );
+    if (result?.outbox_message) setOutboxMessage(result.outbox_message);
+  };
+
+  const openOutbox = async (messageId) => {
+    if (!messageId) return;
+    setBusy("outbox"); setError("");
+    try {
+      setOutboxMessage(await api(`/hr/outbox/${messageId}`));
+    } catch (e) { setError(e.message); }
+    finally { setBusy(""); }
+  };
+
+  const downloadOutbox = async (messageId) => {
+    try {
+      const blob = await fetchBlob(`/hr/outbox/${messageId}/download`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fairhire-offer-${messageId}.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) { setError(e.message); }
+  };
+
+  const resolveNotification = (task) => {
+    const note = window.prompt("Mark this HR task as handled. Add a short note (optional):", "") || "";
+    perform(`task-${task.id}`, `/hr/notifications/${task.id}/resolve`, {
+      method: "POST", body: { note },
+    }, "HR task marked as handled.");
   };
 
   const updateOnboarding = (joined = false) => {
@@ -250,9 +348,10 @@ export default function HROperations({ approvalsOnly = false }) {
 
   const sendJoining = () => {
     if (!selectedCase) return;
+    if (!confirmDelivery("approved joining letter")) return;
     perform(`joining-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/joining-letter/send?recipient=${encodeURIComponent(email)}`, {
       method: "POST",
-    }, "Approved joining letter marked as simulated sent. No email was delivered.");
+    }, deliverySuccess("Approved joining letter"));
   };
 
   const updateTemplate = () => {
@@ -295,7 +394,7 @@ export default function HROperations({ approvalsOnly = false }) {
     return (
       <div>
         <header className="page-head">
-          <div><h1>HR approvals</h1><p>Approve HR-prepared letters before HR marks them sent. Sending is simulated; no email is delivered.</p></div>
+          <div><h1>HR approvals</h1><p>Approve HR-prepared letters before HR handles delivery according to workspace configuration.</p></div>
           <button className="btn ghost" onClick={load}>Refresh</button>
         </header>
         {error && <div className="alert error">{error}</div>}
@@ -350,10 +449,49 @@ export default function HROperations({ approvalsOnly = false }) {
       ) : (
       <>
       <div className="alert info hr-email-note" role="status">
-        Demo mode: interview invitations, document requests, offers, and joining letters are recorded as
-        simulated sent events only. No emails leave this application. Manager approval is still required
-        before offer and joining-letter send actions.
+        {mailMisconfigured
+          ? "E-mail settings are incomplete. Add a valid Brevo API key and verified sender (or a full SMTP configuration) before sending; messages will not be marked sent."
+          : liveEmail
+            ? `E-mail delivery is enabled through ${providerLabel}. Confirmed interview invitations, document requests, approved offers, and approved joining letters are sent by e-mail.`
+            : "Demo mode: interview invitations, document requests, offers, and joining letters are recorded as simulated sent events only. No emails leave this application."}
+        {" "}Manager approval is still required before offer and joining-letter send actions.
       </div>
+      {!!(data.notifications || []).length && (
+        <section className="panel hr-notifications">
+          <div className="panel-head">
+            <div>
+              <h2>Handed over by recruiters</h2>
+              <p className="muted small mb-0">
+                Immediate HR tasks. High-priority requests are highlighted in red; routine hand-offs in green.
+              </p>
+            </div>
+            <span className="pill">{data.notifications.length} open</span>
+          </div>
+          <ul className="notification-list">
+            {data.notifications.map((task) => (
+              <li key={task.id} className={`notification ${task.priority === "high" ? "high" : "normal"}`}>
+                <div>
+                  <div className="row">
+                    <strong>{task.candidate_label}</strong>
+                    <span className="muted small">{task.candidate_reference} · {task.job_title}</span>
+                    <span className={`badge ${task.priority === "high" ? "red" : "green"}`}>
+                      {task.priority === "high" ? "Priority" : "Routine"}
+                    </span>
+                  </div>
+                  <div className="small">{task.message || `Recruiter requested: ${task.kind.replaceAll("_", " ")}`}</div>
+                  <div className="muted small">From {task.requested_by} · {formatIST(task.created_at)}</div>
+                </div>
+                <div className="row">
+                  {task.screening_id && <Link className="btn ghost small" to={`/screening/${task.screening_id}`}>Open candidate</Link>}
+                  <button className="btn small" disabled={busy !== ""} onClick={() => resolveNotification(task)}>
+                    Mark handled
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!!(pendingInterviews.length || pendingProcessing.length) && (
         <div className="alert warn hr-action-summary" role="status">
           <div>
@@ -392,8 +530,8 @@ export default function HROperations({ approvalsOnly = false }) {
         progress={(row) => !row.interview?.scheduled_at
           ? "Schedule interview"
           : !row.interview.invitation_sent_at
-            ? `Scheduled ${formatIST(row.interview.scheduled_at)} · simulate invitation`
-            : `Invitation simulated sent ${formatIST(row.interview.invitation_sent_at)}`}
+            ? `Scheduled ${formatIST(row.interview.scheduled_at)} · ${liveEmail ? "send invitation" : "simulate invitation"}`
+            : `${row.interview.delivery_mode !== "simulated" ? "Invitation email sent" : "Invitation simulated sent"} ${formatIST(row.interview.invitation_sent_at)}`}
       />
       <HRQueue
         id="pending-hr-processing"
@@ -404,7 +542,7 @@ export default function HROperations({ approvalsOnly = false }) {
           ? row.offer.status === "pending_approval"
             ? "Offer waiting for manager review"
             : row.offer.status === "approved"
-              ? "Offer approved · simulate send"
+            ? `Offer approved · ${liveEmail ? "send" : "simulate send"}`
               : "Prepare offer for review"
           : row.offer.response === "accepted"
             ? "Offer accepted · prepare joining letter"
@@ -435,15 +573,15 @@ export default function HROperations({ approvalsOnly = false }) {
                     </td>
                     <td>
                       {row.interview?.scheduled_at ? formatIST(row.interview.scheduled_at) : "Not scheduled"}
-                      {row.interview?.invitation_sent_at && <div className="muted small">Invitation simulated</div>}
+                      {row.interview?.invitation_sent_at && <div className="muted small">{row.interview.delivery_mode !== "simulated" ? "Invitation email sent" : "Invitation simulated"}</div>}
                     </td>
                     <td>
                       <StatusBadge value={row.offer.status} />
-                      {row.offer.sent_at && <div className="muted small">Simulated sent</div>}
+                      {row.offer.sent_at && <div className="muted small">{row.offer.delivery_mode !== "simulated" ? "Email sent" : "Simulated sent"}</div>}
                     </td>
                     <td>
                       {row.onboarding.joining_date || "—"}
-                      {row.onboarding.joining_sent_at && <div className="muted small">Letter simulated</div>}
+                      {row.onboarding.joining_sent_at && <div className="muted small">{row.onboarding.joining_delivery_mode !== "simulated" ? "Letter email sent" : "Letter simulated"}</div>}
                     </td>
                     <td><button className="btn ghost small" onClick={() => openCase(row.id)}>Open</button></td>
                   </tr>
@@ -512,16 +650,16 @@ export default function HROperations({ approvalsOnly = false }) {
                 </label>
               </div>
               <div className="row">
-                <button className="btn" disabled={busy !== "" || !interview.scheduled_at || !interview.interviewer.trim()}
+                <button className="btn" disabled={busy !== "" || !canSendInvitation}
                         onClick={saveInterview}>Save schedule</button>
-                <button className="btn ghost" disabled={busy !== "" || invitationBlockers.length > 0}
-                        aria-describedby={invitationBlockers.length ? "interview-invitation-help" : undefined}
-                        onClick={sendInterview}>Simulate invitation send</button>
-                {selectedCase.interview?.invitation_sent_at && <span className="muted small">Simulated sent {formatIST(selectedCase.interview.invitation_sent_at)}</span>}
+                <button className="btn ghost" disabled={busy !== "" || !canSendInvitation || mailMisconfigured}
+                        aria-describedby={!interviewScheduleSaved ? "interview-invitation-help" : undefined}
+                        onClick={sendInterview}>{liveEmail ? "Send invitation" : "Simulate invitation send"}</button>
+                {selectedCase.interview?.invitation_sent_at && <span className="muted small">{selectedCase.interview.delivery_mode !== "simulated" ? "Email sent" : "Simulated sent"} {formatIST(selectedCase.interview.invitation_sent_at)}</span>}
               </div>
-              {!!invitationBlockers.length && (
+              {!interviewScheduleSaved && canSendInvitation && !selectedCase.interview?.invitation_sent_at && (
                 <p className="muted small" id="interview-invitation-help" role="note">
-                  {invitationBlockers.join(" ")}
+                  The current schedule will be saved automatically before the invitation is recorded.
                 </p>
               )}
             </div>
@@ -539,7 +677,7 @@ export default function HROperations({ approvalsOnly = false }) {
                       <div className="hr-doc-row" key={document.id}>
                         <div><strong>{document.label}</strong> <StatusBadge value={edit.status || document.status} />
                           {document.rejection_reason && <div className="muted small">Reason: {document.rejection_reason}</div>}
-                          {document.request_sent_at && <div className="muted small">Simulated request sent {formatIST(document.request_sent_at)}</div>}
+                          {document.request_sent_at && <div className="muted small">{document.delivery_mode !== "simulated" ? "Email request sent" : "Simulated request sent"} {formatIST(document.request_sent_at)}</div>}
                         </div>
                         <div className="row">
                           <label className="small">Status
@@ -555,11 +693,11 @@ export default function HROperations({ approvalsOnly = false }) {
                                      onChange={(e) => setDocumentEdits((old) => ({ ...old, [document.id]: { ...old[document.id], rejection_reason: e.target.value } }))} />
                             </label>
                           )}
-                          <button className="btn ghost small" disabled={busy !== ""}
+                          <button className="btn ghost small" disabled={busy !== "" || mailMisconfigured}
                                   onClick={() => saveDocument(document)}>Save</button>
-                          <button className="btn ghost small" disabled={busy !== ""}
+                          <button className="btn ghost small" disabled={busy !== "" || document.status === "verified"}
                                   onClick={() => requestDocument(document)}>
-                            {document.status === "rejected" ? "Simulate resubmission request" : "Simulate document request"}
+                            {document.status === "verified" ? "Verified" : document.status === "rejected" ? `${liveEmail ? "Send" : "Simulate"} resubmission request` : `${liveEmail ? "Send" : "Simulate"} document request`}
                           </button>
                         </div>
                       </div>
@@ -582,10 +720,15 @@ export default function HROperations({ approvalsOnly = false }) {
                   <button className="btn ghost small" disabled={busy !== "" || !offerTerms.start_date}
                           onClick={previewOffer}>Generate / refresh preview</button>
                   {selectedCase.offer.status === "approved" && (
-                    <button className="btn small" disabled={busy !== ""} onClick={sendOffer}>Send approved offer (simulated)</button>
+                    <button className="btn small" disabled={busy !== "" || mailMisconfigured} onClick={sendOffer}>{liveEmail ? "Send approved offer" : "Send approved offer (simulated)"}</button>
+                  )}
+                  {selectedCase.offer.outbox_id && (
+                    <button className="btn ghost small" disabled={busy !== ""} onClick={() => openOutbox(selectedCase.offer.outbox_id)}>
+                      Preview sent offer
+                    </button>
                   )}
                 </div>
-                {selectedCase.offer.sent_at && <p className="muted small">Offer simulated as sent {formatIST(selectedCase.offer.sent_at)}. No email was delivered.</p>}
+                {selectedCase.offer.sent_at && <p className="muted small">{selectedCase.offer.delivery_mode !== "simulated" ? "Offer email sent" : "Offer simulated as sent; no email was delivered"} {formatIST(selectedCase.offer.sent_at)}.</p>}
                 {offerDraft && (
                   <div className="stack" style={{ marginTop: 12 }}>
                     <label>Subject<input value={offerDraft.subject} onChange={(e) => setOfferDraft({ ...offerDraft, subject: e.target.value })} /></label>
@@ -623,13 +766,13 @@ export default function HROperations({ approvalsOnly = false }) {
                   <button className="btn ghost" disabled={busy !== "" || !selectedCase.onboarding.joining_date || selectedCase.offer.response !== "accepted"}
                           onClick={previewJoining}>Generate joining letter preview</button>
                   {selectedCase.onboarding.joining_letter_status === "approved" && (
-                    <button className="btn" disabled={busy !== ""} onClick={sendJoining}>Send approved joining letter (simulated)</button>
+                    <button className="btn" disabled={busy !== "" || mailMisconfigured} onClick={sendJoining}>{liveEmail ? "Send approved joining letter" : "Send approved joining letter (simulated)"}</button>
                   )}
                 </div>
                 {selectedCase.offer.response !== "accepted" && (
                   <p className="muted small">Mark the offer Accepted and save onboarding to enable the joining letter.</p>
                 )}
-                {selectedCase.onboarding.joining_sent_at && <p className="muted small">Joining letter simulated as sent {formatIST(selectedCase.onboarding.joining_sent_at)}. No email was delivered.</p>}
+                {selectedCase.onboarding.joining_sent_at && <p className="muted small">{selectedCase.onboarding.joining_delivery_mode !== "simulated" ? "Joining letter email sent" : "Joining letter simulated as sent; no email was delivered"} {formatIST(selectedCase.onboarding.joining_sent_at)}.</p>}
                 {joiningDraft && (
                   <div className="stack" style={{ marginTop: 12 }}>
                     <label>Subject<input value={joiningDraft.subject} onChange={(e) => setJoiningDraft({ ...joiningDraft, subject: e.target.value })} /></label>
@@ -677,6 +820,38 @@ export default function HROperations({ approvalsOnly = false }) {
           </ul>
         )}
       </section>
+
+      {outboxMessage && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Outbox message preview">
+          <div className="modal outbox-modal">
+            <div className="modal-head">
+              <div>
+                <div className="eyebrow">Local outbox · {outboxMessage.status}</div>
+                <h2>{outboxMessage.subject}</h2>
+                <p className="muted small mb-0">
+                  To {outboxMessage.recipient} · delivery {outboxMessage.delivery_mode} · {formatIST(outboxMessage.created_at)}
+                </p>
+              </div>
+              <button className="btn ghost small" onClick={() => setOutboxMessage(null)}>✕</button>
+            </div>
+            <div className="email-preview">
+              <div className="email-preview-head">
+                <span><strong>From:</strong> FairHire HR</span>
+                <span><strong>To:</strong> {outboxMessage.recipient}</span>
+              </div>
+              <pre>{outboxMessage.body}</pre>
+            </div>
+            <div className="row">
+              <button className="btn" onClick={() => downloadOutbox(outboxMessage.id)}>Download letter (.txt)</button>
+              <button className="btn ghost" onClick={() => setOutboxMessage(null)}>Close</button>
+            </div>
+            <p className="muted small mb-0">
+              This message is stored in SQLite. No SMTP server is required; simulated delivery means
+              nothing left the application.
+            </p>
+          </div>
+        </div>
+      )}
       </>
       )}
     </div>
@@ -690,7 +865,7 @@ function LetterApproval({ kind, row, note, onNote, onDecision, busy }) {
   return (
     <div className="hr-approval">
       <h3>{kind === "offer" ? "Offer letter" : "Joining letter"} · {subject}</h3>
-      <p className="muted small">Approve or request changes. HR can mark this letter sent after approval; delivery is simulated and no email is sent.</p>
+      <p className="muted small">Approve or request changes. HR handles delivery after approval according to workspace configuration.</p>
       <pre>{body}</pre>
       <label>Approval note<textarea rows={2} value={note} onChange={(e) => onNote(e.target.value)} /></label>
       <div className="row">

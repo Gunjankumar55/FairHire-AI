@@ -7,15 +7,35 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import (
-    PERMISSION_ACTIONS, RESOURCES, effective_permissions, has_role, require_roles,
-    user_roles,
+    PERMISSION_ACTIONS, RESOURCES, ROLE_PERMISSIONS, ROLES, effective_permissions, has_role,
+    require_roles, user_roles,
 )
 from app.database.connection import get_db
 from app.database.models import AuditEvent, HumanDecision, Job, Resume, ScreeningRun, User
 from app.responsible_ai.criteria_policy import PROHIBITED_PATTERNS
-from app.services import audit
+from app.services import audit, mail_delivery
 
 router = APIRouter(tags=["admin"])
+
+ROLE_INFO = {
+    "recruiter": (
+        "Recruiter",
+        "Screens candidates, records the final outcome, and prepares candidate e-mail.",
+    ),
+    "hiring_manager": (
+        "Hiring manager",
+        "Approves job criteria and offer/joining letters, and reviews the evidence.",
+    ),
+    "hr_operations": (
+        "HR Operations",
+        "Coordinates interviews, documents, offers, onboarding, and candidate communication.",
+    ),
+    "system_admin": (
+        "System administrator",
+        "Manages people and permissions, audit history, and system settings.",
+    ),
+}
+
 
 class UserUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -26,8 +46,15 @@ class UserUpdate(BaseModel):
 
 def _user_row(db: Session, user: User) -> dict:
     decisions = db.query(HumanDecision).filter(HumanDecision.reviewer_id == user.id).count()
+    assigned_roles = user_roles(user)
     return {
         "id": user.id, "name": user.name, "email": user.email,
+        "role": user.role,
+        "roles": assigned_roles,
+        "role_label": " · ".join(
+            ROLE_INFO.get(role, (role,))[0] for role in assigned_roles
+        ) or "No active role",
+        "legacy": user.role not in ROLES,
         "permissions": effective_permissions(user),
         "active": user.active,
         "decisions_recorded": decisions,
@@ -46,6 +73,18 @@ def admin_overview(user: User = Depends(require_roles("system_admin")),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "resources": RESOURCES,
         "permission_actions": list(PERMISSION_ACTIONS),
+        "roles": [
+            {
+                "key": role,
+                "label": ROLE_INFO[role][0],
+                "summary": ROLE_INFO[role][1],
+                "default_permissions": {
+                    resource: sorted(actions)
+                    for resource, actions in ROLE_PERMISSIONS[role].items()
+                },
+            }
+            for role in ROLES
+        ],
         "users": [_user_row(db, u) for u in users],
         "counts": {
             "users": len(users),
@@ -84,6 +123,7 @@ def admin_overview(user: User = Depends(require_roles("system_admin")),
             "decision_options": {
                 "shortlist": "Shortlist for next round",
                 "interview": "Interview",
+                "selected": "Selected",
                 "hold": "On hold",
                 "reject": "Reject",
             },

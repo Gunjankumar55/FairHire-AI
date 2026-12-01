@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
+import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
+import { canCommunicateCandidates, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference } from "../utils/formatDate.js";
 
@@ -22,6 +23,7 @@ export default function JobDashboard({ user }) {
     notes: "",
   });
   const [busy, setBusy] = useState(false);
+  const [actionCard, setActionCard] = useState(null);
   const canCompare = hasAnyRole(user, ["recruiter", "hiring_manager"]);
 
   const load = () => api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
@@ -50,7 +52,7 @@ export default function JobDashboard({ user }) {
   const submitDecision = async (screeningId) => {
     setError(""); setNotice(""); setBusy(true);
     try {
-      await api(`/screenings/${screeningId}/review`, {
+      const updated = await api(`/screenings/${screeningId}/review`, {
         method: "POST",
         body: {
           action: review.action,
@@ -58,8 +60,14 @@ export default function JobDashboard({ user }) {
           rationale: decisionRationale(review.reason, review.notes),
         },
       });
-      setNotice("Human decision recorded. The report is now available.");
+      setNotice("Human decision recorded. Review the action card to contact the candidate.");
       setDecisionFor(null);
+      setActionCard({
+        screeningId,
+        candidate: updated.candidate_label || updated.candidate_reference,
+        recipient: updated.candidate_email || "",
+        decision: updated.human_decision?.final_decision || review.final_decision,
+      });
       setReview({
         final_decision: "interview",
         action: "accept",
@@ -91,6 +99,10 @@ export default function JobDashboard({ user }) {
           </p>
         </div>
         <div className="row">
+          <Link className="btn ghost" to={`/jobs/${job.id}/board`}>Board view</Link>
+          {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
+            <Link className="btn ghost" to={`/manager-digest/${job.id}`}>Manager digest</Link>
+          )}
           <Link className="btn ghost" to="/jobs">Job settings</Link>
           {canRecruit(user) && <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>}
         </div>
@@ -183,6 +195,19 @@ export default function JobDashboard({ user }) {
 
                 <div className="pipeline-actions row">
                   <Link className="btn ghost small pipeline-open-action" to={`/screening/${c.screening_id}`}>Open</Link>
+                  {canCommunicateCandidates(user) && c.decision && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() => setActionCard({
+                        screeningId: c.screening_id,
+                        candidate: c.candidate_label || c.candidate_reference,
+                        recipient: c.candidate_email || "",
+                        decision: c.decision,
+                      })}
+                    >
+                      Contact
+                    </button>
+                  )}
                   {canReview && (
                     <button
                       className="btn small pipeline-final-action"
@@ -296,6 +321,17 @@ export default function JobDashboard({ user }) {
           version and clears the approval.
         </p>
       </section>
+
+      {actionCard && (
+        <ActionCard
+          screeningId={actionCard.screeningId}
+          candidate={actionCard.candidate}
+          recipient={actionCard.recipient}
+          decision={actionCard.decision}
+          onClose={() => setActionCard(null)}
+          onDone={() => { setActionCard(null); load(); }}
+        />
+      )}
     </div>
   );
 }

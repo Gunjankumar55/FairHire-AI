@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import (Assessment, Criterion, HumanDecision, Job, ScreeningRun,
-                                 User)
+from app.database.models import (Assessment, CriteriaTemplate, Criterion, HRActionRequest,
+                                 HRCase, HRDocument, HRInterview, HumanDecision, Job,
+                                 ManagerReview, OfferLetter, OutboxMessage, ScreeningRun, User)
 from app.responsible_ai.criteria_policy import review_criteria
 from app.services import audit
 
@@ -177,7 +178,49 @@ def delete_job(
         raise _err(404, "job_not_found", "Job not found.")
     runs = db.query(ScreeningRun).filter(ScreeningRun.job_id == job.id).all()
     run_ids = [r.id for r in runs]
+    # HR applications are linked to both the job and (once screened) a run. Delete them and
+    # their children explicitly because the bulk deletes below bypass ORM cascades. Leaving
+    # them behind would create ghost applications in HR Operations with a missing job/run.
+    hr_case_ids = [
+        row[0] for row in db.query(HRCase.id).filter(HRCase.job_id == job.id).all()
+    ]
+    if hr_case_ids:
+        offer_ids = [
+            row[0] for row in db.query(OfferLetter.id)
+            .filter(OfferLetter.hr_case_id.in_(hr_case_ids)).all()
+        ]
+        if offer_ids:
+            db.query(OutboxMessage).filter(
+                OutboxMessage.offer_letter_id.in_(offer_ids)
+            ).delete(synchronize_session=False)
+            db.query(OfferLetter).filter(OfferLetter.id.in_(offer_ids)).delete(
+                synchronize_session=False
+            )
+        db.query(OutboxMessage).filter(OutboxMessage.hr_case_id.in_(hr_case_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(HRActionRequest).filter(
+            HRActionRequest.hr_case_id.in_(hr_case_ids)
+        ).delete(synchronize_session=False)
+        db.query(HRDocument).filter(HRDocument.hr_case_id.in_(hr_case_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(HRInterview).filter(HRInterview.hr_case_id.in_(hr_case_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(HRCase).filter(HRCase.id.in_(hr_case_ids)).delete(
+            synchronize_session=False
+        )
     if run_ids:
+        db.query(OutboxMessage).filter(OutboxMessage.screening_run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+        db.query(HRActionRequest).filter(
+            HRActionRequest.screening_run_id.in_(run_ids)
+        ).delete(synchronize_session=False)
+        db.query(ManagerReview).filter(ManagerReview.screening_run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
         db.query(Assessment).filter(Assessment.screening_run_id.in_(run_ids)).delete(
             synchronize_session=False
         )
@@ -187,11 +230,16 @@ def delete_job(
         db.query(ScreeningRun).filter(ScreeningRun.id.in_(run_ids)).delete(
             synchronize_session=False
         )
+    # The rubric library outlives a job; keep the saved versions but clear the source link.
+    db.query(CriteriaTemplate).filter(CriteriaTemplate.job_id == job.id).update(
+        {CriteriaTemplate.job_id: None}, synchronize_session=False
+    )
     title, version = job.title, job.version
     db.query(Criterion).filter(Criterion.job_id == job.id).delete(synchronize_session=False)
     db.delete(job)
     audit.record(db, user=user, action="job.delete", entity_type="job", entity_id=job_id,
-                 detail={"title": title, "version": version, "deleted_runs": len(run_ids)})
+                 detail={"title": title, "version": version, "deleted_runs": len(run_ids),
+                         "deleted_applications": len(hr_case_ids)})
     db.commit()
     return None
 

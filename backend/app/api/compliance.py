@@ -121,6 +121,7 @@ def compliance_dashboard(user: User = Depends(require_roles("hr_operations")),
         "decision_mix": {
             "shortlist": decision_mix.get("shortlist", 0),
             "interview": decision_mix.get("interview", 0),
+            "selected": decision_mix.get("selected", 0),
             "hold": decision_mix.get("hold", 0),
             "reject": decision_mix.get("reject", 0),
         },

@@ -328,6 +328,143 @@ class GeminiLLMClient:
         )
 
 
+# --- optional second provider: OpenAI-compatible chat completions -----------------------------
+
+class OpenAICompatibleLLMClient:
+    """Fallback client for an OpenAI-compatible /chat/completions endpoint.
+
+    This is a real transport (not a placeholder): it is used when configured with
+    BACKUP_LLM_BASE_URL, BACKUP_LLM_MODEL and BACKUP_LLM_API_KEY. It is called only when the
+    primary provider fails or is not configured.
+    """
+
+    def __init__(self) -> None:
+        base_url = settings.backup_llm_base_url.strip().rstrip("/")
+        api_key = settings.backup_llm_api_key
+        model = settings.backup_llm_model.strip()
+        if not base_url or not api_key or not model:
+            raise LLMError(
+                "Backup LLM is not fully configured. Set BACKUP_LLM_BASE_URL, "
+                "BACKUP_LLM_MODEL and BACKUP_LLM_API_KEY."
+            )
+        self.provider = settings.backup_llm_provider or "openai-compatible"
+        self.model = model
+        self.primary_model = model
+        self.model_candidates = [model]
+        self.attempted_models: list[str] = []
+        self.endpoint = (
+            base_url if base_url.endswith("/chat/completions")
+            else f"{base_url}/chat/completions"
+        )
+        self._api_key = api_key
+
+    def _chat(self, prompt: str) -> str:
+        import httpx
+
+        last_error: Exception | None = None
+        for attempt in range(settings.llm_max_retries + 1):
+            self.attempted_models.append(self.model)
+            try:
+                with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
+                    response = client.post(
+                        self.endpoint,
+                        headers={"Authorization": f"Bearer {self._api_key}"},
+                        json={
+                            "model": self.model,
+                            "temperature": 0,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "response_format": {"type": "json_object"},
+                        },
+                    )
+                if response.status_code in (401, 403):
+                    raise LLMError(
+                        f"Backup LLM authentication failed ({response.status_code})."
+                    )
+                if response.status_code >= 400:
+                    raise LLMError(
+                        f"Backup LLM returned HTTP {response.status_code}: "
+                        f"{response.text[:300]}"
+                    )
+                payload = response.json()
+                content = (
+                    ((payload.get("choices") or [{}])[0]
+                     .get("message") or {}).get("content") or ""
+                ).strip()
+                if content.startswith("```"):
+                    content = re.sub(r"^```(?:json)?\s*", "", content)
+                    content = re.sub(r"\s*```$", "", content)
+                if not content:
+                    raise LLMError("Backup LLM returned an empty response.")
+                return content
+            except LLMError as exc:
+                last_error = exc
+                if "authentication failed" in str(exc).lower():
+                    raise
+            except Exception as exc:
+                last_error = exc
+            if attempt < settings.llm_max_retries:
+                time.sleep(1.5 * (attempt + 1))
+        raise LLMError(
+            f"Backup LLM failed after {settings.llm_max_retries + 1} attempt(s): {last_error}"
+        )
+
+    def assess(self, job: dict, criteria: list[dict], evidence_bundle: list[dict],
+               repair_note: str | None = None) -> AssessmentResponse:
+        raw = self._chat(build_prompt(job, criteria, evidence_bundle, repair_note))
+        try:
+            return AssessmentResponse.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMError(f"Backup LLM returned invalid assessment JSON: {exc}") from exc
+
+    def summarize_comparison(self, candidates: list[dict]) -> ComparisonSummary:
+        raw = self._chat(build_comparison_summary_prompt(candidates))
+        try:
+            return ComparisonSummary.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMError(f"Backup LLM returned invalid comparison JSON: {exc}") from exc
+
+
+class FailoverLLMClient:
+    """Try the primary provider, then the configured backup provider."""
+
+    def __init__(self, primary, backup) -> None:
+        self.primary = primary
+        self.backup = backup
+        self.provider = primary.provider
+        self.model = primary.model
+        self.primary_model = getattr(primary, "primary_model", primary.model)
+        self.model_candidates = list(getattr(primary, "model_candidates", [primary.model]))
+        self.attempted_models: list[str] = []
+
+    def _run(self, method: str, *args, **kwargs):
+        try:
+            result = getattr(self.primary, method)(*args, **kwargs)
+            self.provider = self.primary.provider
+            self.model = self.primary.model
+            self.attempted_models = list(getattr(self.primary, "attempted_models", []))
+            return result
+        except Exception as primary_error:
+            self.attempted_models = list(getattr(self.primary, "attempted_models", []))
+            try:
+                result = getattr(self.backup, method)(*args, **kwargs)
+                self.provider = self.backup.provider
+                self.model = self.backup.model
+                self.attempted_models += list(getattr(self.backup, "attempted_models", []))
+                return result
+            except Exception as backup_error:
+                self.attempted_models += list(getattr(self.backup, "attempted_models", []))
+                raise LLMError(
+                    f"Primary LLM failed: {primary_error}; backup LLM failed: {backup_error}"
+                ) from backup_error
+
+    def assess(self, job: dict, criteria: list[dict], evidence_bundle: list[dict],
+               repair_note: str | None = None) -> AssessmentResponse:
+        return self._run("assess", job, criteria, evidence_bundle, repair_note)
+
+    def summarize_comparison(self, candidates: list[dict]) -> ComparisonSummary:
+        return self._run("summarize_comparison", candidates)
+
+
 # --- deterministic offline client -------------------------------------------------------------
 
 _STOPWORDS = {
@@ -521,21 +658,47 @@ class FakeLLMClient:
         return text.strip()[:280]
 
 
+def _backup_client() -> LLMClient | None:
+    if not (settings.backup_llm_base_url and settings.backup_llm_model
+            and settings.backup_llm_api_key):
+        return None
+    try:
+        return OpenAICompatibleLLMClient()
+    except LLMError:
+        return None
+
+
 def get_llm_client() -> LLMClient:
     provider = settings.llm_provider
     if provider == "fake":
         return FakeLLMClient()
+    primary = None
+    if provider in ("google", "gemini", "auto"):
+        key = settings.gemini_api_key or os.getenv("GOOGLE_API_KEY", "")
+        if key:
+            primary = GeminiLLMClient()
+    elif provider in ("backup", "openai", "openai_compatible", "openai-compatible"):
+        backup = _backup_client()
+        if backup:
+            return backup
+        raise LLMError(
+            "LLM_PROVIDER requests the backup provider, but BACKUP_LLM_BASE_URL, "
+            "BACKUP_LLM_MODEL or BACKUP_LLM_API_KEY is missing."
+        )
+    elif provider != "auto":
+        raise LLMError(f"Unknown LLM_PROVIDER: {provider}. Valid options are 'google' (live Gemini), 'backup' (OpenAI-compatible endpoint) or 'fake' (offline tests).")
+
+    backup = _backup_client()
+    if primary and backup:
+        # Real failover: the primary is tried first, then the configured second provider.
+        return FailoverLLMClient(primary, backup)
+    if primary:
+        return primary
+    if backup:
+        return backup
     if provider in ("google", "gemini"):
-        key = settings.gemini_api_key or os.getenv("GOOGLE_API_KEY", "")
-        if key:
-            return GeminiLLMClient()
         raise LLMError("LLM_PROVIDER=google configured, but GEMINI_API_KEY is missing or empty. Please set GEMINI_API_KEY in .env.")
-    if provider == "auto":
-        key = settings.gemini_api_key or os.getenv("GOOGLE_API_KEY", "")
-        if key:
-            return GeminiLLMClient()
-        raise LLMError("LLM_PROVIDER=auto has no GEMINI_API_KEY. Silent fallback to fake is disabled. Set LLM_PROVIDER=fake explicitly for offline testing.")
-    raise LLMError(f"Unknown LLM_PROVIDER: {provider}. Valid options are 'google' (live Gemini) or 'fake' (offline tests).")
+    raise LLMError("No LLM provider is configured. Set GEMINI_API_KEY or the BACKUP_LLM_* settings, or use LLM_PROVIDER=fake for offline testing.")
 
 
 def is_auth_error(exc: Exception) -> bool:

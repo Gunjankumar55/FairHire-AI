@@ -143,6 +143,10 @@ def effective_permissions(user: User) -> dict[str, list[str]]:
 
 
 def _request_resource(path: str) -> str | None:
+    # Candidate communication is a shared recruiter/HR task. The endpoint itself restricts the
+    # allowed roles, so it must not be blocked by the screening-write permission here.
+    if path.startswith("/screenings/") and "/communication/" in path:
+        return None
     if path == "/hr/approvals" or (
         path.startswith("/hr/")
         and path.endswith(("/offer/approve", "/joining-letter/approve"))

@@ -11,6 +11,7 @@ const STAGE_FILTERS = [
   ["manual_review", "Needs attention"],
   ["shortlist", "Shortlist for next round"],
   ["interview", "Interview"],
+  ["selected", "Selected"],
   ["hold", "On hold"],
   ["reject", "Rejected"],
 ];

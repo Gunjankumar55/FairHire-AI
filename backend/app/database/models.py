@@ -207,7 +207,7 @@ class HumanDecision(Base):
     )
     reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(30))          # accept | override
-    final_decision: Mapped[str] = mapped_column(String(30))  # shortlist | interview | hold | reject
+    final_decision: Mapped[str] = mapped_column(String(30))  # shortlist | interview | selected | hold | reject
     original_recommendation: Mapped[str] = mapped_column(String(120))
     rationale: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -240,6 +240,7 @@ class HRCase(Base):
     offer_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     offer_approval_note: Mapped[str] = mapped_column(Text, default="")
     offer_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    offer_delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
     offer_response: Mapped[str] = mapped_column(String(20), default="pending")
 
     background_status: Mapped[str] = mapped_column(String(20), default="not_started")
@@ -253,6 +254,7 @@ class HRCase(Base):
     joining_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     joining_approval_note: Mapped[str] = mapped_column(Text, default="")
     joining_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    joining_delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -278,6 +280,7 @@ class HRInterview(Base):
     interviewer: Mapped[str] = mapped_column(String(160))
     recipient: Mapped[str] = mapped_column(String(200))
     invitation_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
     updated_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -296,12 +299,119 @@ class HRDocument(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     rejection_reason: Mapped[str] = mapped_column(Text, default="")
     request_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
 
     hr_case: Mapped[HRCase] = relationship(back_populates="documents")
+
+
+class CriteriaTemplate(Base):
+    """A reusable, versioned snapshot of an approved criterion set (rubric library)."""
+
+    __tablename__ = "criteria_templates"
+    __table_args__ = (UniqueConstraint("name", "version"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    criteria: Mapped[list] = mapped_column(JSON)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OfferLetter(Base):
+    """DB-backed offer draft and approval state.
+
+    Status values: PENDING_MANAGER_APPROVAL, MANAGER_APPROVED, CHANGES_REQUESTED,
+    SENT_TO_CANDIDATE. HRCase keeps a copy of the main fields for the existing workflow views.
+    """
+
+    __tablename__ = "offer_letters"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), unique=True, index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    subject: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    employment_type: Mapped[str] = mapped_column(String(100), default="")
+    location: Mapped[str] = mapped_column(String(200), default="")
+    compensation: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(40), default="PENDING_MANAGER_APPROVAL")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class OutboxMessage(Base):
+    """Locally stored rendered message. No SMTP server is required for the demo outbox."""
+
+    __tablename__ = "outbox_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offer_letter_id: Mapped[int | None] = mapped_column(
+        ForeignKey("offer_letters.id"), nullable=True, index=True
+    )
+    hr_case_id: Mapped[int | None] = mapped_column(ForeignKey("hr_cases.id"), nullable=True)
+    screening_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("screening_runs.id"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(40), default="offer")
+    recipient: Mapped[str] = mapped_column(String(200))
+    subject: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(40), default="SENT_TO_CANDIDATE")
+    delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class HRActionRequest(Base):
+    """A recruiter task handed to HR Operations, highlighted on the HR dashboard."""
+
+    __tablename__ = "hr_action_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), index=True)
+    screening_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("screening_runs.id"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(40))
+    message: Mapped[str] = mapped_column(Text, default="")
+    priority: Mapped[str] = mapped_column(String(20), default="normal")
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    resolution_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ManagerReview(Base):
+    """A hiring manager's quick sign-off or concern flag from the compact digest."""
+
+    __tablename__ = "manager_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    screening_run_id: Mapped[int] = mapped_column(
+        ForeignKey("screening_runs.id"), unique=True, index=True
+    )
+    manager_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(20))  # approve | flag
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class HRLetterTemplate(Base):

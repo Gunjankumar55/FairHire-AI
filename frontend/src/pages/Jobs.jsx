@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canApproveCriteria, canRecruit } from "../utils/access.js";
+import { canApproveCriteria, canDeleteJobs, canRecruit } from "../utils/access.js";
 import { formatIST } from "../utils/formatDate.js";
 
 const blankCriterion = () => ({ name: "", type: "mandatory", description: "", weight: 1 });
@@ -10,6 +10,7 @@ const blankCriterion = () => ({ name: "", type: "mandatory", description: "", we
 export default function Jobs({ user }) {
   const [jobs, setJobs] = useState([]);
   const [screenings, setScreenings] = useState([]);
+  const [templates, setTemplates] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,10 +32,54 @@ export default function Jobs({ user }) {
   });
 
   const load = () =>
-    Promise.all([api("/jobs"), api("/screenings")])
-      .then(([jobRows, runRows]) => { setJobs(jobRows); setScreenings(runRows); })
+    Promise.all([api("/jobs"), api("/screenings"), api("/criteria-templates")])
+      .then(([jobRows, runRows, templateRows]) => {
+        setJobs(jobRows);
+        setScreenings(runRows);
+        setTemplates(templateRows);
+      })
       .catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
+
+  const latestTemplates = Object.values(
+    templates.reduce((groups, template) => {
+      const current = groups[template.name];
+      if (!current || template.version > current.version) groups[template.name] = template;
+      return groups;
+    }, {})
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
+  const applyTemplate = (template) => {
+    setForm((current) => ({
+      ...current,
+      criteria: template.criteria.map((criterion) => ({
+        name: criterion.name,
+        type: criterion.type,
+        description: criterion.description || "",
+        weight: criterion.weight ?? 1,
+      })),
+    }));
+    setNotice(`Loaded rubric "${template.name}" v${template.version}. Adjust the job details before creating it.`);
+    const panel = document.querySelector(".create-job");
+    if (panel) panel.open = true;
+  };
+
+  const saveAsTemplate = async (job) => {
+    const name = window.prompt(
+      "Save this approved criterion set as a reusable template. Template name:",
+      job.title
+    );
+    if (!name?.trim()) return;
+    setError(""); setNotice("");
+    try {
+      const created = await api(`/criteria-templates/from-job/${job.id}`, {
+        method: "POST",
+        body: { name: name.trim(), description: job.description || "" },
+      });
+      setNotice(`Saved rubric "${created.name}" version ${created.version}.`);
+      load();
+    } catch (e) { setError(e.message); }
+  };
 
   const setCriterion = (index, key, value) => {
     setForm((f) => ({
@@ -204,6 +249,31 @@ export default function Jobs({ user }) {
               </div>
 
               <div className="section-title">Screening criteria <span className="muted small">(3–5, measurable)</span></div>
+              {!!latestTemplates.length && (
+                <div className="template-picker">
+                  <label>Start from an approved rubric
+                    <select
+                      value=""
+                      onChange={(event) => {
+                        const picked = latestTemplates.find(
+                          (template) => String(template.id) === event.target.value
+                        );
+                        if (picked) applyTemplate(picked);
+                      }}
+                    >
+                      <option value="">Choose a template…</option>
+                      {latestTemplates.map((template) => (
+                        <option key={template.id} value={template.id}>
+                          {template.name} · v{template.version}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="muted small">
+                    Rubrics come from approved criteria and keep their version history.
+                  </span>
+                </div>
+              )}
               {form.criteria.map((c, i) => (
                 <div className="criterion-editor" key={i}>
                   <input required minLength={2} value={c.name} placeholder="Criterion name" onChange={(e) => setCriterion(i, "name", e.target.value)} />
@@ -248,7 +318,7 @@ export default function Jobs({ user }) {
             const runs = runsFor(job.id);
             const pending = runs.filter((r) => r.stage === "awaiting_review").length;
             const attention = runs.filter((r) => r.stage === "manual_review").length;
-            const decided = runs.filter((r) => ["shortlist", "interview", "hold", "reject"].includes(r.stage)).length;
+            const decided = runs.filter((r) => ["shortlist", "interview", "selected", "hold", "reject"].includes(r.stage)).length;
             return (
               <article className={`job-card ${editingId === job.id ? "editing" : ""}`} key={job.id}>
                 <div className="row space-between">
@@ -312,17 +382,23 @@ export default function Jobs({ user }) {
 
                 <div className="job-actions">
                   <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
+                  <Link className="btn ghost small" to={`/jobs/${job.id}/board`}>Board</Link>
                   {job.approval_status !== "approved" && canApproveCriteria(user) && (
                     <button className="btn small" onClick={() => approve(job.id)}>Approve criteria</button>
                   )}
                   {job.approval_status !== "approved" && !canApproveCriteria(user) && (
                     <span className="muted small">Awaiting hiring-manager approval</span>
                   )}
+                  {canRecruit(user) && job.approval_status === "approved" && (
+                    <button className="btn ghost small" onClick={() => saveAsTemplate(job)}>
+                      Save rubric
+                    </button>
+                  )}
                   {canRecruit(user) && (
-                    <>
-                      <button className="btn ghost small" onClick={() => startEdit(job)}>Edit</button>
-                      <button className="btn danger small" onClick={() => remove(job)}>Delete</button>
-                    </>
+                    <button className="btn ghost small" onClick={() => startEdit(job)}>Edit</button>
+                  )}
+                  {canDeleteJobs(user) && (
+                    <button className="btn danger small" onClick={() => remove(job)}>Delete</button>
                   )}
                 </div>
                 {job.approval_status === "approved" && job.approved_at && (
@@ -332,6 +408,53 @@ export default function Jobs({ user }) {
             );
           })}
         </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Rubric template library</h2>
+            <p className="muted small mb-0">
+              Approved criterion sets saved for reuse. Saving the same name again creates a new
+              version, so existing jobs keep the rubric they were screened with.
+            </p>
+          </div>
+          <span className="pill">{latestTemplates.length} template{latestTemplates.length === 1 ? "" : "s"}</span>
+        </div>
+        {!latestTemplates.length && (
+          <div className="empty">
+            No saved rubrics yet. Open an approved job and choose <strong>Save rubric</strong>.
+          </div>
+        )}
+        {!!latestTemplates.length && (
+          <div className="template-grid">
+            {latestTemplates.map((template) => (
+              <article className="template-card" key={template.name}>
+                <div className="row space-between">
+                  <strong>{template.name}</strong>
+                  <span className="badge slate">v{template.version}</span>
+                </div>
+                {template.description && <p className="muted small">{template.description}</p>}
+                <ul className="criteria-list">
+                  {template.criteria.map((criterion, index) => (
+                    <li key={index}>
+                      <span className={`dot ${criterion.type}`} />
+                      <span>{criterion.name} <span className="muted small">· {criterion.type}</span></span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="row">
+                  <button className="btn ghost small" onClick={() => applyTemplate(template)}>
+                    Use in new job
+                  </button>
+                  <span className="muted small">
+                    Approved {template.approved_by || "by a hiring manager"}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

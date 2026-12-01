@@ -20,6 +20,14 @@ export function canRecordDecision(user) {
   return hasRole(user, "recruiter");
 }
 
+export function canCommunicateCandidates(user) {
+  return hasAnyRole(user, ["recruiter", "hiring_manager", "hr_operations", "system_admin"]);
+}
+
+export function canDeleteJobs(user) {
+  return hasAnyRole(user, ["recruiter", "system_admin"]);
+}
+
 export function canApproveCriteria(user) {
   return hasAnyRole(user, ["hiring_manager", "system_admin"]);
 }
