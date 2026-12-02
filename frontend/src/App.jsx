@@ -14,6 +14,7 @@ import AuditLogs from "./pages/AuditLogs.jsx";
 import HowItWorks from "./pages/HowItWorks.jsx";
 import Admin from "./pages/Admin.jsx";
 import HROperations from "./pages/HROperations.jsx";
+import MailHistory from "./pages/MailHistory.jsx";
 import ManagerDigest from "./pages/ManagerDigest.jsx";
 import PipelineBoard from "./pages/PipelineBoard.jsx";
 import { hasAnyRole } from "./utils/access.js";
@@ -114,6 +115,14 @@ export default function App() {
               roles={["hr_operations", "system_admin"]}
             >
               <HROperations user={session.user} />
+            </Allowed>
+          }
+        />
+        <Route
+          path="/mail-history"
+          element={
+            <Allowed user={session.user} roles={["hr_operations", "system_admin"]}>
+              <MailHistory />
             </Allowed>
           }
         />

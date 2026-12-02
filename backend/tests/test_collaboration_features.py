@@ -1,4 +1,5 @@
 """Rubric library, action cards, manager digest, Kanban moves and the simulated outbox."""
+from app.services import mail_delivery
 from tests.helpers import SAMPLE_RESUME, make_pdf
 from tests.test_screening_workflow import _approved_job
 
@@ -81,7 +82,7 @@ def test_unapproved_job_criteria_cannot_become_a_template(client, headers_for):
     assert response.status_code == 409
 
 
-def test_action_card_send_is_confirmed_and_stored_in_simulated_outbox(client, headers_for):
+def test_candidate_email_send_is_confirmed_and_stored_as_simulated_without_smtp(client, headers_for):
     _, _, run = _run(client, headers_for, decision="shortlist")
     url = f"/screenings/{run['id']}/communication/send"
     payload = {
@@ -94,10 +95,38 @@ def test_action_card_send_is_confirmed_and_stored_in_simulated_outbox(client, he
     sent = client.post(url, headers=headers_for("recruiter"), json={**payload, "confirmed": True})
     assert sent.status_code == 200, sent.text
     assert sent.json()["delivery_mode"] == "simulated"
-    assert sent.json()["message"]["status"] == "SENT_TO_CANDIDATE"
+    assert sent.json()["sent"] is False
+    assert sent.json()["message"]["status"] == "SIMULATED"
 
     outbox = client.get(f"/screenings/{run['id']}/outbox", headers=headers_for("recruiter")).json()
     assert outbox[0]["subject"] == "Next step"
+
+
+def test_candidate_email_uses_smtp_and_records_sent_outbox(client, headers_for, monkeypatch):
+    _, _, run = _run(client, headers_for, decision="shortlist")
+    delivered = {}
+
+    def fake_deliver_email(recipient, subject, body):
+        delivered.update(recipient=recipient, subject=subject, body=body)
+        return {"delivery_mode": "smtp"}
+
+    monkeypatch.setattr(mail_delivery, "deliver_email", fake_deliver_email)
+    response = client.post(
+        f"/screenings/{run['id']}/communication/send",
+        headers=headers_for("recruiter"),
+        json={
+            "recipient": "candidate@example.com",
+            "subject": "Next step",
+            "body": "Thank you for applying.",
+            "confirmed": True,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["sent"] is True
+    assert response.json()["delivery_mode"] == "smtp"
+    assert response.json()["message"]["status"] == "SENT_TO_CANDIDATE"
+    assert delivered["recipient"] == "candidate@example.com"
 
 
 def test_recruiter_sees_plain_language_progress_and_pause_point(client, headers_for):
@@ -162,7 +191,7 @@ def test_recruiter_can_hand_a_task_to_hr_and_hr_resolves_it(client, headers_for)
     assert client.get("/hr/notifications", headers=headers_for("hr_operations")).json() == []
 
 
-def test_manager_digest_is_compact_and_supports_one_click_sign_off(client, headers_for):
+def test_manager_digest_is_read_only_for_candidate_decisions(client, headers_for):
     job, _, run = _run(client, headers_for, decision="shortlist")
     digest = client.get(
         f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
@@ -172,17 +201,19 @@ def test_manager_digest_is_compact_and_supports_one_click_sign_off(client, heade
     assert candidate["screening_id"] == run["id"]
     assert "strengths" in candidate and "missing_evidence" in candidate
     assert "assessment" not in candidate
+    assert "manager_review" not in candidate
+    assert "awaiting_manager_review" not in digest.json()
 
-    signed = client.post(
+    sign_off = client.post(
         f"/jobs/{job['id']}/manager-digest/{run['id']}",
         headers=headers_for("hiring_manager"),
         json={"action": "approve", "note": "Happy to proceed."},
     )
-    assert signed.status_code == 200, signed.text
+    assert sign_off.status_code == 404
     refreshed = client.get(
         f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
     ).json()
-    assert refreshed["candidates"][0]["manager_review"]["action"] == "approve"
+    assert refreshed["candidates"][0]["decision"] == "shortlist"
 
 
 def test_board_move_updates_state_and_creates_hr_task_for_interview(client, headers_for):
@@ -245,3 +276,7 @@ def test_offer_uses_offer_letter_and_outbox_tables(client, headers_for):
 
     outbox = client.get("/hr/outbox", headers=hr).json()
     assert outbox[0]["subject"] == "Offer - Backend Developer"
+    admin_outbox = client.get("/hr/outbox", headers=headers_for("system_admin"))
+    assert admin_outbox.status_code == 200
+    assert admin_outbox.json()[0]["body"] == "We are pleased to offer you the role."
+    assert client.get("/hr/outbox", headers=headers_for("recruiter")).status_code == 403

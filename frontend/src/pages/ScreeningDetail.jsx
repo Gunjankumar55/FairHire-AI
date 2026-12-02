@@ -56,7 +56,6 @@ export default function ScreeningDetail({ user }) {
   const [report, setReport] = useState(null);
   const [reportError, setReportError] = useState("");
   const [review, setReview] = useState({
-    action: "accept",
     final_decision: "interview",
     reason: DECISION_REASONS[0],
     notes: "",
@@ -72,6 +71,9 @@ export default function ScreeningDetail({ user }) {
   const [confirmed, setConfirmed] = useState(false);
   const [outreachBusy, setOutreachBusy] = useState(false);
   const [actionCard, setActionCard] = useState(null);
+  const [postDecisionPrompt, setPostDecisionPrompt] = useState(null);
+  const [decisionEdit, setDecisionEdit] = useState(null);
+  const [decisionEditBusy, setDecisionEditBusy] = useState(false);
   const [outbox, setOutbox] = useState([]);
   const [progress, setProgress] = useState(null);
 
@@ -125,11 +127,12 @@ export default function ScreeningDetail({ user }) {
       if (action !== "request_reanalysis") body.final_decision = review.final_decision;
       const updated = await api(`/screenings/${id}/review`, { method: "POST", body });
       setRun(updated);
-      setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "Human decision recorded and final report generated.");
+      setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "");
       setReview((r) => ({ ...r, notes: "" }));
       setTab(action === "request_reanalysis" ? "assessment" : "report");
       if (action !== "request_reanalysis") {
-        setActionCard({
+        setActionCard(null);
+        setPostDecisionPrompt({
           screeningId: id,
           candidate: updated.candidate_label || updated.candidate_reference,
           recipient: updated.candidate_email || "",
@@ -140,11 +143,57 @@ export default function ScreeningDetail({ user }) {
     finally { setBusy(false); }
   };
 
+  const saveEditedDecision = async () => {
+    if (!decisionEdit) return;
+    setError(""); setNotice(""); setDecisionEditBusy(true);
+    try {
+      const updated = await api(`/screenings/${id}/decision`, {
+        method: "PUT",
+        body: decisionEdit,
+      });
+      setRun(updated);
+      setDecisionEdit(null);
+      setNotice("Final decision updated. The original AI advisory remains unchanged.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setDecisionEditBusy(false);
+    }
+  };
+
+  const handoffDecisionToHr = async () => {
+    if (!postDecisionPrompt) return;
+    const kind = {
+      interview: "schedule_interview",
+      shortlist: "contact_candidate",
+      selected: "send_offer",
+      reject: "contact_candidate",
+      hold: "contact_candidate",
+    }[postDecisionPrompt.decision] || "other";
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      await api(`/screenings/${id}/delegate-to-hr`, {
+        method: "POST",
+        body: {
+          kind,
+          message: `Please follow up with ${postDecisionPrompt.candidate} after the ${postDecisionPrompt.decision} decision.`,
+          priority: ["interview", "selected"].includes(postDecisionPrompt.decision) ? "high" : "normal",
+        },
+      });
+      setPostDecisionPrompt(null);
+      setNotice("Candidate handed to HR Operations.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (tab !== "report") return;
     setReportError("");
     api(`/screenings/${id}/report`).then(setReport).catch((e) => setReportError(e.message));
-  }, [tab, id, run?.status]);
+  }, [tab, id, run?.status, run?.human_decision?.final_decision, run?.human_decision?.rationale]);
 
   useEffect(() => {
     if (tab !== "resume" || !run?.resume_id) return;
@@ -172,21 +221,26 @@ export default function ScreeningDetail({ user }) {
     finally { setOutreachBusy(false); }
   };
 
-  const prepareEmail = async () => {
+  const sendCandidateEmail = async () => {
     if (!draft || !confirmed) return;
     setOutreachMsg(""); setOutreachBusy(true);
     try {
-      const data = await api(`/screenings/${id}/communication/prepare`, {
+      const result = await api(`/screenings/${id}/communication/send`, {
         method: "POST",
         body: {
           recipient: draft.recipient,
           subject: draft.subject,
           body: draft.body,
-          prepared_confirmed: true,
+          confirmed: true,
         },
       });
-      setOutreachMsg("Prepared and recorded as NOT SENT. Your mail client should open — review and send it yourself.");
-      window.location.href = data.mailto;
+      setOutbox((current) => [result.message, ...current]);
+      setOutreachMsg(
+        result.delivery_mode === "smtp"
+          ? "Email sent through SMTP and recorded in the delivery history."
+          : "No email was sent because SMTP is not configured. The draft was recorded as simulated.",
+      );
+      setConfirmed(false);
     } catch (e) { setOutreachMsg(e.message); }
     finally { setOutreachBusy(false); }
   };
@@ -332,6 +386,32 @@ export default function ScreeningDetail({ user }) {
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
+      {postDecisionPrompt && (
+        <section className="panel post-decision-prompt" aria-label="Candidate follow-up">
+          <div className="post-decision-summary">
+            <span className="post-decision-check" aria-hidden="true">✓</span>
+            <div>
+              <strong>Decision recorded</strong>
+              <p className="muted small mb-0">
+                {postDecisionPrompt.candidate} · {postDecisionPrompt.decision.replaceAll("_", " ")}
+                {" "}— choose a follow-up or continue without one.
+              </p>
+            </div>
+          </div>
+          <div className="row post-decision-actions">
+            <button className="btn small" disabled={busy} onClick={() => {
+              setActionCard(postDecisionPrompt);
+              setPostDecisionPrompt(null);
+            }}>Prepare candidate email</button>
+            <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
+              {busy ? "Handing to HR…" : "Hand to HR"}
+            </button>
+            <button className="btn ghost small" disabled={busy} onClick={() => setPostDecisionPrompt(null)}>
+              Not now
+            </button>
+          </div>
+        </section>
+      )}
       {!!run.errors?.length && (
         <div className="alert error" role="alert">
           <strong>This screening needs a manual check.</strong>{" "}
@@ -375,10 +455,6 @@ export default function ScreeningDetail({ user }) {
             exactly what was found and where.
           </p>
         )}
-        <p className="muted small" style={{ margin: "8px 0 0" }}>
-          This narrative is separate from the coverage percentage. Weights never influence it, and it is
-          not a hiring recommendation.
-        </p>
         {rec.text && (
           <>
             <div className="stat-label" style={{ marginTop: 16 }}>Overall conclusion</div>
@@ -473,7 +549,7 @@ export default function ScreeningDetail({ user }) {
 
                   {a.supporting_text && (
                     <details className="quote">
-                      <summary>Why? Read the exact quote from the resume</summary>
+                      <summary>View resume evidence</summary>
                       <blockquote><Highlight text={a.supporting_text} terms={termsFor(a.criterion_name, criteriaById[a.criterion_id]?.description || "")} /></blockquote>
                       <div className="source-line">
                         Source: resume page {a.page_refs?.join(", ") || "—"} · section {a.section_refs?.join(", ") || "—"}
@@ -687,7 +763,6 @@ export default function ScreeningDetail({ user }) {
               <div className="stat-label">AI advisory — decision support only</div>
               <strong>{rec.text || (run.status === "manual_review" ? "Manual review required" : "No advisory available")}</strong>
               {!rec.text && <p style={{ margin: "6px 0" }}>The assessment did not complete. Review the resume evidence before deciding.</p>}
-              {candidateSummary && <p className="muted small">Evidence-based candidate summary is shown at the top of this page.</p>}
               <p className="muted small mb-0">{rec.disclaimer || "The human reviewer remains accountable for the final decision."}</p>
             </div>
             <StatusBadge value={run.status === "completed" ? "completed" : run.status} />
@@ -695,8 +770,47 @@ export default function ScreeningDetail({ user }) {
 
           {run.human_decision ? (
             <div className="decision-box">
-              <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
+              <div className="panel-head">
+                <h3>Final human decision: <StatusBadge value={run.human_decision.final_decision} /></h3>
+                {canRecordDecision(user) && (
+                  <button className="btn ghost small" onClick={() => {
+                    setDecisionEdit({
+                      final_decision: run.human_decision.final_decision,
+                      rationale: run.human_decision.rationale,
+                    });
+                  }}>Edit decision</button>
+                )}
+              </div>
               {run.human_decision.is_override && <div className="override-chip">Recruiter override · original advisory preserved</div>}
+              {decisionEdit && (
+                <div className="stack decision-edit-form">
+                  <label>Corrected decision
+                    <select value={decisionEdit.final_decision} onChange={(e) => setDecisionEdit({
+                      ...decisionEdit, final_decision: e.target.value,
+                    })}>
+                      <option value="shortlist">Shortlist for next round</option>
+                      <option value="interview">Interview</option>
+                      <option value="selected">Selected</option>
+                      <option value="hold">On hold</option>
+                      <option value="reject">Reject</option>
+                    </select>
+                  </label>
+                  <label>Reason for the correction
+                    <textarea rows={3} value={decisionEdit.rationale} onChange={(e) => setDecisionEdit({
+                      ...decisionEdit, rationale: e.target.value,
+                    })} />
+                  </label>
+                  <div className="row">
+                    <button className="btn small" disabled={decisionEditBusy || !decisionEdit.rationale.trim()}
+                            onClick={saveEditedDecision}>
+                      {decisionEditBusy ? "Saving…" : "Save corrected decision"}
+                    </button>
+                    <button className="btn ghost small" disabled={decisionEditBusy} onClick={() => setDecisionEdit(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
               <dl className="facts">
                 <div><dt>Decision</dt><dd><StatusBadge value={run.human_decision.final_decision} /></dd></div>
                 <div><dt>Original AI advisory</dt><dd>{run.human_decision.original_recommendation}</dd></div>
@@ -732,12 +846,6 @@ export default function ScreeningDetail({ user }) {
                   </select>
                 </label>
               </div>
-              <label>How you used the AI advisory
-                <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
-                  <option value="accept">Agreed with the advisory</option>
-                  <option value="override">Overrode the advisory</option>
-                </select>
-              </label>
               <label>Additional notes (optional)
                 <textarea
                   rows={3}
@@ -750,24 +858,14 @@ export default function ScreeningDetail({ user }) {
                 The reason and any notes are stored with your decision. You do not need to write a formal
                 justification.
               </p>
-              {review.action === "override" && (
-                <div className="alert warn">
-                  You are overriding the AI advisory. The original advisory is preserved and the override
-                  is visible in the report and audit trail.
-                </div>
-              )}
               <div className="row">
-                <button className="btn" disabled={busy || !review.reason} onClick={() => submitReview(review.action)}>
+                <button className="btn" disabled={busy || !review.reason} onClick={() => submitReview("accept")}>
                   Record final decision
                 </button>
                 <button className="btn ghost" disabled={busy || run.reanalysis_count >= 2} onClick={() => submitReview("request_reanalysis")}>
                   Request re-analysis ({run.reanalysis_count}/2)
                 </button>
               </div>
-              <p className="muted small mb-0">
-                The workflow is paused by a real LangGraph interrupt and persisted in SQLite. Your identity
-                comes from the validated token, not from this form. No report exists until you decide.
-              </p>
             </div>
           )}
         </section>
@@ -829,8 +927,8 @@ export default function ScreeningDetail({ user }) {
                 ) : (
                   <>
                 <p className="muted small">
-                  FairHire AI prepares the text; it never sends e-mail. You review the message, confirm,
-                  and send it from your own mail client. The audit trail records “prepared, not sent”.
+                  Review the message below. After you confirm, FairHire sends it through the configured
+                  Gmail SMTP account and records the result in the audit trail.
                 </p>
                 <div className="grid-2">
                   <label>Recipient e-mail
@@ -879,11 +977,17 @@ export default function ScreeningDetail({ user }) {
                     <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
                       <input type="checkbox" checked={confirmed}
                              onChange={(e) => setConfirmed(e.target.checked)} />
-                      <span>I have reviewed this message and confirm it may be prepared for sending.</span>
+                      <span>I have reviewed this message and confirm it may be sent through SMTP.</span>
                     </label>
-                    <button className="btn" disabled={!confirmed || outreachBusy}
-                            onClick={prepareEmail}>
-                      Open mail client · record as prepared, not sent
+                    {draft.delivery_mode !== "smtp" && (
+                      <div className="alert error" role="status">
+                        Gmail SMTP is not ready, so this email cannot be sent. Check the SMTP
+                        configuration and restart the backend.
+                      </div>
+                    )}
+                    <button className="btn" disabled={!confirmed || outreachBusy || draft.delivery_mode !== "smtp"}
+                            onClick={sendCandidateEmail}>
+                      {outreachBusy ? "Sending…" : "Send via Gmail SMTP"}
                     </button>
                   </div>
                 )}
@@ -907,6 +1011,10 @@ export default function ScreeningDetail({ user }) {
                             <div className="muted small">
                               To {message.recipient} · {formatIST(message.created_at)} · outbox #{message.id}
                             </div>
+                            <details className="message-body-preview">
+                              <summary>View message</summary>
+                              <pre>{message.body}</pre>
+                            </details>
                           </div>
                           <span className={`badge ${message.delivery_mode === "simulated" ? "amber" : "green"}`}>
                             {message.delivery_mode === "simulated" ? "Simulated · no e-mail sent" : `Sent via ${message.delivery_mode}`}
@@ -945,21 +1053,23 @@ export default function ScreeningDetail({ user }) {
                 </table>
               </div>
 
-              <details className="coverage-block">
-                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Evidence trace (retrieval queries and chunks)</summary>
-                {report.retrieved_evidence?.map((block) => (
-                  <div key={block.criterion_id} style={{ marginTop: 12 }}>
-                    <strong>{block.criterion}</strong> <span className="muted small">query: “{block.query}”</span>
-                    <ul className="small">
-                      {block.evidence.map((h) => (
-                        <li key={h.chunk_uid}>
-                          <span className="chunk-id">{h.chunk_uid}</span> · page {h.page} · {h.section} · similarity {h.similarity}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </details>
+              {isAdmin && (
+                <details className="coverage-block">
+                  <summary style={{ cursor: "pointer", fontWeight: 650 }}>Evidence trace (retrieval queries and chunks)</summary>
+                  {report.retrieved_evidence?.map((block) => (
+                    <div key={block.criterion_id} style={{ marginTop: 12 }}>
+                      <strong>{block.criterion}</strong> <span className="muted small">query: “{block.query}”</span>
+                      <ul className="small">
+                        {block.evidence.map((h) => (
+                          <li key={h.chunk_uid}>
+                            <span className="chunk-id">{h.chunk_uid}</span> · page {h.page} · {h.section} · similarity {h.similarity}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
+              )}
 
               {isAdmin && (
                 <div className="coverage-block">
@@ -975,10 +1085,12 @@ export default function ScreeningDetail({ user }) {
                 </div>
               )}
 
-              <details className="coverage-block">
-                <summary style={{ cursor: "pointer", fontWeight: 650 }}>Run configuration</summary>
-                <pre>{JSON.stringify(report.configuration, null, 2)}</pre>
-              </details>
+              {isAdmin && (
+                <details className="coverage-block">
+                  <summary style={{ cursor: "pointer", fontWeight: 650 }}>Run configuration</summary>
+                  <pre>{JSON.stringify(report.configuration, null, 2)}</pre>
+                </details>
+              )}
             </div>
           )}
         </section>

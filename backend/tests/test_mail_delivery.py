@@ -6,13 +6,7 @@ from app.core.config import settings
 from app.services import mail_delivery
 
 
-def _clear_brevo(monkeypatch):
-    monkeypatch.setattr(settings, "brevo_api_key", "")
-    monkeypatch.setattr(settings, "brevo_sender_email", "")
-
-
 def _configure_smtp(monkeypatch):
-    _clear_brevo(monkeypatch)
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.test")
     monkeypatch.setattr(settings, "smtp_port", 587)
     monkeypatch.setattr(settings, "smtp_username", "hr-user")
@@ -21,69 +15,6 @@ def _configure_smtp(monkeypatch):
     monkeypatch.setattr(settings, "smtp_use_ssl", False)
     monkeypatch.setattr(settings, "smtp_starttls", True)
     monkeypatch.setattr(settings, "smtp_timeout_seconds", 5)
-
-
-class _FakeResponse:
-    def __init__(self, status_code, payload=None):
-        self.status_code = status_code
-        self._payload = payload or {}
-        self.text = ""
-
-    def json(self):
-        return self._payload
-
-
-def test_brevo_delivery_takes_precedence_over_smtp(monkeypatch):
-    monkeypatch.setattr(settings, "brevo_api_key", "xkeysib-test")
-    monkeypatch.setattr(settings, "brevo_sender_email", "hr@verified.example")
-    monkeypatch.setattr(settings, "brevo_sender_name", "FairHire Hiring")
-    captured = {}
-
-    def fake_post(url, headers, json, timeout):
-        captured.update(url=url, headers=headers, json=json, timeout=timeout)
-        return _FakeResponse(201, {"messageId": "<abc@brevo>"})
-
-    monkeypatch.setattr(mail_delivery.httpx, "post", fake_post)
-
-    result = mail_delivery.deliver_email(
-        "candidate@example.test", "Interview invitation", "See you soon."
-    )
-
-    assert result["delivery_mode"] == "brevo"
-    assert mail_delivery.delivery_mode() == "brevo"
-    assert captured["url"] == settings.brevo_api_url
-    assert captured["headers"]["api-key"] == "xkeysib-test"
-    assert captured["json"]["sender"] == {
-        "email": "hr@verified.example", "name": "FairHire Hiring"
-    }
-    assert captured["json"]["to"] == [{"email": "candidate@example.test"}]
-    assert captured["json"]["subject"] == "Interview invitation"
-    assert captured["json"]["textContent"] == "See you soon."
-
-
-def test_brevo_rejection_is_not_reported_as_sent(monkeypatch):
-    monkeypatch.setattr(settings, "brevo_api_key", "xkeysib-test")
-    monkeypatch.setattr(settings, "brevo_sender_email", "hr@verified.example")
-    monkeypatch.setattr(
-        mail_delivery.httpx, "post",
-        lambda *args, **kwargs: _FakeResponse(401, {"message": "Key not authorised"}),
-    )
-
-    with pytest.raises(mail_delivery.EmailDeliveryError, match="Brevo rejected the message"):
-        mail_delivery.deliver_email(
-            "candidate@example.test", "Interview invitation", "See you soon."
-        )
-
-
-def test_partial_brevo_configuration_blocks_send(monkeypatch):
-    monkeypatch.setattr(settings, "brevo_api_key", "xkeysib-test")
-    monkeypatch.setattr(settings, "brevo_sender_email", "")
-
-    assert mail_delivery.delivery_mode() == "brevo_misconfigured"
-    with pytest.raises(mail_delivery.EmailDeliveryError, match="Brevo configuration is incomplete"):
-        mail_delivery.deliver_email(
-            "candidate@example.test", "Interview invitation", "See you soon."
-        )
 
 
 def test_smtp_delivery_uses_tls_auth_and_message(monkeypatch):
@@ -122,7 +53,17 @@ def test_smtp_delivery_uses_tls_auth_and_message(monkeypatch):
     assert captured["auth"] == ("hr-user", "test-password")
     assert str(captured["message"]["To"]) == "candidate@example.test"
     assert str(captured["message"]["From"]) == "hr@example.test"
-    assert captured["message"].get_content().strip() == "See you soon."
+    assert captured["message"].get_body(preferencelist=("plain",)).get_content().strip() == "See you soon."
+    html_part = next(part for part in captured["message"].walk()
+                     if part.get_content_type() == "text/html")
+    html_content = html_part.get_content()
+    assert "cid:fairhire-logo" in html_content
+    assert '<tr><td style="background:#ffffff">' in html_content
+    logo_part = next(part for part in captured["message"].walk()
+                     if part.get_content_type() == "image/png")
+    assert logo_part["Content-ID"] == "<fairhire-logo>"
+    assert logo_part.get_content_disposition() == "inline"
+    assert logo_part.get_filename() is None
 
 
 def test_smtp_delivery_failure_is_not_reported_as_simulated(monkeypatch):
@@ -149,7 +90,7 @@ def test_smtp_delivery_failure_is_not_reported_as_simulated(monkeypatch):
         )
 
 
-def test_partial_smtp_configuration_does_not_fall_back_to_simulation(monkeypatch):
+def test_partial_smtp_configuration_is_not_treated_as_simulated(monkeypatch):
     _configure_smtp(monkeypatch)
     monkeypatch.setattr(settings, "smtp_from", "")
 
@@ -158,6 +99,20 @@ def test_partial_smtp_configuration_does_not_fall_back_to_simulation(monkeypatch
         mail_delivery.deliver_email(
             "candidate@example.test", "Interview invitation", "See you soon."
         )
+
+
+def test_no_smtp_configuration_is_clearly_simulated(monkeypatch):
+    monkeypatch.setattr(settings, "smtp_host", "")
+    monkeypatch.setattr(settings, "smtp_from", "")
+    monkeypatch.setattr(settings, "smtp_username", "")
+    monkeypatch.setattr(settings, "smtp_password", "")
+
+    result = mail_delivery.deliver_email(
+        "candidate@example.test", "Interview invitation", "See you soon."
+    )
+
+    assert mail_delivery.delivery_mode() == "simulated"
+    assert result["delivery_mode"] == "simulated"
 
 
 def test_smtp_authentication_requires_encrypted_transport(monkeypatch):

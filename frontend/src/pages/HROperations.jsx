@@ -52,6 +52,7 @@ export default function HROperations({ approvalsOnly = false }) {
   const [interview, setInterview] = useState({
     scheduled_at: "", mode: "video", interviewer: "", recipient: "",
   });
+  const [interviewEmailDraft, setInterviewEmailDraft] = useState(null);
   const [offerTerms, setOfferTerms] = useState({
     start_date: "", employment_type: "Full-time", location: "", compensation: "",
   });
@@ -75,9 +76,9 @@ export default function HROperations({ approvalsOnly = false }) {
     [cases, caseId]
   );
   const deliveryMode = data?.delivery_mode || "simulated";
-  const liveEmail = deliveryMode === "smtp" || deliveryMode === "brevo";
-  const mailMisconfigured = ["smtp_misconfigured", "brevo_misconfigured"].includes(deliveryMode);
-  const providerLabel = deliveryMode === "brevo" ? "Brevo" : "the configured mail server";
+  const liveEmail = deliveryMode === "smtp";
+  const mailMisconfigured = deliveryMode === "smtp_misconfigured";
+  const providerLabel = "Gmail SMTP";
   const confirmDelivery = (label, recipient = email) => !mailMisconfigured && window.confirm(
     liveEmail
       ? `Send ${label} email to ${recipient} using ${providerLabel}?`
@@ -139,6 +140,7 @@ export default function HROperations({ approvalsOnly = false }) {
   useEffect(() => { load(); }, [approvalsOnly]);
   useEffect(() => {
     if (!selectedCase) return;
+    setInterviewEmailDraft(null);
     setEmail(selectedCase.candidate_email || "");
     setInterview({
       scheduled_at: localDateTime(selectedCase.interview?.scheduled_at),
@@ -206,6 +208,31 @@ export default function HROperations({ approvalsOnly = false }) {
     if (saved.recipient) setEmail(saved.recipient);
   };
 
+  const updateInterview = (changes) => {
+    setInterview((current) => ({ ...current, ...changes }));
+    setInterviewEmailDraft(null);
+  };
+
+  const previewInterview = async () => {
+    if (!selectedCase || !interview.scheduled_at || !interview.interviewer.trim()) return;
+    setBusy("interview-preview"); setError(""); setNotice("");
+    try {
+      const draft = await api(`/hr/cases/${selectedCase.id}/interview/preview`, {
+        method: "POST",
+        body: {
+          ...interview,
+          recipient: interview.recipient.trim() || email.trim(),
+          scheduled_at: new Date(interview.scheduled_at).toISOString(),
+        },
+      });
+      setInterviewEmailDraft(draft);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  };
+
   const persistInterview = async () => {
     const recipient = interview.recipient.trim() || email.trim();
     const savedCase = await api(`/hr/cases/${selectedCase.id}/interview`, {
@@ -233,7 +260,7 @@ export default function HROperations({ approvalsOnly = false }) {
   };
 
   const sendInterview = async () => {
-    if (!selectedCase || !interview.scheduled_at || !interview.interviewer.trim()) return;
+    if (!selectedCase || !interview.scheduled_at || !interview.interviewer.trim() || !interviewEmailDraft) return;
     const recipient = interview.recipient.trim() || email.trim();
     if (!confirmDelivery("interview invitation", recipient)) return;
     setBusy(`invite-${selectedCase.id}`);
@@ -243,7 +270,13 @@ export default function HROperations({ approvalsOnly = false }) {
       // Saving first makes the demo forgiving: the current form values are always the ones
       // recorded, even if the user forgot to press "Save schedule".
       if (!interviewScheduleSaved) await persistInterview();
-      const result = await api(`/hr/cases/${selectedCase.id}/interview/invite`, { method: "POST" });
+      const result = await api(`/hr/cases/${selectedCase.id}/interview/invite`, {
+        method: "POST",
+        body: {
+          subject: interviewEmailDraft.subject,
+          body: interviewEmailDraft.body,
+        },
+      });
       if (result?.case?.interview) applyInterview(result.case.interview);
       if (result?.outbox_message) setOutboxMessage(result.outbox_message);
       setNotice(deliverySuccess("Interview invitation"));
@@ -380,6 +413,14 @@ export default function HROperations({ approvalsOnly = false }) {
     }, `${templateKind === "offer" ? "Offer" : "Joining"} template saved.`);
   };
 
+  const resetTemplate = () => {
+    const label = templateKind === "offer" ? "offer" : "joining";
+    if (!window.confirm(`Replace the saved ${label} template with the standard version?`)) return;
+    perform(`template-${templateKind}-reset`, `/hr/templates/${templateKind}/reset`, {
+      method: "POST",
+    }, `${templateKind === "offer" ? "Offer" : "Joining"} template reset to the standard version.`);
+  };
+
   const selectView = (view) => {
     setActiveView(view);
     setSearchParams(view === "governance" ? { view } : {}, { replace: true });
@@ -470,12 +511,16 @@ export default function HROperations({ approvalsOnly = false }) {
       <>
       <div className="alert info hr-email-note" role="status">
         {mailMisconfigured
-          ? "E-mail settings are incomplete. Add a valid Brevo API key and verified sender (or a full SMTP configuration) before sending; messages will not be marked sent."
+          ? "Gmail SMTP settings are incomplete. Add a valid Gmail App Password and sender configuration before sending; messages will not be marked sent."
           : liveEmail
             ? `E-mail delivery is enabled through ${providerLabel}. Confirmed interview invitations, document requests, approved offers, and approved joining letters are sent by e-mail.`
             : "Demo mode: interview invitations, document requests, offers, and joining letters are recorded as simulated sent events only. No emails leave this application."}
         {" "}Manager approval is still required before offer and joining-letter send actions.
       </div>
+      <p className="muted small hr-inbox-note">
+        Incoming candidate replies are not synced into FairHire. Check the Gmail inbox;
+        confirmed outgoing messages can be reviewed in Mail delivery history.
+      </p>
       {!!(data.notifications || []).length && (
         <section className="panel hr-notifications">
           <div className="panel-head">
@@ -516,13 +561,16 @@ export default function HROperations({ approvalsOnly = false }) {
         <section className="panel outbox-panel">
           <div className="panel-head">
             <div>
-              <h2>Recent outgoing messages</h2>
+              <h2>Mail delivery history</h2>
               <p className="muted small mb-0">
-                Every confirmed e-mail is stored here. “Simulated” means it was recorded for the demo
-                but no external e-mail was delivered.
+                All candidate and HR messages are listed here. “Simulated” means no external e-mail
+                was delivered.
               </p>
             </div>
-            <span className="pill">{data.outbox.length} stored</span>
+            <div className="row">
+              <span className="pill">{data.outbox.length} records</span>
+              <Link className="btn ghost small" to="/mail-history">Open full history</Link>
+            </div>
           </div>
           <div className="table-wrap">
             <table>
@@ -689,31 +737,52 @@ export default function HROperations({ approvalsOnly = false }) {
               <div className="grid-2">
                 <label>Date and time
                   <input type="datetime-local" value={interview.scheduled_at}
-                         onChange={(e) => setInterview({ ...interview, scheduled_at: e.target.value })} />
+                         onChange={(e) => updateInterview({ scheduled_at: e.target.value })} />
                 </label>
                 <label>Mode
-                  <select value={interview.mode} onChange={(e) => setInterview({ ...interview, mode: e.target.value })}>
+                  <select value={interview.mode} onChange={(e) => updateInterview({ mode: e.target.value })}>
                     <option value="video">Video</option><option value="phone">Phone</option><option value="in_person">In person</option>
                   </select>
                 </label>
                 <label>Interviewer
                   <input value={interview.interviewer}
-                         onChange={(e) => setInterview({ ...interview, interviewer: e.target.value })}
+                         onChange={(e) => updateInterview({ interviewer: e.target.value })}
                          placeholder="Interviewer name" />
                 </label>
                 <label>Invitation recipient
                   <input type="email" value={interview.recipient}
-                         onChange={(e) => setInterview({ ...interview, recipient: e.target.value })} />
+                         onChange={(e) => updateInterview({ recipient: e.target.value })} />
                 </label>
               </div>
               <div className="row">
                 <button className="btn" disabled={busy !== "" || !canSendInvitation}
                         onClick={saveInterview}>Save schedule</button>
-                <button className="btn ghost" disabled={busy !== "" || !canSendInvitation || mailMisconfigured}
+                <button className="btn ghost" disabled={busy !== "" || !canSendInvitation}
+                        onClick={previewInterview}>Preview / edit invitation</button>
+                <button className="btn ghost" disabled={busy !== "" || !canSendInvitation || !interviewEmailDraft || mailMisconfigured}
                         aria-describedby={!interviewScheduleSaved ? "interview-invitation-help" : undefined}
                         onClick={sendInterview}>{liveEmail ? "Send invitation" : "Simulate invitation send"}</button>
                 {selectedCase.interview?.invitation_sent_at && <span className="muted small">{selectedCase.interview.delivery_mode !== "simulated" ? "Email sent" : "Simulated sent"} {formatIST(selectedCase.interview.invitation_sent_at)}</span>}
               </div>
+              {interviewEmailDraft && (
+                <div className="stack interview-email-editor">
+                  <strong>
+                    {interviewEmailDraft.source === "ai" ? "AI invitation draft" : "Invitation template draft"}
+                    {" "}· scheduled details included
+                  </strong>
+                  <label>Subject
+                    <input value={interviewEmailDraft.subject} onChange={(e) => setInterviewEmailDraft({
+                      ...interviewEmailDraft, subject: e.target.value,
+                    })} />
+                  </label>
+                  <label>Message
+                    <textarea rows={7} value={interviewEmailDraft.body} onChange={(e) => setInterviewEmailDraft({
+                      ...interviewEmailDraft, body: e.target.value,
+                    })} />
+                  </label>
+                  <p className="muted small mb-0">To: {interviewEmailDraft.recipient}. Review and edit the subject or message before sending.</p>
+                </div>
+              )}
               {!interviewScheduleSaved && canSendInvitation && !selectedCase.interview?.invitation_sent_at && (
                 <p className="muted small" id="interview-invitation-help" role="note">
                   The current schedule will be saved automatically before the invitation is recorded.
@@ -862,7 +931,10 @@ export default function HROperations({ approvalsOnly = false }) {
             onChange={(e) => setTemplateDraft({ ...templateDraft, subject_template: e.target.value })} /></label>
           <label>Body template<textarea rows={7} value={templateDraft.body_template}
             onChange={(e) => setTemplateDraft({ ...templateDraft, body_template: e.target.value })} /></label>
-          <button className="btn ghost" disabled={busy !== ""} onClick={updateTemplate}>Save reusable template</button>
+          <div className="row">
+            <button className="btn ghost" disabled={busy !== ""} onClick={updateTemplate}>Save reusable template</button>
+            <button className="btn ghost" disabled={busy !== ""} onClick={resetTemplate}>Reset to standard</button>
+          </div>
         </div>
       </section>
 

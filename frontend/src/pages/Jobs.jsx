@@ -336,10 +336,6 @@ export default function Jobs({ user }) {
                     ))}
                   </select>
                 </label>
-                <span className="muted small">
-                  Fills every field below. Nothing is locked — edit, add, or clear any value before
-                  creating the job.
-                </span>
                 <button type="button" className="btn ghost small" onClick={clearForm}>Clear form</button>
               </div>
               <div className="grid-2">
@@ -416,11 +412,6 @@ export default function Jobs({ user }) {
                 )}
                 <button className="btn" disabled={busy}>{busy ? "Creating…" : "Create job"}</button>
               </div>
-              <p className="muted small mb-0">
-                Weight controls only the evidence-coverage percentage. The AI candidate summary is a
-                separate qualitative reading of the evidence and never uses these weights. Policy
-                checks reject protected attributes; wording warnings are advisory.
-              </p>
             </form>
           </div>
         </details>

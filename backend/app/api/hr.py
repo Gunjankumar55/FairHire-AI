@@ -16,33 +16,49 @@ from app.database.models import (
     OfferLetter, OutboxMessage, Resume, ScreeningRun, User,
 )
 from app.services import audit, mail_delivery
-from app.services.communication import extract_email
+from app.services.communication import draft_interview_invitation, extract_email
 
 router = APIRouter(prefix="/hr", tags=["hr-operations"])
 
 DEFAULT_TEMPLATES = {
     "offer": {
-        "subject": "Offer of employment - {{job_title}}",
+        "subject": "Offer of Employment | {{job_title}}",
         "body": (
             "Dear {{candidate_name}},\n\n"
-            "We are pleased to offer you the position of {{job_title}} at {{company_name}}.\n\n"
+            "Greetings from {{company_name}}!\n\n"
+            "We are pleased to offer you the position of {{job_title}}. Please review the proposed "
+            "terms below:\n\n"
+            "OFFER DETAILS\n"
+            "Position: {{job_title}}\n"
             "Employment type: {{employment_type}}\n"
             "Work location: {{location}}\n"
-            "Compensation: {{compensation}}\n"
-            "Proposed joining date: {{start_date}}\n\n"
-            "Please reply to this email to confirm whether you accept this offer. "
-            "This offer is subject to the terms approved by the hiring team.\n\n"
-            "Regards,\n{{company_name}} HR"
+            "Annual compensation: {{compensation}}\n"
+            "Proposed start date: {{start_date}}\n\n"
+            "This offer is subject to the required pre-employment checks and completion of the "
+            "formal employment agreement. Please reply to confirm whether you accept, or contact "
+            "HR if you would like to discuss any of the terms. Do not send sensitive identity or "
+            "bank documents by replying to this email; HR will provide a secure process if needed.\n\n"
+            "We look forward to the possibility of welcoming you to {{company_name}}.\n\n"
+            "Best regards,\n"
+            "Talent Acquisition & Recruitment\n"
+            "{{company_name}}"
         ),
     },
     "joining": {
-        "subject": "Joining details - {{job_title}}",
+        "subject": "Joining Details | {{job_title}}",
         "body": (
             "Dear {{candidate_name}},\n\n"
-            "We look forward to welcoming you to {{company_name}} as {{job_title}}.\n\n"
-            "Your joining date is {{joining_date}}. HR will share any remaining joining "
-            "instructions through the approved company channel.\n\n"
-            "Regards,\n{{company_name}} HR"
+            "Greetings from {{company_name}}!\n\n"
+            "We are pleased to confirm your joining as {{job_title}} on {{joining_date}}.\n\n"
+            "Our HR team will share your reporting time, location, and any required first-day "
+            "instructions through the appropriate company channel. Please bring only the documents "
+            "that HR has specifically requested. Do not send identity or bank documents by email.\n\n"
+            "If you have questions or need to discuss your joining arrangements, please reply to "
+            "this message so our HR team can assist you.\n\n"
+            "We look forward to welcoming you to {{company_name}}.\n\n"
+            "Best regards,\n"
+            "Talent Acquisition & Recruitment\n"
+            "{{company_name}}"
         ),
     },
 }
@@ -63,6 +79,11 @@ class InterviewIn(BaseModel):
     mode: Literal["video", "phone", "in_person"]
     interviewer: str = Field(min_length=2, max_length=160)
     recipient: str | None = Field(default=None, max_length=200)
+
+
+class InterviewMessageIn(BaseModel):
+    subject: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, min_length=1, max_length=12000)
 
 
 class DocumentUpdateIn(BaseModel):
@@ -349,7 +370,7 @@ def hr_dashboard(user: User = Depends(require_roles("hr_operations")),
                      .filter(HRActionRequest.status == "pending")
                      .order_by(HRActionRequest.priority.desc(), HRActionRequest.id.desc())
                      .all())
-    outbox = (db.query(OutboxMessage).order_by(OutboxMessage.id.desc()).limit(20).all())
+    outbox = db.query(OutboxMessage).order_by(OutboxMessage.id.desc()).all()
     return {
         "delivery_mode": mail_delivery.delivery_mode(),
         "notifications": [_task_payload(db, task) for task in pending_tasks],
@@ -509,6 +530,25 @@ def update_template(kind: Literal["offer", "joining"], payload: TemplateIn,
     return {"kind": kind, "updated": True}
 
 
+@router.post("/templates/{kind}/reset")
+def reset_template(kind: Literal["offer", "joining"],
+                   user: User = Depends(require_roles("hr_operations")),
+                   db: Session = Depends(get_db)):
+    row = db.query(HRLetterTemplate).filter(HRLetterTemplate.kind == kind).first()
+    if row:
+        db.delete(row)
+    audit.record(db, user=user, action="hr.template_reset", entity_type="hr_template",
+                 entity_id=kind)
+    db.commit()
+    spec = DEFAULT_TEMPLATES[kind]
+    return {
+        "kind": kind,
+        "subject_template": spec["subject"],
+        "body_template": spec["body"],
+        "available_fields": sorted(TEMPLATE_FIELDS[kind]),
+    }
+
+
 @router.put("/cases/{case_id}/interview")
 def schedule_interview(case_id: int, payload: InterviewIn,
                        user: User = Depends(require_roles("hr_operations")),
@@ -537,26 +577,71 @@ def schedule_interview(case_id: int, payload: InterviewIn,
     return _case_payload(db, case)
 
 
+def _interview_invitation_copy(
+    *, db: Session, case: HRCase, scheduled_at: datetime, mode: str,
+    interviewer: str, recipient_override: str | None,
+) -> dict[str, str]:
+    run, job, resume, candidate = _candidate_details(db, case)
+    recipient = _candidate_email(resume, recipient_override)
+    local_time = _datetime_utc(scheduled_at).astimezone(_IST)
+    job_title = job.title if job else "FairHire role"
+    mode_label = {
+        "video": "Video Conference",
+        "phone": "Phone",
+        "in_person": "In Person",
+    }.get(mode, mode.replace("_", " ").title())
+    meeting_details = {
+        "video": (
+            "The video-conferencing link and joining instructions will be shared before the "
+            "scheduled interview."
+        ),
+        "phone": "Our team will coordinate the call details with you before the interview.",
+        "in_person": "Our team will share the venue and arrival instructions before the interview.",
+    }.get(mode, "Our team will share any joining instructions before the interview.")
+    draft = draft_interview_invitation(
+        candidate_name=candidate.display_name if candidate else "Candidate",
+        job_title=job_title,
+        company_name=settings.company_name,
+        interview_date=local_time.strftime("%A, %d %B %Y"),
+        interview_time=local_time.strftime("%I:%M %p"),
+        interview_mode=mode_label,
+        interviewer=interviewer,
+        meeting_details=meeting_details,
+    )
+    return {"recipient": recipient, **draft}
+
+
+@router.post("/cases/{case_id}/interview/preview")
+def preview_interview_invitation(case_id: int, payload: InterviewIn,
+                                 user: User = Depends(require_roles("hr_operations")),
+                                 db: Session = Depends(get_db)):
+    case = _case_or_404(db, case_id)
+    if case.application_status != "interview":
+        raise _err(409, "interview_not_pending", "Only candidates marked Interview can be scheduled.")
+    return _interview_invitation_copy(
+        db=db, case=case, scheduled_at=payload.scheduled_at, mode=payload.mode,
+        interviewer=payload.interviewer.strip(), recipient_override=payload.recipient,
+    )
+
+
 @router.post("/cases/{case_id}/interview/invite")
-def send_interview_invitation(case_id: int, user: User = Depends(require_roles("hr_operations")),
+def send_interview_invitation(case_id: int, payload: InterviewMessageIn | None = None,
+                              user: User = Depends(require_roles("hr_operations")),
                               db: Session = Depends(get_db)):
     case = _case_or_404(db, case_id)
     interview = case.interview
     if case.application_status != "interview" or not interview:
         raise _err(409, "interview_not_scheduled", "Schedule an interview before sending an invitation.")
     run, job, _, candidate = _candidate_details(db, case)
-    recipient = _candidate_email(None, interview.recipient)
-    local_time = _datetime_utc(interview.scheduled_at).astimezone(_IST)
-    subject = f"Interview invitation - {job.title if job else 'FairHire role'}"
-    body = (
-        f"Hello {candidate.display_name if candidate else 'Candidate'},\n\n"
-        f"We would like to invite you to interview for {job.title if job else 'the role'}.\n\n"
-        f"Date and time: {local_time.strftime('%A, %d %B %Y at %I:%M %p IST')}\n"
-        f"Mode: {interview.mode.replace('_', ' ').title()}\n"
-        f"Interviewer: {interview.interviewer}\n\n"
-        "Please reply to this email if you need to discuss the scheduled time.\n\n"
-        f"Regards,\n{settings.company_name} HR"
+    message_copy = _interview_invitation_copy(
+        db=db, case=case, scheduled_at=interview.scheduled_at, mode=interview.mode,
+        interviewer=interview.interviewer, recipient_override=interview.recipient,
     )
+    if payload and bool(payload.subject) != bool(payload.body):
+        raise _err(422, "incomplete_message", "Both subject and body are required when editing the invitation.")
+    recipient = message_copy["recipient"]
+    subject = payload.subject if payload and payload.subject else message_copy["subject"]
+    body = payload.body if payload and payload.body else message_copy["body"]
     delivery = _deliver(recipient, subject, body)
     interview.invitation_sent_at = datetime.now(timezone.utc)
     interview.delivery_mode = delivery

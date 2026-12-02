@@ -1,5 +1,6 @@
 import React from "react";
 import { Link } from "react-router-dom";
+import WorkflowMonitor from "../components/WorkflowMonitor.jsx";
 
 const simpleSteps = [
   { title: "Set criteria", key: "Manager approval", text: "for measurable requirements." },
@@ -274,6 +275,8 @@ export default function HowItWorks() {
           </div>
         </div>
       </section>
+
+      <WorkflowMonitor />
 
       <section className="panel">
         <h2>Why this is easy to trust</h2>

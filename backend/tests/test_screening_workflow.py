@@ -80,6 +80,62 @@ def test_full_screening_workflow(client, headers_for):
     assert body["assessments"]
 
 
+def test_review_without_advice_choice_records_action_from_recommendation(client, headers_for):
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("candidate.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+
+    response = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("recruiter"),
+        json={"final_decision": "shortlist", "rationale": "Evidence reviewed."},
+    )
+
+    assert response.status_code == 200, response.text
+    expected_action = (
+        "accept" if run["ai_recommendation"]["code"] == "supports_progress" else "override"
+    )
+    assert response.json()["human_decision"]["action"] == expected_action
+    assert response.json()["human_decision"]["is_override"] is (expected_action == "override")
+
+
+def test_recruiter_can_correct_a_recorded_decision(client, headers_for):
+    job = _approved_job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("candidate.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post("/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}).json()
+    rejected = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("recruiter"),
+        json={"action": "accept", "final_decision": "reject", "rationale": "Initial review."},
+    )
+    assert rejected.status_code == 200, rejected.text
+    original_recommendation = rejected.json()["human_decision"]["original_recommendation"]
+
+    denied = client.put(
+        f"/screenings/{run['id']}/decision",
+        headers=headers_for("hr_operations"),
+        json={"final_decision": "interview", "rationale": "Correction after evidence review."},
+    )
+    assert denied.status_code == 403
+
+    corrected = client.put(
+        f"/screenings/{run['id']}/decision",
+        headers=headers_for("recruiter"),
+        json={"final_decision": "interview", "rationale": "Evidence supports an interview."},
+    )
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["human_decision"]["final_decision"] == "interview"
+    assert corrected.json()["human_decision"]["original_recommendation"] == original_recommendation
+    assert corrected.json()["application_status"] == "interview"
+    assert client.get(f"/screenings/{run['id']}/report").json()["human_decision"]["final_decision"] == "interview"
+
+
 def test_screening_requires_approved_criteria(client):
     r = client.post("/jobs", json=JOB)
     job = r.json()

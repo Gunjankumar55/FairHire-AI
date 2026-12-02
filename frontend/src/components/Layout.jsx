@@ -29,6 +29,7 @@ const links = [
   { to: "/candidates", label: "Candidates", icon: "users", roles: ["recruiter", "hiring_manager"] },
   { to: "/screening", label: "Screening runs", icon: "runs" },
   { to: "/hr", label: "HR operations", icon: "users", roles: ["hr_operations"] },
+  { to: "/mail-history", label: "Mail delivery history", icon: "history", roles: ["hr_operations"] },
   { to: "/hr/approvals", label: "Letter approvals", icon: "shield", roles: ["hiring_manager"] },
   { to: "/admin", label: "Administration", icon: "settings", roles: ["system_admin"] },
   { to: "/how-it-works", label: "How it works", icon: "help", roles: ["system_admin"] },
@@ -73,7 +74,6 @@ export default function Layout({ user, onLogout, children }) {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <div className="demo-chip">Secure workspace</div>
           <div className="user-card">
             <div className="avatar">{(user?.name || "?").slice(0, 1)}</div>
             <div className="user-meta">

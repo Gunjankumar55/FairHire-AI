@@ -99,7 +99,7 @@ export default function PipelineBoard({ user }) {
         </div>
         <div className="row">
           {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
-            <Link className="btn ghost" to={`/manager-digest/${id}`}>Manager digest</Link>
+            <Link className="btn ghost" to={`/manager-digest/${id}`}>Shortlist overview</Link>
           )}
           <button className="btn ghost" onClick={load}>Refresh</button>
         </div>

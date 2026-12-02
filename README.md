@@ -24,7 +24,7 @@ TCS Xplore League semifinals · deadline 1 December 2026
 | Core functional workflow | 15% | Implemented + tested |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 131 passed, 1 deselected |
+| Testing and error handling | 10% | 132 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -49,7 +49,8 @@ Tests: pytest · API verification: Postman
 - **Visible delivery receipts** — confirmed candidate e-mails keep their delivery mode and outbox ID on screen instead of disappearing when a modal closes.
 - **Per-candidate delivery history** — each screening lists every confirmed message and whether it was simulated or delivered.
 - **HR outgoing-message outbox** — interview invitations, document requests, offers, joining letters, and candidate decisions are all recorded and previewable.
-- **Optional real delivery** — Brevo or SMTP is used when configured; otherwise messages are clearly labelled **simulated** and never claimed as sent.
+- **Editable interview invitations** — the selected interview time appears in the preview; HR can edit the message before confirming delivery. Incoming replies remain in the configured provider’s inbox and are not synced into FairHire.
+- **Optional real delivery** — Gmail SMTP is used when configured; otherwise messages are clearly labelled **simulated** and never claimed as sent.
 
 ---
 
@@ -68,7 +69,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 131 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 132 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -110,11 +111,13 @@ until an invitation is confirmed as sent. Only recruiters can make final candida
 coordinates interviews and post-selection processing, and a hiring manager must approve offer and
 joining letters before HR can mark them sent.
 
-HR e-mail actions use Brevo when `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` are set, or SMTP when a full
-SMTP configuration is present. With no provider configured, interview invitations, document requests,
-offers, joining letters, and candidate decision e-mails are recorded as **simulated** deliveries and
-clearly labelled in the UI; nothing is silently claimed as sent. Every confirmed message is stored in
-the outbox with its delivery mode, and the HR dashboard lists all outgoing messages with a preview.
+HR e-mail actions use Gmail SMTP only; FairHire does not use Brevo's API. Configure
+`SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and `SMTP_STARTTLS=true`, with `SMTP_USERNAME` and
+`SMTP_FROM` set to the sending Gmail address. Set `SMTP_PASSWORD` to a Google App Password created
+after enabling 2-Step Verification; do not use the normal Gmail password. With SMTP unconfigured,
+messages are clearly labelled as **simulated** and are not delivered. Confirmed messages are stored
+in the outbox with their delivery mode. Candidate messages and interview invitations can be edited
+before delivery. Incoming candidate replies are not connected to FairHire and must be checked in Gmail.
 A hiring manager must still approve offer and joining-letter drafts before HR can send them. After the
 candidate accepts an offer and HR records a joining date, HR can prepare the joining letter;
 background and bank-check status remains visible but does not block this demo flow.
@@ -172,13 +175,13 @@ backend/app/api/resumes.py          /resumes/upload, /resumes/upload-batch,
                                     /resumes/{id}/file (authenticated PDF), /resumes/{id}/links
 backend/app/api/rag.py              /rag/index/{id}, /rag/chunks/{id}, /rag/evidence
 backend/app/api/screenings.py       /screenings, /screenings/{id}/review, /report,
-                                    /communication/draft + /prepare,
+                                    /communication/draft + /send,
                                     /jobs/{id}/pipeline,
                                     /audit-logs (+ /export + admin-only delete), /dashboard
 backend/app/api/compliance.py       /compliance/dashboard, /compliance/governance (HR governance workspace APIs)
 backend/app/api/admin.py            /admin/overview, /admin/users/{id}
 backend/app/api/hr.py               HR dashboard, interview/document workflows, letters, onboarding
-backend/app/services/mail_delivery.py optional Brevo/SMTP delivery with a labelled simulated fallback
+backend/app/services/mail_delivery.py SMTP-only delivery with a labelled simulated fallback
 backend/app/api/labs.py             GET /evaluation, GET /fairness (read docs/*.json)
 backend/app/services/pdf_parser.py  PyMuPDF extraction, pages + sections
 backend/app/services/chunking.py    section-aware chunking with page metadata
@@ -209,7 +212,7 @@ docs/testing/postman_collection.json API verification
 ## Test results (verified)
 
 ```
-pytest -q               ->  131 passed, 1 deselected (integration marker)
+pytest -q               ->  132 passed, 1 deselected (integration marker)
 pytest -m integration   ->  real embedding model test
 ```
 
@@ -285,7 +288,7 @@ RAG, validation, demo script and likely judge questions), see `docs/PROJECT_GUID
 6. Watch RAG: top-3 chunks per criterion in the Evidence Explorer (chunk id, similarity, page).
 7. Gemini assessment → Responsible-AI validation → LangGraph pauses at `human_review`.
 8. Log in as recruiter → accept/override with a mandatory rationale → final report; open the Resume PDF tab.
-9. Prepare the post-decision e-mail, confirm it, and show that the audit log records “prepared, not sent”.
+9. Prepare the post-decision e-mail, confirm it, and verify SMTP delivery and its audit/outbox record.
 10. Candidate B (gaps): `Not Evidenced` shown honestly, never a negative claim.
 11. Candidate C (injection): prompt-injection detected, treated as untrusted, human review not bypassed.
 12. Log in as HR Operations → schedule interviews, review selected candidates, track document statuses,
@@ -321,6 +324,6 @@ Fake LLM output is never represented as live Gemini output.
 - Fairness checking is a limited counterfactual pair, not a statistical benchmark.
 - No OCR/DOCX, no cloud deployment (out of MVP scope). Bulk upload is supported, but each candidate is
   still screened and decided individually.
-- Real e-mail delivery requires provider credentials (Brevo or SMTP). Without them, delivery stays in
-  the clearly labelled simulated mode. Sensitive document contents are deliberately not stored in
-  FairHire; only request and verification metadata is tracked.
+- Real e-mail delivery requires a Gmail App Password and SMTP configuration. Without them, delivery
+  stays in the clearly labelled simulated mode. Sensitive document contents are deliberately not
+  stored in FairHire; only request and verification metadata is tracked.

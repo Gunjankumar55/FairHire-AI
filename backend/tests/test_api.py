@@ -48,6 +48,23 @@ def test_upload_valid_resume(client):
     assert client.get(f"/resumes/{body['id']}").status_code == 200
 
 
+def test_uploading_same_resume_again_is_rejected(client):
+    pdf = make_pdf([SAMPLE_RESUME])
+    first = client.post(
+        "/resumes/upload",
+        files={"file": ("candidate.pdf", pdf, "application/pdf")},
+    )
+    assert first.status_code == 201, first.text
+
+    duplicate = client.post(
+        "/resumes/upload",
+        files={"file": ("renamed-copy.pdf", pdf, "application/pdf")},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"]["code"] == "duplicate_resume"
+    assert "Duplicate entries are not allowed" in duplicate.json()["detail"]["message"]
+
+
 def test_candidate_name_is_inferred_from_resume_text_not_filename(client):
     text = "Professional Summary\nAarav Test\nSkills\nPython, FastAPI, SQL and Git."
     r = client.post(

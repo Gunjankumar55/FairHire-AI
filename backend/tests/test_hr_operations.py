@@ -56,6 +56,8 @@ def test_job_upload_creates_applied_application_before_screening(client, headers
     pending = client.get(f"/resumes/pending-screening?job_id={job['id']}", headers=headers_for("recruiter"))
     assert pending.status_code == 200
     assert pending.json()[0]["resume_id"] == resume.json()["id"]
+    assert pending.json()[0]["parse_status"] == "parsed"
+    assert pending.json()[0]["page_count"] == resume.json()["page_count"]
 
     screened = client.post(
         "/screenings",
@@ -111,17 +113,42 @@ def test_hr_role_can_schedule_and_send_interview_but_cannot_select(
         },
     )
     assert scheduled.status_code == 200, scheduled.text
+    invitation_preview = client.post(
+        f"/hr/cases/{case['id']}/interview/preview",
+        headers=headers_for("hr_operations"),
+        json={
+            "scheduled_at": "2026-12-01T10:00:00+05:30",
+            "mode": "video",
+            "interviewer": "Hiring Panel",
+            "recipient": "candidate@example.test",
+        },
+    )
+    assert invitation_preview.status_code == 200, invitation_preview.text
+    invitation_body = invitation_preview.json()["body"]
+    assert invitation_preview.json()["source"] == "template"
+    assert "Position: Product Analyst" in invitation_body
+    assert "Date: Tuesday, 01 December 2026" in invitation_body
+    assert "Time: 10:00 AM IST" in invitation_body
+    assert "Interview Mode: Video Conference" in invitation_body
+    assert "Interviewer: Hiring Panel" in invitation_body
+    assert "CONFIRMATION OF ATTENDANCE" in invitation_body
+    assert "video-conferencing link and joining instructions" in invitation_body
+    edited_subject = "Interview invitation - Product Analyst (confirmed)"
+    edited_body = invitation_preview.json()["body"] + "\nPlease join five minutes early."
     dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
     assert dashboard["counts"]["pending_interviews"] == 1
     sent_response = client.post(
-        f"/hr/cases/{case['id']}/interview/invite", headers=headers_for("hr_operations")
+        f"/hr/cases/{case['id']}/interview/invite",
+        headers=headers_for("hr_operations"),
+        json={"subject": edited_subject, "body": edited_body},
     )
     assert sent_response.status_code == 200, sent_response.text
     assert sent_response.json()["sent"] is True
     assert sent_response.json()["delivery_mode"] == "simulated"
     assert sent_response.json()["case"]["interview"]["delivery_mode"] == "simulated"
     assert sent[0][0] == "candidate@example.test"
-    assert "Hiring Panel" in sent[0][2]
+    assert sent[0][1] == edited_subject
+    assert sent[0][2] == edited_body
     dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
     assert dashboard["counts"]["pending_interviews"] == 0
     completed_interview = next(row for row in dashboard["cases"] if row["id"] == case["id"])
@@ -130,6 +157,7 @@ def test_hr_role_can_schedule_and_send_interview_but_cannot_select(
     outbox = client.get("/hr/outbox", headers=headers_for("hr_operations")).json()
     assert outbox[0]["kind"] == "interview_invitation"
     assert outbox[0]["delivery_mode"] == "simulated"
+    assert outbox[0]["body"] == edited_body
 
     pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
     row = next(item for item in pipeline["candidates"] if item["screening_id"] == run["id"])
@@ -203,6 +231,8 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     )
     assert preview.status_code == 200
     assert "Product Analyst" in preview.json()["body"]
+    assert "OFFER DETAILS" in preview.json()["body"]
+    assert "Annual compensation:" in preview.json()["body"]
     draft = client.put(
         f"/hr/cases/{case['id']}/offer/draft",
         headers=headers_for("hr_operations"),
@@ -257,6 +287,8 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
         headers=headers_for("hr_operations"),
     )
     assert joining.status_code == 200
+    assert "Joining Details" in joining.json()["subject"]
+    assert "Do not send identity or bank documents by email." in joining.json()["body"]
     saved_joining = client.put(
         f"/hr/cases/{case['id']}/joining-letter/draft",
         headers=headers_for("hr_operations"),
@@ -395,3 +427,35 @@ def test_hr_email_delivery_failure_does_not_mark_invitation_sent(
     dashboard = client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()
     saved = next(row for row in dashboard["cases"] if row["id"] == case["id"])
     assert saved["interview"]["invitation_sent_at"] is None
+
+
+def test_hr_letter_templates_are_standard_and_can_be_reset(client, headers_for):
+    hr = headers_for("hr_operations")
+    templates = client.get("/hr/templates", headers=hr)
+    assert templates.status_code == 200
+    offer = templates.json()["offer"]["body_template"]
+    joining = templates.json()["joining"]["body_template"]
+    assert "offer you the position of {{job_title}}" in offer.lower()
+    assert "annual compensation" in offer.lower()
+    assert "pre-employment checks" in offer.lower()
+    assert "joining as {{job_title}} on {{joining_date}}" in joining.lower()
+    assert "reporting time, location" in joining.lower()
+    assert "do not send identity or bank documents by email" in joining.lower()
+
+    custom = client.put(
+        "/hr/templates/offer",
+        headers=hr,
+        json={
+            "subject_template": "Custom offer - {{job_title}}",
+            "body_template": "Dear {{candidate_name}}, this is a custom offer.",
+        },
+    )
+    assert custom.status_code == 200
+    saved = client.get("/hr/templates", headers=hr).json()["offer"]
+    assert saved["body_template"] == "Dear {{candidate_name}}, this is a custom offer."
+
+    reset = client.post("/hr/templates/offer/reset", headers=hr)
+    assert reset.status_code == 200, reset.text
+    restored = client.get("/hr/templates", headers=hr).json()["offer"]
+    assert "annual compensation" in restored["body_template"].lower()
+    assert restored["body_template"] != saved["body_template"]

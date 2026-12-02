@@ -85,7 +85,7 @@ class Resume(Base):
     candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id"))
     original_filename: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
-    sha256: Mapped[str] = mapped_column(String(64), index=True)  # basis for duplicate detection later
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
     page_count: Mapped[int] = mapped_column(Integer)
     extracted_text: Mapped[str] = mapped_column(Text)
     pages: Mapped[list] = mapped_column(JSON)      # [{page, text}]
@@ -400,7 +400,7 @@ class HRActionRequest(Base):
 
 
 class ManagerReview(Base):
-    """A hiring manager's quick sign-off or concern flag from the compact digest."""
+    """Legacy digest reviews retained for compatibility with existing database files."""
 
     __tablename__ = "manager_reviews"
 

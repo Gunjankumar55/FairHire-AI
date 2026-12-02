@@ -47,8 +47,6 @@ def db_session_factory(tmp_path, monkeypatch):
         "smtp_username",
         "smtp_password",
         "smtp_from",
-        "brevo_api_key",
-        "brevo_sender_email",
     ):
         monkeypatch.setattr(settings, name, "")
     # fast deterministic embeddings instead of downloading the real model

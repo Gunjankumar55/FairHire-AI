@@ -53,7 +53,7 @@ the UI is not the control.
 
 - It does not rank the full candidate pool or produce a hiring probability; pairwise comparison highlights a saved-evidence pick.
 - It does not make or recommend “hire/reject”.
-- It does not send email.
+- Candidate messages are sent only after explicit confirmation through configured Gmail SMTP. Incoming replies are not synced into FairHire.
 - It does not use GitHub/LinkedIn/LeetCode/portfolio links in scoring.
 - It does not treat missing evidence as a negative claim about the candidate.
 
@@ -391,7 +391,7 @@ Fallback policy:
 | POST     | `/screenings/{id}/review`                | record human decision or resume after interrupt             |
 | GET      | `/screenings/{id}/report`                | final report; 409 before decision                           |
 | POST     | `/screenings/{id}/communication/draft`   | draft email text                                            |
-| POST     | `/screenings/{id}/communication/prepare` | mark prepared, never sent                                   |
+| POST     | `/screenings/{id}/communication/send`    | send confirmed candidate email through SMTP                 |
 | GET      | `/dashboard`                             | role-scoped summary                                         |
 | GET      | `/audit-logs`                            | admin-only filtered audit history                           |
 | GET      | `/audit-logs/export`                     | admin export; other roles may export only their own actions |
@@ -451,16 +451,18 @@ Errors are structured: **401** missing/invalid token, **403** insufficient role,
 
 ---
 
-## 15. Email: prepared, not sent
+## 15. Recruiter email: confirmed SMTP delivery
 
-Flow:
+The recruiter post-decision email flow is intentionally separate from HR Operations delivery:
 
 1. Recruiter edits a draft.
 2. Recruiter explicitly confirms.
-3. The backend records `prepared, not sent`.
-4. The UI opens the user’s mail client with the draft.
+3. The backend sends the message through configured Gmail SMTP and records its delivery mode.
 
-The backend never sends email. This keeps the human in control and avoids accidental candidate contact.
+Candidate decision messages, interview invitations, document requests, offers, and joining letters
+use editable previews and explicit confirmation before Gmail SMTP delivery. When Gmail SMTP is not
+configured, messages remain clearly labelled as simulated. Incoming replies are not integrated; check
+the Gmail inbox.
 
 ---
 
@@ -469,7 +471,7 @@ The backend never sends email. This keeps the human in control and avoids accide
 ### Verified on the current tree
 
 ```
-backend:  pytest -q                 → 131 passed, 1 deselected
+backend:  pytest -q                 → 132 passed, 1 deselected
 frontend: npm test                  → 6 passed (highlight + date utilities)
 frontend: npm run build             → clean production build
 ```
@@ -514,7 +516,7 @@ identical after identity-header removal. This is a limited check, not proof of f
    - model and fallback metadata.
 6. Show the run paused at human review (no report yet; try the report endpoint → 409).
 7. Record a decision with rationale; show the final report and the preserved AI recommendation.
-8. Prepare an email, confirm, and show “prepared, not sent” in the audit timeline.
+8. Prepare an email, confirm, and verify the SMTP send appears in the audit timeline and outbox.
 9. Open the Resume PDF tab (authenticated streaming).
 10. Show a second candidate with gaps: “Not Evidenced”, never a negative claim.
 11. Show the injection resume: detected, excluded, human review still required.
@@ -605,7 +607,8 @@ It is reported as “Not Evidenced” with a neutral explanation. Validation rej
 claims such as “no experience” or “poor fit”.
 
 **Q: Is the email sent automatically?**
-No. It is prepared and recorded as “prepared, not sent”; the user’s mail client opens for manual send.
+No. The recruiter reviews and explicitly confirms the editable draft; FairHire then sends it through
+Gmail SMTP. No mail is sent before confirmation.
 
 **Q: What are the limitations?**
 Prototype authentication, deterministic keyword bias checks, limited fairness dataset, no OCR/DOCX,

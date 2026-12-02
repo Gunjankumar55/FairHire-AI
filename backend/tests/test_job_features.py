@@ -33,7 +33,7 @@ def test_bulk_upload_keeps_good_files_and_reports_bad_ones(client):
         files=[
             ("files", ("candidate_a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")),
             ("files", ("broken.pdf", b"not a pdf", "application/pdf")),
-            ("files", ("candidate_b.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")),
+            ("files", ("candidate_b.pdf", make_pdf([SAMPLE_RESUME + "\nAdditional project experience."]), "application/pdf")),
         ],
     )
     assert r.status_code == 201, r.text
@@ -42,6 +42,28 @@ def test_bulk_upload_keeps_good_files_and_reports_bad_ones(client):
     assert len(body["uploaded"]) == 2
     assert len(body["failed"]) == 1
     assert body["failed"][0]["code"] == "not_pdf"
+
+
+def test_bulk_upload_reports_duplicates_without_dropping_other_files(client):
+    duplicate_pdf = make_pdf([SAMPLE_RESUME])
+    new_pdf = make_pdf([SAMPLE_RESUME + "\nAdditional project experience."])
+    response = client.post(
+        "/resumes/upload-batch",
+        files=[
+            ("files", ("candidate.pdf", duplicate_pdf, "application/pdf")),
+            ("files", ("candidate-copy.pdf", duplicate_pdf, "application/pdf")),
+            ("files", ("another-candidate.pdf", new_pdf, "application/pdf")),
+        ],
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["total"] == 3
+    assert len(body["uploaded"]) == 2
+    assert len(body["failed"]) == 1
+    assert body["failed"][0]["code"] == "duplicate_resume"
+    assert body["failed"][0]["filename"] == "candidate-copy.pdf"
+    assert "Duplicate entries are not allowed" in body["failed"][0]["message"]
 
 
 def test_profile_links_are_extracted_from_resume_text(client):

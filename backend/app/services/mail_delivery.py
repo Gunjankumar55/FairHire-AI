@@ -1,18 +1,17 @@
-"""Optional e-mail delivery for HR messages.
+"""Optional SMTP delivery for HR messages.
 
-Brevo's transactional e-mail API is used when BREVO_API_KEY and BREVO_SENDER_EMAIL are set.
-Plain SMTP remains available as a fallback. When neither is configured, messages are simulated
-and clearly labelled as such; a message is never silently claimed as sent.
+When SMTP is not configured, messages are simulated and clearly labelled as such; a message is
+never silently claimed as sent.
 """
 import smtplib
 import ssl
 from email.message import EmailMessage
-
-import httpx
+from html import escape
+from pathlib import Path
 
 from app.core.config import settings
 
-EMAIL_MODES = ("smtp", "brevo")
+_LOGO_PATH = Path(__file__).resolve().parents[3] / "frontend" / "public" / "fairhire-logo.png"
 
 
 class EmailDeliveryError(RuntimeError):
@@ -20,22 +19,12 @@ class EmailDeliveryError(RuntimeError):
 
 
 def delivery_mode() -> str:
-    if settings.brevo_api_key or settings.brevo_sender_email:
-        return "brevo" if _brevo_configuration_error() is None else "brevo_misconfigured"
     configured = any(
         (settings.smtp_host, settings.smtp_from, settings.smtp_username, settings.smtp_password)
     )
-    if not configured:
-        return "simulated"
-    return "smtp" if _smtp_configuration_error() is None else "smtp_misconfigured"
-
-
-def _brevo_configuration_error() -> str | None:
-    if not settings.brevo_api_key:
-        return "Set BREVO_API_KEY."
-    if not settings.brevo_sender_email:
-        return "Set BREVO_SENDER_EMAIL to an address verified in Brevo."
-    return None
+    if configured:
+        return "smtp" if _smtp_configuration_error() is None else "smtp_misconfigured"
+    return "simulated"
 
 
 def _smtp_configuration_error() -> str | None:
@@ -53,7 +42,7 @@ def _smtp_configuration_error() -> str | None:
 
 
 def _validate_message(recipient: str, subject: str, body: str) -> None:
-    for value in (recipient, subject, settings.smtp_from, settings.brevo_sender_email):
+    for value in (recipient, subject, settings.smtp_from):
         if any(char in value for char in "\r\n"):
             raise ValueError("Email addresses and subject must not contain line breaks.")
     if not recipient.strip() or not subject.strip() or not body.strip():
@@ -74,8 +63,6 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
     mode = delivery_mode()
     if mode == "simulated":
         return simulate_email(recipient, subject, body)
-    if mode.startswith("brevo"):
-        return _deliver_brevo(recipient, subject, body)
 
     configuration_error = _smtp_configuration_error()
     if configuration_error:
@@ -86,6 +73,19 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
     message["To"] = recipient
     message["Subject"] = subject
     message.set_content(body)
+    message.add_alternative(_html_email_body(body), subtype="html")
+    html_part = message.get_payload()[-1]
+    try:
+        logo = _LOGO_PATH.read_bytes()
+    except OSError as exc:
+        raise EmailDeliveryError("The FairHire email banner could not be loaded.") from exc
+    html_part.add_related(
+        logo,
+        maintype="image",
+        subtype="png",
+        cid="<fairhire-logo>",
+        disposition="inline",
+    )
 
     try:
         if settings.smtp_use_ssl:
@@ -113,48 +113,24 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
     return {"delivery_mode": "smtp", "recipient": recipient, "subject": subject}
 
 
-def _deliver_brevo(recipient: str, subject: str, body: str) -> dict[str, str]:
-    """Send through Brevo's transactional e-mail API (https://developers.brevo.com/)."""
-    configuration_error = _brevo_configuration_error()
-    if configuration_error:
-        raise EmailDeliveryError(f"Brevo configuration is incomplete: {configuration_error}")
-
-    payload = {
-        "sender": {
-            "email": settings.brevo_sender_email,
-            "name": settings.brevo_sender_name or settings.company_name,
-        },
-        "to": [{"email": recipient}],
-        "subject": subject,
-        "textContent": body,
-    }
-    try:
-        response = httpx.post(
-            settings.brevo_api_url,
-            headers={
-                "api-key": settings.brevo_api_key,
-                "accept": "application/json",
-                "content-type": "application/json",
-            },
-            json=payload,
-            timeout=settings.smtp_timeout_seconds,
-        )
-    except httpx.HTTPError as exc:
-        raise EmailDeliveryError(
-            f"Brevo delivery failed ({type(exc).__name__}). Check the network connection."
-        ) from exc
-
-    if response.status_code >= 400:
-        detail = ""
-        try:
-            detail = response.json().get("message", "")
-        except ValueError:
-            detail = response.text[:200]
-        suffix = f" {detail}" if detail else ""
-        raise EmailDeliveryError(
-            f"Brevo rejected the message (HTTP {response.status_code}).{suffix}"
-        )
-    return {"delivery_mode": "brevo", "recipient": recipient, "subject": subject}
+def _html_email_body(body: str) -> str:
+    safe_body = escape(body).replace("\n", "<br>\n")
+    return (
+        '<!doctype html><html><body style="margin:0;background:#f2f4f8;'
+        'font-family:Arial,Helvetica,sans-serif;color:#14213d">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" '
+        'style="background:#f2f4f8;padding:24px 12px"><tr><td align="center">'
+        '<table role="presentation" width="640" cellspacing="0" cellpadding="0" '
+        'style="width:100%;max-width:640px;background:#ffffff;border-radius:12px;'
+        'overflow:hidden"><tr><td style="background:#ffffff">'
+        '<img src="cid:fairhire-logo" alt="FairHire AI" width="640" '
+        'style="display:block;width:100%;max-width:640px;height:auto;border:0">'
+        '</td></tr><tr><td style="padding:30px 32px;font-size:15px;line-height:1.7">'
+        f"{safe_body}"
+        '</td></tr><tr><td style="padding:16px 32px;background:#f7f8fb;'
+        'color:#526079;font-size:12px">FairHire AI - Talent Acquisition &amp; Recruitment'
+        '</td></tr></table></td></tr></table></body></html>'
+    )
 
 
 def _send(server, message: EmailMessage) -> None:

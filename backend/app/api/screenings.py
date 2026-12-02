@@ -11,7 +11,6 @@ import re
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -23,7 +22,7 @@ from app.core.config import settings
 from app.core.security import get_current_user, has_role, require_roles, user_roles
 from app.database.connection import get_db
 from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HRActionRequest,
-                                 HRCase, HRDocument, HRInterview, HumanDecision, Job, ManagerReview,
+                                 HRCase, HRDocument, HRInterview, HumanDecision, Job,
                                  OutboxMessage, Resume, ScreeningRun, User)
 from app.graph.workflow import build_workflow
 from app.responsible_ai.pii import mask_pii
@@ -88,9 +87,23 @@ class ScreeningIn(BaseModel):
 
 
 class ReviewIn(BaseModel):
-    action: str = Field(pattern="^(accept|override|request_reanalysis)$")
+    action: str | None = Field(default=None, pattern="^(accept|override|request_reanalysis)$")
     final_decision: str | None = None
     rationale: str = Field(min_length=1, max_length=4000)
+
+
+class DecisionUpdateIn(BaseModel):
+    final_decision: str = Field(pattern="^(shortlist|reject|interview|hold|selected)$")
+    rationale: str = Field(min_length=1, max_length=4000)
+
+
+def _decision_action(recommendation: str | None, final_decision: str) -> str:
+    if recommendation == "supports_progress" and final_decision in (
+        "shortlist", "interview", "selected"
+    ):
+        return "accept"
+    return "override"
+
 
 def _err(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
@@ -528,7 +541,17 @@ def review_screening(
     rationale = payload.rationale.strip()
     if not rationale:
         raise _err(422, "rationale_required", "A non-empty rationale is mandatory.")
-    if payload.action in ("accept", "override"):
+    action = payload.action
+    if action is None and payload.final_decision is not None:
+        if payload.final_decision not in DECISIONS:
+            raise _err(422, "invalid_decision",
+                       "final_decision must be shortlist, interview, selected, hold or reject.")
+        recommendation = (run.ai_recommendation or {}).get("code")
+        action = _decision_action(recommendation, payload.final_decision)
+    if action is None:
+        raise _err(422, "review_action_required",
+                   "An action is required when no final decision is provided.")
+    if action in ("accept", "override"):
         if payload.final_decision not in DECISIONS:
             raise _err(422, "invalid_decision",
                        "final_decision must be shortlist, interview, selected, hold or reject.")
@@ -538,7 +561,7 @@ def review_screening(
         raise _err(422, "invalid_decision", "Re-analysis requests cannot include a final decision.")
 
     decision = {
-        "action": payload.action,
+        "action": action,
         "final_decision": payload.final_decision,
         "rationale": rationale,
         "reviewer_id": user.id,
@@ -555,10 +578,10 @@ def review_screening(
         db.commit()
         raise _err(500, "workflow_resume_failed", "The workflow could not resume.")
 
-    if payload.action in ("accept", "override"):
+    if action in ("accept", "override"):
         recommendation = (run.ai_recommendation or {}).get("code", "no_recommendation")
         db.add(HumanDecision(
-            screening_run_id=run.id, reviewer_id=user.id, action=payload.action,
+            screening_run_id=run.id, reviewer_id=user.id, action=action,
             final_decision=payload.final_decision,
             original_recommendation=recommendation, rationale=rationale,
         ))
@@ -586,10 +609,10 @@ def review_screening(
                         run.hr_case.documents.append(HRDocument(
                             document_type=document_type, label=label, status="pending"
                         ))
-    audit.record(db, user=user, action=f"screening.{payload.action}", entity_type="screening_run",
+    audit.record(db, user=user, action=f"screening.{action}", entity_type="screening_run",
                  entity_id=run.id, correlation_id=run.correlation_id,
                  detail={"final_decision": payload.final_decision,
-                         "is_override": payload.action == "override"})
+                         "is_override": action == "override"})
     db.commit()
     snapshot = graph.get_state(_config(run))
     interrupted = bool(snapshot.next)
@@ -599,15 +622,75 @@ def review_screening(
     return _run_detail(run, db)
 
 
+@router.put("/screenings/{screening_id}/decision")
+def update_human_decision(
+    screening_id: int,
+    payload: DecisionUpdateIn,
+    user: User = Depends(require_roles("recruiter", allow_admin=False)),
+    db: Session = Depends(get_db),
+):
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if not run.decision:
+        raise _err(409, "human_decision_required", "Record a human decision before editing it.")
+    rationale = payload.rationale.strip()
+    if not rationale:
+        raise _err(422, "rationale_required", "A non-empty rationale is mandatory.")
+
+    decision = run.decision
+    previous_decision = decision.final_decision
+    decision.final_decision = payload.final_decision
+    decision.rationale = rationale
+    decision.reviewer_id = user.id
+    decision.created_at = datetime.now(timezone.utc)
+    decision.action = (
+        "accept" if payload.final_decision == decision.original_recommendation else "override"
+    )
+    run.pipeline_stage = payload.final_decision
+
+    status_by_decision = {
+        "shortlist": "shortlisted",
+        "interview": "interview",
+        "selected": "selected",
+        "hold": "on_hold",
+        "reject": "rejected",
+    }
+    if run.hr_case:
+        run.hr_case.application_status = status_by_decision[payload.final_decision]
+        if payload.final_decision == "selected":
+            existing_documents = {document.document_type for document in run.hr_case.documents}
+            for document_type, label in (
+                ("pan", "PAN"),
+                ("aadhaar", "Aadhaar"),
+                ("education", "Educational certificates"),
+                ("experience", "Experience letters"),
+            ):
+                if document_type not in existing_documents:
+                    run.hr_case.documents.append(HRDocument(
+                        document_type=document_type, label=label, status="pending"
+                    ))
+
+    audit.record(
+        db,
+        user=user,
+        action="screening.human_decision_edited",
+        entity_type="screening_run",
+        entity_id=run.id,
+        correlation_id=run.correlation_id,
+        detail={
+            "previous_decision": previous_decision,
+            "final_decision": payload.final_decision,
+        },
+    )
+    db.commit()
+    db.refresh(run)
+    return _run_detail(run, db)
+
+
 class CommunicationDraftIn(BaseModel):
     recipient: str = Field(default="", max_length=200)
     note: str = Field(default="", max_length=1000)
-
-
-class CommunicationPrepareIn(CommunicationDraftIn):
-    subject: str = Field(min_length=1, max_length=200)
-    body: str = Field(min_length=1, max_length=5000)
-    prepared_confirmed: bool = False
 
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -634,7 +717,6 @@ def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, not
         note=note,
     )
     subject, body = draft["subject"], draft["body"]
-    mailto = f"mailto:{recipient}?subject={quote(subject)}&body={quote(body)}"
     calendar = None
     if decision == "interview":
         start = (datetime.now(timezone.utc) + timedelta(days=2)).replace(
@@ -653,7 +735,6 @@ def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, not
         "recipient": recipient,
         "subject": subject,
         "body": body,
-        "mailto": mailto,
         "status": "draft_not_sent",
         "source": draft["source"],
         "model": draft.get("model", ""),
@@ -686,34 +767,6 @@ def draft_communication(screening_id: int, payload: CommunicationDraftIn,
     return _draft_email(db, run, user, recipient, payload.note)
 
 
-@router.post("/screenings/{screening_id}/communication/prepare")
-def prepare_communication(screening_id: int, payload: CommunicationPrepareIn,
-                          user: User = Depends(require_roles("recruiter", "hiring_manager",
-                                                            "hr_operations")),
-                          db: Session = Depends(get_db)):
-    """Record that an e-mail was prepared for the candidate's mail client. It is NOT sent by the
-    backend; the recruiter must review it and send it from their own mail client."""
-    if not payload.prepared_confirmed:
-        raise _err(422, "confirmation_required",
-                   "Explicit confirmation is required before preparing the e-mail.")
-    run = db.get(ScreeningRun, screening_id)
-    if not run:
-        raise _err(404, "screening_not_found", "Screening run not found.")
-    if not run.decision:
-        raise _err(409, "human_decision_required",
-                   "Prepare candidate communication only after a human decision is recorded.")
-    recipient = _clean_recipient(payload.recipient)
-    mailto = (f"mailto:{recipient}?subject={quote(payload.subject)}"
-              f"&body={quote(payload.body)}")
-    audit.record(db, user=user, action="screening.communication_prepared",
-                 entity_type="screening_run", entity_id=run.id, correlation_id=run.correlation_id,
-                 detail={"recipient": recipient, "subject": payload.subject[:200],
-                         "channel": "mailto", "sent": False,
-                         "decision": run.decision.final_decision})
-    db.commit()
-    return {"status": "prepared_not_sent", "sent": False, "recorded": True, "mailto": mailto}
-
-
 class CommunicationSendIn(BaseModel):
     recipient: str = Field(min_length=3, max_length=200)
     subject: str = Field(min_length=1, max_length=200)
@@ -739,11 +792,7 @@ def send_communication(screening_id: int, payload: CommunicationSendIn,
                        user: User = Depends(require_roles("recruiter", "hiring_manager",
                                                          "hr_operations")),
                        db: Session = Depends(get_db)):
-    """Deliver the reviewed action-card e-mail.
-
-    Without a configured provider this records a simulated outbox message; it never silently
-    falls back to a different transport. Explicit confirmation is required.
-    """
+    """Deliver the reviewed candidate e-mail through SMTP, or clearly record a simulation."""
     if not payload.confirmed:
         raise _err(422, "confirmation_required",
                    "Review the message and confirm before sending it.")
@@ -767,12 +816,15 @@ def send_communication(screening_id: int, payload: CommunicationSendIn,
         recipient=recipient,
         subject=payload.subject.strip(),
         body=payload.body,
-        status="SENT_TO_CANDIDATE",
+        status="SENT_TO_CANDIDATE" if delivery["delivery_mode"] == "smtp" else "SIMULATED",
         delivery_mode=delivery["delivery_mode"],
         created_by=user.id,
     )
     db.add(message)
-    audit.record(db, user=user, action="screening.communication_sent",
+    audit.record(db, user=user,
+                 action=("screening.communication_sent"
+                         if delivery["delivery_mode"] == "smtp"
+                         else "screening.communication_simulated"),
                  entity_type="screening_run", entity_id=run.id,
                  correlation_id=run.correlation_id,
                  detail={"recipient": recipient, "subject": payload.subject[:200],
@@ -780,7 +832,8 @@ def send_communication(screening_id: int, payload: CommunicationSendIn,
                          "decision": run.decision.final_decision})
     db.commit()
     db.refresh(message)
-    return {"sent": True, "delivery_mode": delivery["delivery_mode"],
+    sent = delivery["delivery_mode"] == "smtp"
+    return {"sent": sent, "delivery_mode": delivery["delivery_mode"],
             "message": _outbox_payload(message)}
 
 
@@ -948,8 +1001,6 @@ def manager_digest(job_id: int, user: User = Depends(require_roles("hiring_manag
     for run in shortlisted[:5]:
         resume = db.get(Resume, run.resume_id)
         candidate = db.get(Candidate, resume.candidate_id) if resume else None
-        review = (db.query(ManagerReview)
-                  .filter(ManagerReview.screening_run_id == run.id).first())
         strengths = [
             {
                 "criterion": assessment.criterion_name,
@@ -970,50 +1021,13 @@ def manager_digest(job_id: int, user: User = Depends(require_roles("hiring_manag
             "strengths": strengths,
             "missing_evidence": missing,
             "validation_flags": len((run.validation or {}).get("flags", [])),
-            "manager_review": {
-                "action": review.action,
-                "note": review.note,
-                "created_at": review.created_at.isoformat() if review.created_at else None,
-            } if review else None,
         })
     return {
         "job": {"id": job.id, "title": job.title, "version": job.version},
         "criteria": [{"name": c.name, "type": c.type} for c in job.criteria],
         "candidates": candidates,
         "total_shortlisted": len(shortlisted),
-        "awaiting_manager_review": sum(1 for row in candidates if not row["manager_review"]),
     }
-
-
-class ManagerDigestReviewIn(BaseModel):
-    action: str = Field(pattern="^(approve|flag)$")
-    note: str = Field(default="", max_length=1000)
-
-
-@router.post("/jobs/{job_id}/manager-digest/{screening_id}")
-def manager_digest_review(job_id: int, screening_id: int, payload: ManagerDigestReviewIn,
-                          user: User = Depends(require_roles("hiring_manager")),
-                          db: Session = Depends(get_db)):
-    run = db.get(ScreeningRun, screening_id)
-    if not run or run.job_id != job_id:
-        raise _err(404, "screening_not_found", "Screening run not found for this job.")
-    review = (db.query(ManagerReview)
-              .filter(ManagerReview.screening_run_id == run.id).first())
-    if review:
-        review.action = payload.action
-        review.note = payload.note.strip()
-        review.manager_id = user.id
-    else:
-        db.add(ManagerReview(
-            screening_run_id=run.id, manager_id=user.id, action=payload.action,
-            note=payload.note.strip(),
-        ))
-    audit.record(db, user=user, action=f"screening.manager_{payload.action}",
-                 entity_type="screening_run", entity_id=run.id,
-                 correlation_id=run.correlation_id,
-                 detail={"note": payload.note.strip()[:300]})
-    db.commit()
-    return {"screening_id": run.id, "action": payload.action, "note": payload.note.strip()}
 
 
 @router.get("/screenings/{screening_id}/report")
@@ -1028,6 +1042,23 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
     if not run.report:
         raise _err(409, "report_not_ready", "The workflow has not generated the report yet.")
     report = dict(run.report)
+    decision = run.decision
+    reviewer = db.get(User, decision.reviewer_id) if decision else None
+    report["human_decision"] = {
+        **(report.get("human_decision") or {}),
+        "action": decision.action,
+        "final_decision": decision.final_decision,
+        "rationale": decision.rationale,
+        "reviewer_id": decision.reviewer_id,
+        "original_recommendation": decision.original_recommendation,
+        "recorded_at": decision.created_at.isoformat() if decision.created_at else None,
+    }
+    report["reviewer"] = {
+        "id": decision.reviewer_id,
+        "name": reviewer.name if reviewer else None,
+        "role": reviewer.role if reviewer else None,
+    }
+    report["override"] = decision.action == "override"
     if not has_role(user, "system_admin"):
         report.pop("audit_timeline", None)
     return report

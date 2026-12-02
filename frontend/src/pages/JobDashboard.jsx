@@ -18,12 +18,12 @@ export default function JobDashboard({ user }) {
   const [comparisonSelection, setComparisonSelection] = useState([]);
   const [review, setReview] = useState({
     final_decision: "interview",
-    action: "accept",
     reason: DECISION_REASONS[0],
     notes: "",
   });
   const [busy, setBusy] = useState(false);
   const [actionCard, setActionCard] = useState(null);
+  const [postDecision, setPostDecision] = useState(null);
   const canCompare = hasAnyRole(user, ["recruiter", "hiring_manager"]);
 
   const load = () => api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
@@ -55,14 +55,14 @@ export default function JobDashboard({ user }) {
       const updated = await api(`/screenings/${screeningId}/review`, {
         method: "POST",
         body: {
-          action: review.action,
           final_decision: review.final_decision,
           rationale: decisionRationale(review.reason, review.notes),
         },
       });
-      setNotice("Human decision recorded. Review the action card to contact the candidate.");
+      setNotice("");
       setDecisionFor(null);
-      setActionCard({
+      setActionCard(null);
+      setPostDecision({
         screeningId,
         candidate: updated.candidate_label || updated.candidate_reference,
         recipient: updated.candidate_email || "",
@@ -70,13 +70,40 @@ export default function JobDashboard({ user }) {
       });
       setReview({
         final_decision: "interview",
-        action: "accept",
         reason: DECISION_REASONS[0],
         notes: "",
       });
       load();
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
+  };
+
+  const handoffDecisionToHr = async () => {
+    if (!postDecision) return;
+    const kind = {
+      interview: "schedule_interview",
+      shortlist: "contact_candidate",
+      selected: "send_offer",
+      reject: "contact_candidate",
+      hold: "contact_candidate",
+    }[postDecision.decision] || "other";
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      await api(`/screenings/${postDecision.screeningId}/delegate-to-hr`, {
+        method: "POST",
+        body: {
+          kind,
+          message: `Please follow up with ${postDecision.candidate} after the ${postDecision.decision} decision.`,
+          priority: ["interview", "selected"].includes(postDecision.decision) ? "high" : "normal",
+        },
+      });
+      setPostDecision(null);
+      setNotice("Candidate handed to HR Operations.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (!data) {
@@ -101,7 +128,7 @@ export default function JobDashboard({ user }) {
         <div className="row">
           <Link className="btn ghost" to={`/jobs/${job.id}/board`}>Board view</Link>
           {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
-            <Link className="btn ghost" to={`/manager-digest/${job.id}`}>Manager digest</Link>
+            <Link className="btn ghost" to={`/manager-digest/${job.id}`}>Shortlist overview</Link>
           )}
           <Link className="btn ghost" to="/jobs">Job settings</Link>
           {canRecruit(user) && <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>}
@@ -110,6 +137,32 @@ export default function JobDashboard({ user }) {
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
+      {postDecision && (
+        <section className="panel post-decision-prompt" aria-label="Candidate follow-up">
+          <div className="post-decision-summary">
+            <span className="post-decision-check" aria-hidden="true">✓</span>
+            <div>
+              <strong>Decision recorded</strong>
+              <p className="muted small mb-0">
+                {postDecision.candidate} · {postDecision.decision.replaceAll("_", " ")}
+                {" "}— choose a follow-up or continue without one.
+              </p>
+            </div>
+          </div>
+          <div className="row post-decision-actions">
+            <button className="btn small" disabled={busy} onClick={() => {
+              setActionCard(postDecision);
+              setPostDecision(null);
+            }}>Prepare candidate email</button>
+            <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
+              {busy ? "Handing to HR…" : "Hand to HR"}
+            </button>
+            <button className="btn ghost small" disabled={busy} onClick={() => setPostDecision(null)}>
+              Not now
+            </button>
+          </div>
+        </section>
+      )}
 
       <div className="pipeline-summary">
         <div className="stage-card"><div className="n">{data.total_candidates}</div><div className="l">Total candidates</div></div>
@@ -143,12 +196,6 @@ export default function JobDashboard({ user }) {
             <button className="btn ghost small" onClick={load}>Refresh</button>
           </div>
         </div>
-        {canCompare && (
-          <p className="muted small">
-            Select two candidates assessed against the same criteria version. This is an evidence view, not a ranking or recommendation.
-          </p>
-        )}
-
         <div className="pipeline-filters">
           <button className={`filter-chip ${filter === "all" ? "active" : ""}`} onClick={() => setFilter("all")}>
             All ({data.total_candidates})
@@ -215,7 +262,6 @@ export default function JobDashboard({ user }) {
                         setDecisionFor(decisionFor === c.screening_id ? null : c.screening_id);
                         setReview({
                           final_decision: "interview",
-                          action: "accept",
                           reason: DECISION_REASONS[0],
                           notes: "",
                         });
@@ -261,12 +307,6 @@ export default function JobDashboard({ user }) {
                           <option value="selected">Selected</option>
                           <option value="hold">On hold</option>
                           <option value="reject">Reject</option>
-                        </select>
-                      </label>
-                      <label>How you used the AI advice
-                        <select value={review.action} onChange={(e) => setReview({ ...review, action: e.target.value })}>
-                          <option value="accept">Agreed with the advisory</option>
-                          <option value="override">Changed the advisory</option>
                         </select>
                       </label>
                     </div>

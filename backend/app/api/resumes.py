@@ -146,6 +146,13 @@ async def _read_and_store(
         raise _error(400, "empty_file", "The uploaded file is empty.")
     if len(data) > settings.max_upload_bytes:
         raise _error(413, "file_too_large", f"File exceeds {settings.max_upload_mb} MB.")
+    file_sha256 = hashlib.sha256(data).hexdigest()
+    if db.query(Resume.id).filter(Resume.sha256 == file_sha256).first():
+        raise _error(
+            409,
+            "duplicate_resume",
+            "This resume has already been uploaded. Duplicate entries are not allowed.",
+        )
 
     try:
         parsed = parse_pdf(data)
@@ -165,7 +172,7 @@ async def _read_and_store(
         candidate=candidate,
         original_filename=filename[:255],
         stored_path=str(stored_path),
-        sha256=hashlib.sha256(data).hexdigest(),
+        sha256=file_sha256,
         page_count=parsed.page_count,
         extracted_text=parsed.full_text,
         pages=parsed.pages,
@@ -267,6 +274,8 @@ def pending_screening_applications(
                 "resume_id": resume.id,
                 "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
                 "original_filename": resume.original_filename,
+                "page_count": resume.page_count,
+                "parse_status": resume.parse_status,
             })
     return pending
 

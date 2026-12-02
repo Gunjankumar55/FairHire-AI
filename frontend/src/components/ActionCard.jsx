@@ -101,11 +101,7 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
       <div className="modal action-card">
         <div className="modal-head">
           <div>
-            <div className="eyebrow">Suggest → Confirm → Execute</div>
             <h2>Candidate action card · {candidate}</h2>
-            <p className="muted small mb-0">
-              Everything below is editable. Nothing is sent until you confirm this one action.
-            </p>
           </div>
           <button className="btn ghost small" onClick={onClose} aria-label="Close action card">✕</button>
         </div>
@@ -138,9 +134,11 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
               <span className={`badge ${decision === "reject" ? "slate" : decision === "selected" ? "green" : "blue"}`}>
                 Decision: {decision}
               </span>
-              <span className="badge amber">Draft source: {draft.source === "ai" ? "AI-assisted" : "template"}</span>
-              <span className={`badge ${["smtp", "brevo"].includes(draft.delivery_mode) ? "green" : draft.delivery_mode === "simulated" ? "slate" : "red"}`}>
-                {["smtp", "brevo"].includes(draft.delivery_mode)
+              <span className={`badge ${draft.source === "ai" ? "blue" : "amber"}`}>
+                {draft.source === "ai" ? "AI draft" : "Template draft"}
+              </span>
+              <span className={`badge ${draft.delivery_mode === "smtp" ? "green" : draft.delivery_mode === "simulated" ? "slate" : "red"}`}>
+                {draft.delivery_mode === "smtp"
                   ? `E-mail delivery: ${draft.delivery_mode}`
                   : draft.delivery_mode === "simulated"
                     ? "Demo mode: simulated delivery"
@@ -154,7 +152,7 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
                 and audit trail but no external e-mail is delivered.
               </div>
             )}
-            {draft.delivery_mode && !["smtp", "brevo", "simulated"].includes(draft.delivery_mode) && (
+            {draft.delivery_mode && !["smtp", "simulated"].includes(draft.delivery_mode) && (
               <div className="alert error" role="status">
                 E-mail settings are incomplete. Fix the provider configuration before sending.
               </div>
@@ -208,10 +206,6 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
                 {sendResult ? "Close" : "Keep as draft"}
               </button>
             </div>
-            <p className="muted small mb-0">
-              Delivery is simulated unless a mail provider is configured; every confirmed message is
-              stored in the audit trail and in the outbox, and the result stays visible until you close it.
-            </p>
 
             {handoff.open && (
               <div className="handoff-box">

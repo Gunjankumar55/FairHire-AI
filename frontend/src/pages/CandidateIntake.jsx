@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api.js";
-import StatusBadge from "../components/StatusBadge.jsx";
 import { canRecruit } from "../utils/access.js";
 
 export default function CandidateIntake({ user }) {
@@ -49,10 +48,7 @@ export default function CandidateIntake({ user }) {
     const incomingAll = Array.from(list || []);
     const incoming = incomingAll.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
     const rejected = incomingAll.filter((f) => !f.name.toLowerCase().endsWith(".pdf"));
-    setFiles((current) => {
-      const seen = new Set(current.map((f) => `${f.name}-${f.size}`));
-      return [...current, ...incoming.filter((f) => !seen.has(`${f.name}-${f.size}`))];
-    });
+    setFiles((current) => [...current, ...incoming]);
     setFileError(rejected.length
       ? `Only PDF resumes can be uploaded. Please remove: ${rejected.map((f) => f.name).join(", ")}.`
       : "");
@@ -73,7 +69,7 @@ export default function CandidateIntake({ user }) {
       setResults(data);
       setPendingRefresh((value) => value + 1);
       if (data.uploaded.length) {
-        setNotice(`${data.uploaded.length} resume${data.uploaded.length === 1 ? "" : "s"} parsed and ready.`);
+        setNotice(`${data.uploaded.length} resume${data.uploaded.length === 1 ? "" : "s"} parsed and ready for screening.`);
       }
       if (data.failed.length) {
         setError(`${data.failed.length} file${data.failed.length === 1 ? "" : "s"} could not be processed.`);
@@ -179,8 +175,8 @@ export default function CandidateIntake({ user }) {
 
             {!!files.length && (
               <div className="upload-results">
-                {files.map((f) => (
-                  <div className="upload-row" key={`${f.name}-${f.size}`}>
+                {files.map((f, index) => (
+                  <div className="upload-row" key={`${f.name}-${f.size}-${index}`}>
                     <span>{f.name} <span className="muted small">· {(f.size / 1024).toFixed(0)} KB</span></span>
                     <button type="button" className="btn ghost tiny" onClick={() => setFiles((all) => all.filter((x) => x !== f))}>Remove</button>
                   </div>
@@ -200,37 +196,27 @@ export default function CandidateIntake({ user }) {
             </p>
           </form>
 
-          {results && (
+          {!!results?.failed?.length && (
             <div className="result-box" style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
               <div className="row space-between">
-                <h3 className="mb-0">Parsed resumes</h3>
-                <span className="pill">{results.uploaded.length} ready</span>
+                <h3 className="mb-0">Files not uploaded</h3>
+                <span className="pill">{results.failed.length}</span>
               </div>
               <div className="upload-results">
-                {results.uploaded.map((r) => (
-                  <div key={r.id} className="upload-row">
-                    <span>
-                      <strong>{r.candidate_label}</strong>
-                      <span className="muted small"> · {r.page_count} page(s)</span>
-                    </span>
-                    <StatusBadge value={r.parse_status} />
-                  </div>
-                ))}
-                {results.failed.map((f) => (
-                  <div className="upload-row bad" key={f.filename}>
+                {results.failed.map((f, index) => (
+                  <div className="upload-row bad" key={`${f.filename}-${index}`}>
                     <span><strong>{f.filename}</strong><div className="small">{f.message}</div></span>
                     <span className="badge red">{f.code}</span>
                   </div>
                 ))}
               </div>
-
             </div>
           )}
 
           {!!pendingApplications.length && (
             <div className="result-box" style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
               <div className="row space-between">
-                <h3 className="mb-0">Applications awaiting screening</h3>
+                <h3 className="mb-0">Resumes parsed and ready for screening</h3>
                 <span className="pill">{pendingApplications.length}</span>
               </div>
               <div className="upload-results">
@@ -238,8 +224,15 @@ export default function CandidateIntake({ user }) {
                   <div className="upload-row" key={application.application_id}>
                     <span>
                       <strong>{application.candidate_label}</strong>
+                      {application.page_count ? (
+                        <span className="muted small"> · {application.page_count} page{application.page_count === 1 ? "" : "s"}</span>
+                      ) : null}
                     </span>
-                    <StatusBadge value="applied" />
+                    {application.parse_status === "flagged" ? (
+                      <span className="badge amber">Parsed · flagged for review</span>
+                    ) : (
+                      <span className="badge green">Parsed · ready for screening</span>
+                    )}
                   </div>
                 ))}
               </div>

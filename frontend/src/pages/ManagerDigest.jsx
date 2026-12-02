@@ -3,13 +3,11 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 
-export default function ManagerDigest({ user }) {
+export default function ManagerDigest() {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [notes, setNotes] = useState({});
-  const [busy, setBusy] = useState("");
 
   const load = () =>
     api(`/jobs/${id}/manager-digest`)
@@ -18,36 +16,16 @@ export default function ManagerDigest({ user }) {
 
   useEffect(() => { load(); }, [id]);
 
-  const review = async (candidate, action) => {
-    setBusy(`${candidate.screening_id}-${action}`);
-    setError(""); setNotice("");
-    try {
-      await api(`/jobs/${id}/manager-digest/${candidate.screening_id}`, {
-        method: "POST",
-        body: { action, note: notes[candidate.screening_id] || "" },
-      });
-      setNotice(
-        action === "approve"
-          ? `${candidate.candidate_label || candidate.candidate_reference} signed off.`
-          : `Concern flagged for ${candidate.candidate_label || candidate.candidate_reference}.`
-      );
-      await load();
-    } catch (e) { setError(e.message); }
-    finally { setBusy(""); }
-  };
-
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      setNotice("Digest link copied. It still requires the hiring manager to sign in.");
+      setNotice("Shortlist overview link copied.");
     } catch {
       setNotice("Copy the address bar link to share this digest.");
     }
   };
 
   if (!data) return <div className="panel empty">{error || "Loading manager digest…"}</div>;
-
-  const pending = data.awaiting_manager_review;
 
   return (
     <div>
@@ -56,15 +34,14 @@ export default function ManagerDigest({ user }) {
       </div>
       <header className="page-head">
         <div>
-          <div className="eyebrow">Hiring manager · one-click sign-off</div>
+          <div className="eyebrow">Hiring manager · shortlist overview</div>
           <h1>{data.job.title}</h1>
           <p>
-            Top {data.candidates.length} shortlisted candidate{data.candidates.length === 1 ? "" : "s"}.
-            Approve or flag a concern without opening the full evidence workspace.
+            Evidence summaries for the top {data.candidates.length} shortlisted candidate{data.candidates.length === 1 ? "" : "s"}.
+            Recruiters retain responsibility for candidate decisions.
           </p>
         </div>
         <div className="row">
-          <span className={`badge ${pending ? "amber" : "green"}`}>{pending} awaiting your review</span>
           <button className="btn ghost" onClick={copyLink}>Copy digest link</button>
         </div>
       </header>
@@ -88,11 +65,6 @@ export default function ManagerDigest({ user }) {
               </div>
               <div className="row">
                 <StatusBadge value={candidate.decision} />
-                {candidate.manager_review && (
-                  <span className={`badge ${candidate.manager_review.action === "approve" ? "green" : "amber"}`}>
-                    {candidate.manager_review.action === "approve" ? "Signed off" : "Concern flagged"}
-                  </span>
-                )}
               </div>
             </div>
 
@@ -114,21 +86,7 @@ export default function ManagerDigest({ user }) {
             </div>
 
             <p className="muted small">Recruiter rationale: {candidate.decision_rationale || "—"}</p>
-
-            <label>Note (optional)
-              <input
-                value={notes[candidate.screening_id] ?? candidate.manager_review?.note ?? ""}
-                onChange={(e) => setNotes({ ...notes, [candidate.screening_id]: e.target.value })}
-                placeholder="One line is enough."
-              />
-            </label>
             <div className="row">
-              <button className="btn small" disabled={busy !== ""} onClick={() => review(candidate, "approve")}>
-                {busy === `${candidate.screening_id}-approve` ? "Saving…" : "Approve"}
-              </button>
-              <button className="btn ghost small" disabled={busy !== ""} onClick={() => review(candidate, "flag")}>
-                {busy === `${candidate.screening_id}-flag` ? "Saving…" : "Flag concern"}
-              </button>
               <Link className="btn ghost small" to={`/screening/${candidate.screening_id}`}>Open full evidence</Link>
             </div>
           </article>
