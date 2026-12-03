@@ -42,7 +42,7 @@ ROLE_PERMISSIONS = {
     "recruiter": {
         "jobs_criteria": ("read", "write", "delete"),
         "candidates_resumes": ("read", "write"),
-        "screenings_reports": ("read", "write"),
+        "screenings_reports": ("read", "write", "delete"),
         "audit_logs": ("read",),
     },
     "hiring_manager": {
@@ -52,9 +52,9 @@ ROLE_PERMISSIONS = {
         "audit_logs": ("read",),
     },
     "hr_operations": {
-        "jobs_criteria": ("read",),
+        "jobs_criteria": ("read", "delete"),
         "candidates_resumes": ("read",),
-        "screenings_reports": ("read",),
+        "screenings_reports": ("read", "delete"),
         "audit_logs": ("read",),
         "hr_operations": ("read", "write"),
         "compliance_governance": ("read", "write"),
@@ -146,6 +146,10 @@ def _request_resource(path: str) -> str | None:
     # Candidate communication is a shared recruiter/HR task. The endpoint itself restricts the
     # allowed roles, so it must not be blocked by the screening-write permission here.
     if path.startswith("/screenings/") and "/communication/" in path:
+        return None
+    # Closing/reopening a job is a lifecycle action shared by recruiters and HR Operations, not a
+    # criteria edit. The endpoint enforces its own role list.
+    if path.startswith("/jobs/") and path.endswith(("/close", "/reopen")):
         return None
     if path == "/hr/approvals" or (
         path.startswith("/hr/")

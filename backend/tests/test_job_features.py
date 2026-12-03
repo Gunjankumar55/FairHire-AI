@@ -242,3 +242,80 @@ def test_full_audit_view_is_admin_only_and_other_roles_can_export_their_activity
     assert "Screening Override" in recruiter_export.text
     assert "Criteria approved" not in recruiter_export.text
     assert "AI model" not in recruiter_export.text
+
+
+def test_recruiter_and_hr_can_close_and_reopen_job(client, headers_for):
+    job = _job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+
+    closed = client.post(f"/jobs/{job['id']}/close", headers=headers_for("recruiter"))
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "closed"
+
+    blocked_upload = client.post(
+        "/resumes/upload",
+        files={"file": ("b.pdf", make_pdf([SAMPLE_RESUME + "\nExtra line."]), "application/pdf")},
+        data={"job_id": str(job["id"])},
+    )
+    assert blocked_upload.status_code == 409
+    assert blocked_upload.json()["detail"]["code"] == "job_closed"
+
+    blocked_screening = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    )
+    assert blocked_screening.status_code == 409
+    assert blocked_screening.json()["detail"]["code"] == "job_closed"
+
+    reopened = client.post(f"/jobs/{job['id']}/reopen", headers=headers_for("hr_operations"))
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "active"
+
+    started = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    )
+    assert started.status_code == 201, started.text
+
+
+def test_hiring_manager_cannot_close_job(client, headers_for):
+    job = _job(client, headers_for)
+    response = client.post(
+        f"/jobs/{job['id']}/close", headers=headers_for("hiring_manager")
+    )
+    assert response.status_code == 403
+
+
+def test_recruiter_can_delete_one_candidate_application(client, headers_for):
+    job = _job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    ).json()
+
+    deleted = client.delete(f"/screenings/{run['id']}", headers=headers_for("recruiter"))
+    assert deleted.status_code == 204, deleted.text
+    assert client.get(f"/screenings/{run['id']}").status_code == 404
+    assert client.get(f"/resumes/{resume['id']}").status_code == 200
+    pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
+    assert pipeline["total_candidates"] == 0
+
+
+def test_hiring_manager_cannot_delete_candidate(client, headers_for):
+    job = _job(client, headers_for)
+    resume = client.post(
+        "/resumes/upload",
+        files={"file": ("a.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+    ).json()
+    run = client.post(
+        "/screenings", json={"job_id": job["id"], "resume_id": resume["id"]}
+    ).json()
+
+    response = client.delete(
+        f"/screenings/{run['id']}", headers=headers_for("hiring_manager")
+    )
+    assert response.status_code == 403

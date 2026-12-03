@@ -7,6 +7,18 @@ from app.responsible_ai.validation import STATUSES
 STATUS_VALUE = {"Evidenced": 1.0, "Partially Evidenced": 0.5, "Not Evidenced": 0.0}
 
 
+def has_substantive_recommendation(recommendation: dict | None) -> bool:
+    if not recommendation:
+        return False
+    code = str(recommendation.get("code") or "").casefold()
+    text = str(recommendation.get("text") or "").casefold()
+    return (
+        code not in {"manual_review_required", "no_recommendation"}
+        and bool(recommendation.get("label") and text)
+        and "no recommendation" not in text
+    )
+
+
 def evidence_coverage(assessments: list[dict], criteria: list[dict]) -> dict:
     by_id = {a["criterion_id"]: a for a in assessments}
     weights = {c["id"]: float(c.get("weight", 1.0)) for c in criteria}
@@ -64,30 +76,70 @@ def evidence_coverage(assessments: list[dict], criteria: list[dict]) -> dict:
 
 
 def recommend(coverage: dict, validation: dict, model_conclusion: str = "") -> dict:
-    """Deterministic advisory text. It can never be 'hire' or 'reject'."""
-    if validation.get("fatal"):
-        code = "manual_review_required"
-        text = ("Validation flags require manual review. The automated assessment cannot be relied on "
-                "and no recommendation is made.")
-    elif coverage["mandatory_not_evidenced"]:
-        code = "insufficient_mandatory_evidence"
-        missing = ", ".join(coverage["mandatory_not_evidenced"])
-        text = (f"Some mandatory criteria have insufficient evidence ({missing}). Additional reviewer "
-                "attention is recommended.")
-    elif (coverage.get("mandatory_partial") or
-          coverage.get("preferred", {}).get("not_evidenced") or
-          validation.get("warning_count", 0) > 0):
+    """Deterministic advisory text. It can never be 'hire' or 'reject'.
+
+    Every run gets a substantive advisory. Validation problems lower confidence and ask for human
+    scrutiny, but they do not erase the evidence-based signal that the reviewer can see.
+    """
+    missing = coverage.get("mandatory_not_evidenced") or []
+    partial = coverage.get("mandatory_partial") or []
+    warning_count = validation.get("warning_count", 0)
+    fatal = bool(validation.get("fatal"))
+    if fatal:
         code = "review_with_caution"
+        stance = "caution"
+        label = "Cautious AI take - review the source"
+        evidence_note = (
+            f" Missing: {', '.join(missing)}."
+            if missing else ""
+        )
+        text = (
+            "Low-confidence assessment; this is not a reliable positive or negative signal. "
+            f"Review the source resume before deciding.{evidence_note}"
+        )
+    elif missing:
+        code = "insufficient_mandatory_evidence"
+        stance = "negative"
+        label = "Evidence does not support progress yet"
+        text = (f"Mandatory criteria still lack evidence ({', '.join(missing)}). This is a negative "
+                "signal for progressing until a reviewer checks the source resume or obtains more "
+                "information.")
+    elif partial or coverage.get("preferred", {}).get("not_evidenced") or warning_count > 0:
+        code = "review_with_caution"
+        stance = "caution"
+        label = "Partial support - review the gaps"
         text = ("Available evidence partly supports the approved criteria, with some gaps or validation "
                 "warnings. Human review with closer evidence inspection is recommended.")
     else:
         code = "supports_progress"
-        text = ("The available evidence supports the approved criteria. Human review is recommended "
-                "before any decision is recorded.")
+        stance = "positive"
+        label = "Evidence supports progress"
+        text = ("The available evidence supports the approved criteria. This is a positive advisory "
+                "signal; a human reviewer still records the final decision.")
     return {
         "code": code,
+        "label": label,
+        "stance": stance,
         "text": text,
         "model_conclusion": model_conclusion or "",
+        "conclusion_is_advisory": True,
+        "decision_maker": "authorized_human_reviewer",
+        "is_hiring_decision": False,
+        "disclaimer": "AI-generated decision support only. A human reviewer must record the final decision.",
+    }
+
+
+def incomplete_assessment_advisory() -> dict:
+    """Provide an explicit cautionary take when a run failed before assessment could finish."""
+    return {
+        "code": "assessment_incomplete",
+        "label": "Cautious AI take - assessment incomplete",
+        "stance": "caution",
+        "text": (
+            "This assessment could not be completed, so there is no reliable positive or negative signal. "
+            "Review the source resume before deciding."
+        ),
+        "model_conclusion": "",
         "conclusion_is_advisory": True,
         "decision_maker": "authorized_human_reviewer",
         "is_hiring_decision": False,

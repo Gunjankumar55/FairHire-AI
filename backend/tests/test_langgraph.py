@@ -140,6 +140,8 @@ def test_fallback_failure_is_recorded_and_routes_to_manual_review(
     assert "deterministic fallback failed" in run["errors"][-1]["message"]
     assert run["llm_metadata"]["fallback_used"] is False
     assert run["llm_metadata"]["fallback_error"] == "deterministic fallback failed"
+    assert run["ai_recommendation"]["stance"] == "caution"
+    assert "assessment could not be completed" in run["ai_recommendation"]["text"]
 
 
 def test_failed_run_still_reaches_human_review_and_can_be_decided(
@@ -163,6 +165,8 @@ def test_failed_run_still_reaches_human_review_and_can_be_decided(
     assert run["status"] == "manual_review"
     assert run["errors"], "the assessment failure must be recorded"
     assert run["assessments"] == []
+    assert run["ai_recommendation"]["stance"] == "caution"
+    assert run["ai_recommendation"]["is_hiring_decision"] is False
 
     # No report may exist before the human decision, even for a failed run.
     assert client.get(f"/screenings/{run['id']}/report").status_code == 409
@@ -175,11 +179,14 @@ def test_failed_run_still_reaches_human_review_and_can_be_decided(
     )
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "completed"
+    assert r.json()["human_decision"]["original_recommendation"] == "assessment_incomplete"
 
     report = client.get(f"/screenings/{run['id']}/report")
     assert report.status_code == 200
     body = report.json()
     assert body["run_type"] == "manual_review_of_failed_run"
+    assert body["ai_recommendation"]["stance"] == "caution"
+    assert body["human_decision"]["original_recommendation"] == "assessment_incomplete"
     assert body["workflow_errors"]
     assert body["human_decision"]["final_decision"] == "reject"
 

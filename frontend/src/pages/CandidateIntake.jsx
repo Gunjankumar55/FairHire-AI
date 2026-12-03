@@ -23,7 +23,7 @@ export default function CandidateIntake({ user }) {
 
   useEffect(() => {
     api("/jobs").then((rows) => {
-      const approved = rows.filter((j) => j.approval_status === "approved");
+      const approved = rows.filter((j) => j.approval_status === "approved" && j.status !== "closed");
       setJobs(approved);
       if (wantedJob && approved.some((j) => String(j.id) === wantedJob)) setJobId(wantedJob);
       else if (approved.length) setJobId(String(approved[0].id));

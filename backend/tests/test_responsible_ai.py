@@ -170,7 +170,32 @@ def test_coverage_reports_mandatory_and_preferred_separately():
     assert second["preferred"]["percentage"] == 50.0
 
 
-def test_fatal_validation_recommends_manual_review():
+def test_fatal_validation_still_returns_an_evidence_based_advisory():
     cov = scoring.evidence_coverage([], [{"id": 1, "name": "A", "type": "mandatory", "weight": 1.0}])
     rec = scoring.recommend(cov, {"fatal": True, "warning_count": 1})
-    assert rec["code"] == "manual_review_required"
+    assert rec["code"] == "review_with_caution"
+    assert rec["stance"] == "caution"
+    assert rec["label"] and rec["text"]
+    assert "no recommendation is made" not in rec["text"].lower()
+    assert rec["is_hiring_decision"] is False
+
+
+def test_incomplete_assessment_has_cautionary_ai_take():
+    rec = scoring.incomplete_assessment_advisory()
+    assert rec["stance"] == "caution"
+    assert rec["label"] and rec["text"]
+    assert "positive or negative signal" in rec["text"]
+    assert rec["is_hiring_decision"] is False
+
+
+def test_legacy_empty_recommendation_is_not_substantive():
+    assert not scoring.has_substantive_recommendation({
+        "code": "manual_review_required",
+        "label": "Needs review",
+        "text": "No recommendation is made.",
+    })
+    assert not scoring.has_substantive_recommendation({
+        "code": "no_recommendation",
+        "label": "Needs review",
+        "text": "Review this candidate.",
+    })

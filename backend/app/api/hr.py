@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.security import require_roles
 from app.database.connection import get_db
 from app.database.models import (
-    Candidate, HRActionRequest, HRCase, HRDocument, HRInterview, HRLetterTemplate, Job,
+    Candidate, HRActionRequest, HRCase, HRDocument, HRInterview, Job,
     OfferLetter, OutboxMessage, Resume, ScreeningRun, User,
 )
 from app.services import audit, mail_delivery
@@ -20,30 +20,7 @@ from app.services.communication import draft_interview_invitation, extract_email
 
 router = APIRouter(prefix="/hr", tags=["hr-operations"])
 
-DEFAULT_TEMPLATES = {
-    "offer": {
-        "subject": "Offer of Employment | {{job_title}}",
-        "body": (
-            "Dear {{candidate_name}},\n\n"
-            "Greetings from {{company_name}}!\n\n"
-            "We are pleased to offer you the position of {{job_title}}. Please review the proposed "
-            "terms below:\n\n"
-            "OFFER DETAILS\n"
-            "Position: {{job_title}}\n"
-            "Employment type: {{employment_type}}\n"
-            "Work location: {{location}}\n"
-            "Annual compensation: {{compensation}}\n"
-            "Proposed start date: {{start_date}}\n\n"
-            "This offer is subject to the required pre-employment checks and completion of the "
-            "formal employment agreement. Please reply to confirm whether you accept, or contact "
-            "HR if you would like to discuss any of the terms. Do not send sensitive identity or "
-            "bank documents by replying to this email; HR will provide a secure process if needed.\n\n"
-            "We look forward to the possibility of welcoming you to {{company_name}}.\n\n"
-            "Best regards,\n"
-            "Talent Acquisition & Recruitment\n"
-            "{{company_name}}"
-        ),
-    },
+DEFAULT_LETTERS = {
     "joining": {
         "subject": "Joining Details | {{job_title}}",
         "body": (
@@ -62,11 +39,7 @@ DEFAULT_TEMPLATES = {
         ),
     },
 }
-TEMPLATE_FIELDS = {
-    "offer": {
-        "candidate_name", "job_title", "company_name", "employment_type",
-        "location", "compensation", "start_date",
-    },
+LETTER_FIELDS = {
     "joining": {"candidate_name", "job_title", "company_name", "joining_date"},
 }
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -105,6 +78,11 @@ class OfferTermsIn(BaseModel):
     employment_type: str = Field(min_length=2, max_length=100)
     location: str = Field(min_length=2, max_length=200)
     compensation: str = Field(min_length=1, max_length=200)
+    department: str = Field(default="", max_length=160)
+    reporting_manager: str = Field(default="", max_length=160)
+    acceptance_deadline: str = Field(default="", max_length=100)
+    company_email: str = Field(default="", max_length=200)
+    company_website: str = Field(default="", max_length=300)
 
 
 class LetterDraftIn(OfferTermsIn):
@@ -120,11 +98,6 @@ class JoiningDraftIn(BaseModel):
 class ApprovalIn(BaseModel):
     decision: Literal["approve", "changes_requested"]
     note: str = Field(default="", max_length=1000)
-
-
-class TemplateIn(BaseModel):
-    subject_template: str = Field(min_length=1, max_length=200)
-    body_template: str = Field(min_length=1, max_length=12000)
 
 
 def _err(status: int, code: str, message: str) -> HTTPException:
@@ -302,6 +275,7 @@ def _case_payload(db: Session, case: HRCase) -> dict:
             "compensation": case.offer_compensation,
             "location": case.offer_location,
             "employment_type": case.offer_employment_type,
+            "details": (letter.details or {}) if letter else {},
             "approval_note": case.offer_approval_note,
             "sent_at": _datetime_iso(case.offer_sent_at),
             "delivery_mode": case.offer_delivery_mode if case.offer_sent_at else None,
@@ -321,28 +295,85 @@ def _case_payload(db: Session, case: HRCase) -> dict:
     }
 
 
-def _render_template(kind: str, context: dict, db: Session) -> tuple[str, str]:
-    template = db.query(HRLetterTemplate).filter(HRLetterTemplate.kind == kind).first()
-    spec = DEFAULT_TEMPLATES[kind]
-    subject_template = template.subject_template if template else spec["subject"]
-    body_template = template.body_template if template else spec["body"]
+def _render_default_letter(kind: str, context: dict) -> tuple[str, str]:
+    if kind == "offer":
+        job_title = context["job_title"]
+        company_name = context["company_name"]
+        lines = [
+            f"Dear {context['candidate_name']},",
+            "",
+            "Congratulations!",
+            "",
+            f"We are pleased to formally extend an offer of employment to you for the position of "
+            f"{job_title} at {company_name}.",
+            "",
+            "Following the successful completion of our selection process, we are delighted to "
+            "welcome you to our team. We believe your skills, qualifications, and experience will "
+            "be a valuable addition to our organization.",
+            "",
+            "Please find below the key details of your employment offer:",
+            "",
+            "POSITION DETAILS",
+            f"- Designation: {job_title}",
+            f"- Employment Type: {context['employment_type']}",
+        ]
+        if context["department"]:
+            lines.append(f"- Department: {context['department']}")
+        lines.extend([
+            f"- Work Location: {context['location']}",
+            f"- Annual Compensation: {context['compensation']}",
+            f"- Proposed Date of Joining: {context['start_date']}",
+        ])
+        if context["reporting_manager"]:
+            lines.append(f"- Reporting To: {context['reporting_manager']}")
+        deadline = (
+            f" on or before {context['acceptance_deadline']}"
+            if context["acceptance_deadline"] else ""
+        )
+        lines.extend([
+            "",
+            "OFFER ACCEPTANCE",
+            "We request you to carefully review the above details and confirm your acceptance of "
+            f"this offer by replying to this email{deadline}.",
+            "",
+            "Upon receiving your confirmation, our HR team will share the formal appointment "
+            "documentation and further onboarding instructions, including the necessary "
+            "documentation and joining formalities. Please do not send sensitive identity or "
+            "banking documents by replying to this email; HR will provide an approved secure "
+            "submission channel when needed.",
+            "",
+            "Please note that this offer is subject to the company's employment policies, "
+            "applicable verification procedures, and the terms and conditions outlined in the "
+            "formal employment agreement.",
+            "",
+            f"We look forward to having you on board and wish you a successful and rewarding "
+            f"journey with {company_name}.",
+            "",
+            "Congratulations once again!",
+            "",
+            "Warm regards,",
+            "Human Resources Department",
+            company_name,
+        ])
+        if context["company_email"]:
+            lines.append(context["company_email"])
+        if context["company_website"]:
+            lines.append(context["company_website"])
+        return f"Offer of Employment | {job_title}", "\n".join(lines)
+
+    template = DEFAULT_LETTERS[kind]
+    fields = LETTER_FIELDS[kind]
 
     def replace(match: re.Match) -> str:
         key = match.group(1)
-        if key not in TEMPLATE_FIELDS[kind]:
-            raise _err(422, "unknown_template_field", f"Template field '{key}' is not supported.")
+        if key not in fields:
+            raise _err(422, "unknown_letter_field", f"Letter field '{key}' is not supported.")
         return str(context.get(key, ""))
 
-    return _PLACEHOLDER.sub(replace, subject_template), _PLACEHOLDER.sub(replace, body_template)
-
-
-def _template_fields(kind: str, subject: str, body: str) -> set[str]:
-    fields = set(_PLACEHOLDER.findall(subject + body))
-    unsupported = fields - TEMPLATE_FIELDS[kind]
-    if unsupported:
-        raise _err(422, "unknown_template_field",
-                   f"Unsupported template field(s): {', '.join(sorted(unsupported))}.")
-    return fields
+    return (
+        _PLACEHOLDER.sub(replace, template["subject"]),
+        _PLACEHOLDER.sub(replace, template["body"]),
+    )
 
 
 def _deliver(recipient: str, subject: str, body: str) -> str:
@@ -490,65 +521,6 @@ def download_outbox_message(message_id: int,
     )
 
 
-@router.get("/templates")
-def get_templates(user: User = Depends(require_roles("hr_operations")),
-                  db: Session = Depends(get_db)):
-    rows = {row.kind: row for row in db.query(HRLetterTemplate).all()}
-    return {
-        kind: {
-            "subject_template": rows[kind].subject_template if kind in rows else spec["subject"],
-            "body_template": rows[kind].body_template if kind in rows else spec["body"],
-            "available_fields": sorted(TEMPLATE_FIELDS[kind]),
-        }
-        for kind, spec in DEFAULT_TEMPLATES.items()
-    }
-
-
-@router.put("/templates/{kind}")
-def update_template(kind: Literal["offer", "joining"], payload: TemplateIn,
-                    user: User = Depends(require_roles("hr_operations")),
-                    db: Session = Depends(get_db)):
-    if "\r" in payload.subject_template or "\n" in payload.subject_template:
-        raise _err(422, "invalid_template_subject", "Template subject must be a single line.")
-    _template_fields(kind, payload.subject_template, payload.body_template)
-    row = db.query(HRLetterTemplate).filter(HRLetterTemplate.kind == kind).first()
-    if row:
-        row.subject_template = payload.subject_template.strip()
-        row.body_template = payload.body_template.strip()
-        row.updated_by = user.id
-    else:
-        row = HRLetterTemplate(
-            kind=kind,
-            subject_template=payload.subject_template.strip(),
-            body_template=payload.body_template.strip(),
-            updated_by=user.id,
-        )
-        db.add(row)
-    audit.record(db, user=user, action="hr.template_updated", entity_type="hr_template",
-                 entity_id=kind)
-    db.commit()
-    return {"kind": kind, "updated": True}
-
-
-@router.post("/templates/{kind}/reset")
-def reset_template(kind: Literal["offer", "joining"],
-                   user: User = Depends(require_roles("hr_operations")),
-                   db: Session = Depends(get_db)):
-    row = db.query(HRLetterTemplate).filter(HRLetterTemplate.kind == kind).first()
-    if row:
-        db.delete(row)
-    audit.record(db, user=user, action="hr.template_reset", entity_type="hr_template",
-                 entity_id=kind)
-    db.commit()
-    spec = DEFAULT_TEMPLATES[kind]
-    return {
-        "kind": kind,
-        "subject_template": spec["subject"],
-        "body_template": spec["body"],
-        "available_fields": sorted(TEMPLATE_FIELDS[kind]),
-    }
-
-
 @router.put("/cases/{case_id}/interview")
 def schedule_interview(case_id: int, payload: InterviewIn,
                        user: User = Depends(require_roles("hr_operations")),
@@ -660,45 +632,54 @@ def send_interview_invitation(case_id: int, payload: InterviewMessageIn | None =
             "case": _case_payload(db, case)}
 
 
-@router.post("/cases/{case_id}/documents/{document_id}/request")
-def request_document(case_id: int, document_id: int, recipient: str | None = None,
-                     user: User = Depends(require_roles("hr_operations")),
-                     db: Session = Depends(get_db)):
+@router.post("/cases/{case_id}/documents/request")
+def request_documents(case_id: int, recipient: str | None = None,
+                      user: User = Depends(require_roles("hr_operations")),
+                      db: Session = Depends(get_db)):
     case = _case_or_404(db, case_id)
-    document = db.get(HRDocument, document_id)
-    if not document or document.hr_case_id != case.id:
-        raise _err(404, "hr_document_not_found", "Requested document was not found.")
-    if document.status == "verified":
-        raise _err(409, "document_already_verified", "This document has already been verified.")
+    if case.application_status not in ("selected", "onboarding"):
+        raise _err(409, "documents_not_pending",
+                   "Documents can only be requested for selected candidates.")
+    documents = [
+        document for document in case.documents
+        if document.status in ("pending", "rejected")
+    ]
+    if not documents:
+        raise _err(409, "no_documents_to_request",
+                   "There are no outstanding documents to request.")
     run, job, resume, candidate = _candidate_details(db, case)
     address = _candidate_email(resume, recipient)
     subject = f"Documents needed for {job.title if job else 'your application'}"
+    requested_list = "\n".join(f"- {document.label}" for document in documents)
     body = (
         f"Hello {candidate.display_name if candidate else 'Candidate'},\n\n"
         f"To continue processing your application for {job.title if job else 'the role'}, "
-        f"please provide your {document.label} using the secure document-submission channel "
-        "provided by our HR team.\n\n"
+        "please provide the following outstanding documents using the secure "
+        f"document-submission channel provided by our HR team:\n\n{requested_list}\n\n"
         "For your protection, do not send PAN, Aadhaar, bank details, or identity-document scans "
         "as ordinary email attachments. Contact HR if you need the approved secure submission link.\n\n"
         f"Regards,\n{settings.company_name} HR"
     )
     delivery = _deliver(address, subject, body)
-    document.required = True
-    document.request_sent_at = datetime.now(timezone.utc)
-    document.delivery_mode = delivery
-    document.updated_by = user.id
+    requested_at = datetime.now(timezone.utc)
+    for document in documents:
+        document.required = True
+        document.request_sent_at = requested_at
+        document.delivery_mode = delivery
+        document.updated_by = user.id
     message = _store_outbox(
         db, case=case, run=run, kind="document_request", recipient=address,
         subject=subject, body=body, delivery=delivery, user_id=user.id,
     )
-    audit.record(db, user=user, action="hr.document_request_sent", entity_type="hr_document",
-                 entity_id=document.id, correlation_id=run.correlation_id if run else "",
-                 detail={"document_type": document.document_type, "recipient": address,
-                         "delivery_mode": delivery})
+    audit.record(db, user=user, action="hr.document_request_sent", entity_type="hr_case",
+                 entity_id=case.id, correlation_id=run.correlation_id if run else "",
+                 detail={"document_types": [document.document_type for document in documents],
+                         "recipient": address, "delivery_mode": delivery})
     db.commit()
     db.refresh(message)
     return {"sent": True, "delivery_mode": delivery,
             "outbox_message": _outbox_payload(message),
+            "requested_documents": [document.document_type for document in documents],
             "case": _case_payload(db, case)}
 
 
@@ -738,7 +719,7 @@ def preview_offer(case_id: int, payload: OfferTermsIn,
     if case.application_status != "selected":
         raise _err(409, "candidate_not_selected", "An offer can only be prepared after recruiter selection.")
     run, job, resume, candidate = _candidate_details(db, case)
-    subject, body = _render_template("offer", {
+    subject, body = _render_default_letter("offer", {
         "candidate_name": candidate.display_name if candidate else "Candidate",
         "job_title": job.title if job else "Role",
         "company_name": settings.company_name,
@@ -746,7 +727,12 @@ def preview_offer(case_id: int, payload: OfferTermsIn,
         "location": payload.location.strip(),
         "compensation": payload.compensation.strip(),
         "start_date": payload.start_date.strftime("%d %B %Y"),
-    }, db)
+        "department": payload.department.strip(),
+        "reporting_manager": payload.reporting_manager.strip(),
+        "acceptance_deadline": payload.acceptance_deadline.strip(),
+        "company_email": payload.company_email.strip(),
+        "company_website": payload.company_website.strip(),
+    })
     return {"subject": subject, "body": body, "candidate_email": extract_email(resume.extracted_text) if resume else ""}
 
 
@@ -763,6 +749,13 @@ def save_offer_draft(case_id: int, payload: LetterDraftIn,
     case.offer_compensation = payload.compensation.strip()
     case.offer_location = payload.location.strip()
     case.offer_employment_type = payload.employment_type.strip()
+    details = {
+        "department": payload.department.strip(),
+        "reporting_manager": payload.reporting_manager.strip(),
+        "acceptance_deadline": payload.acceptance_deadline.strip(),
+        "company_email": payload.company_email.strip(),
+        "company_website": payload.company_website.strip(),
+    }
     case.offer_status = "pending_approval"
     case.offer_created_by = user.id
     case.offer_approved_by = None
@@ -777,6 +770,7 @@ def save_offer_draft(case_id: int, payload: LetterDraftIn,
         letter.employment_type = case.offer_employment_type
         letter.location = case.offer_location
         letter.compensation = case.offer_compensation
+        letter.details = details
         letter.status = "PENDING_MANAGER_APPROVAL"
         letter.created_by = user.id
         letter.approved_by = None
@@ -787,6 +781,7 @@ def save_offer_draft(case_id: int, payload: LetterDraftIn,
             hr_case_id=case.id, subject=case.offer_subject, body=case.offer_body,
             start_date=payload.start_date, employment_type=case.offer_employment_type,
             location=case.offer_location, compensation=case.offer_compensation,
+            details=details,
             status="PENDING_MANAGER_APPROVAL", created_by=user.id,
         )
         db.add(letter)
@@ -947,12 +942,12 @@ def preview_joining_letter(case_id: int, user: User = Depends(require_roles("hr_
         raise _err(409, "onboarding_incomplete",
                    "Record an accepted offer and joining date before preparing the joining letter.")
     _, job, _, candidate = _candidate_details(db, case)
-    subject, body = _render_template("joining", {
+    subject, body = _render_default_letter("joining", {
         "candidate_name": candidate.display_name if candidate else "Candidate",
         "job_title": job.title if job else "Role",
         "company_name": settings.company_name,
         "joining_date": case.joining_date.strftime("%d %B %Y"),
-    }, db)
+    })
     return {"subject": subject, "body": body}
 
 

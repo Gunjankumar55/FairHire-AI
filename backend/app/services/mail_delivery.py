@@ -11,8 +11,6 @@ from pathlib import Path
 
 from app.core.config import settings
 
-_LOGO_PATH = Path(__file__).resolve().parents[3] / "frontend" / "public" / "fairhire-logo.png"
-
 
 class EmailDeliveryError(RuntimeError):
     """Raised when an enabled mail transport cannot deliver a message."""
@@ -74,17 +72,16 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
     message["Subject"] = subject
     message.set_content(body)
     message.add_alternative(_html_email_body(body), subtype="html")
-    html_part = message.get_payload()[-1]
-    try:
-        logo = _LOGO_PATH.read_bytes()
-    except OSError as exc:
-        raise EmailDeliveryError("The FairHire email banner could not be loaded.") from exc
+    html_part = message.get_body(preferencelist=("html",))
+    if html_part is None:
+        raise EmailDeliveryError("The HTML e-mail body could not be prepared.")
     html_part.add_related(
-        logo,
+        _email_banner(),
         maintype="image",
         subtype="png",
         cid="<fairhire-logo>",
         disposition="inline",
+        filename="FairHire-AI-Logo.png",
     )
 
     try:
@@ -122,15 +119,29 @@ def _html_email_body(body: str) -> str:
         'style="background:#f2f4f8;padding:24px 12px"><tr><td align="center">'
         '<table role="presentation" width="640" cellspacing="0" cellpadding="0" '
         'style="width:100%;max-width:640px;background:#ffffff;border-radius:12px;'
-        'overflow:hidden"><tr><td style="background:#ffffff">'
-        '<img src="cid:fairhire-logo" alt="FairHire AI" width="640" '
-        'style="display:block;width:100%;max-width:640px;height:auto;border:0">'
-        '</td></tr><tr><td style="padding:30px 32px;font-size:15px;line-height:1.7">'
+        'overflow:hidden">'
+        '<tr><td bgcolor="#e9ecff" style="background:#e9ecff;border-bottom:4px solid #22d3ee;'
+        'padding:18px 24px">'
+        '<img src="cid:fairhire-logo" alt="FairHire AI" width="360" '
+        'style="display:block;width:100%;max-width:360px;height:auto;border:0">'
+        '<div style="margin-top:5px;font-size:10px;line-height:1.4;letter-spacing:1.4px;'
+        'text-transform:uppercase;color:#526079">Talent Acquisition &amp; Recruitment</div>'
+        '</td></tr>'
+        '<tr><td style="padding:30px 32px;font-size:15px;line-height:1.7">'
         f"{safe_body}"
         '</td></tr><tr><td style="padding:16px 32px;background:#f7f8fb;'
-        'color:#526079;font-size:12px">FairHire AI - Talent Acquisition &amp; Recruitment'
+        'color:#526079;font-size:12px;border-top:1px solid #e5e9f2">'
+        'FairHire AI - Talent Acquisition &amp; Recruitment'
         '</td></tr></table></td></tr></table></body></html>'
     )
+
+
+def _email_banner() -> bytes:
+    path = Path(__file__).resolve().parents[3] / "frontend" / "public" / "fairhire-email-logo.png"
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise EmailDeliveryError("The FairHire email logo image is unavailable.") from exc
 
 
 def _send(server, message: EmailMessage) -> None:

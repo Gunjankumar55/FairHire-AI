@@ -340,6 +340,9 @@ def human_review_node(db: Session, state: dict) -> dict:
     else:
         message = "An authorised reviewer must accept/override the recommendation or request re-analysis."
         review_type = "human_review_required"
+    recommendation = state.get("ai_recommendation")
+    if is_failed_run or not scoring.has_substantive_recommendation(recommendation):
+        recommendation = scoring.incomplete_assessment_advisory()
 
     payload = {
         "type": review_type,
@@ -347,7 +350,7 @@ def human_review_node(db: Session, state: dict) -> dict:
         "failure_errors": errors,
         "screening_run_id": state.get("screening_run_id"),
         "candidate_reference": state.get("candidate_reference"),
-        "recommendation": state.get("ai_recommendation"),
+        "recommendation": recommendation,
         "evidence_coverage": state.get("evidence_coverage"),
         "validation": state.get("validation"),
         "assessments": state.get("assessments"),
@@ -357,11 +360,13 @@ def human_review_node(db: Session, state: dict) -> dict:
     decision = interrupt(payload)
     if not decision or not decision.get("action"):
         return {"workflow_status": "awaiting_review",
+                "ai_recommendation": recommendation,
                 "timings": _timed(state, "human_review", started)}
 
     if decision["action"] == "request_reanalysis":
         if state.get("reanalysis_count", 0) >= settings.max_reanalysis:
             return {"workflow_status": "manual_review",
+                    "ai_recommendation": scoring.incomplete_assessment_advisory(),
                     "reanalysis_request": {},
                     "errors": _errors(state, "reanalysis_limit",
                                       "Maximum re-analysis attempts reached; manual review required."),
@@ -373,6 +378,7 @@ def human_review_node(db: Session, state: dict) -> dict:
             "reanalysis_count": count,
             "reanalysis_request": decision,
             "human_decision": {},
+            "ai_recommendation": {},
             # A successful re-analysis supersedes the earlier failure. If the retry fails again,
             # the new assessment node records the new error.
             "errors": [],
@@ -387,6 +393,7 @@ def human_review_node(db: Session, state: dict) -> dict:
     return {
         "human_decision": decision,
         "reanalysis_request": {},
+        "ai_recommendation": recommendation,
         "workflow_status": "completed",
         "timings": _timed(state, "human_review", started),
     }

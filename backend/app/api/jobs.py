@@ -162,10 +162,50 @@ def get_job(job_id: int, user: User = Depends(get_current_user), db: Session = D
     return job
 
 
+@router.post("/{job_id}/close", response_model=JobOut)
+def close_job(
+    job_id: int,
+    user: User = Depends(require_roles("recruiter", "hr_operations")),
+    db: Session = Depends(get_db),
+):
+    """Close a job once hiring is finished. Closed jobs cannot accept new candidates."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    if job.status == "closed":
+        raise _err(409, "job_already_closed", "This job is already closed.")
+    job.status = "closed"
+    audit.record(db, user=user, action="job.close", entity_type="job", entity_id=job.id,
+                 detail={"title": job.title, "version": job.version})
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+@router.post("/{job_id}/reopen", response_model=JobOut)
+def reopen_job(
+    job_id: int,
+    user: User = Depends(require_roles("recruiter", "hr_operations")),
+    db: Session = Depends(get_db),
+):
+    """Reopen a closed job so new candidates and screenings can be added again."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise _err(404, "job_not_found", "Job not found.")
+    if job.status != "closed":
+        raise _err(409, "job_not_closed", "This job is already open.")
+    job.status = "active"
+    audit.record(db, user=user, action="job.reopen", entity_type="job", entity_id=job.id,
+                 detail={"title": job.title, "version": job.version})
+    db.commit()
+    db.refresh(job)
+    return job
+
+
 @router.delete("/{job_id}", status_code=204)
 def delete_job(
     job_id: int,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(require_roles("recruiter", "hr_operations")),
     db: Session = Depends(get_db),
 ):
     """Delete a job and its screening history. Resumes stay in the candidate library.

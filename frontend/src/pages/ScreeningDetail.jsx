@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fetchBlob } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
 import { highlightSegments } from "../utils/highlight.js";
-import { canCommunicateCandidates, canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
+import { canCommunicateCandidates, canDeleteCandidates, canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference, formatIST } from "../utils/formatDate.js";
 
@@ -49,6 +49,7 @@ function Confidence({ value }) {
 
 export default function ScreeningDetail({ user }) {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [run, setRun] = useState(null);
   const [tab, setTab] = useState("assessment");
   const [error, setError] = useState("");
@@ -119,12 +120,55 @@ export default function ScreeningDetail({ user }) {
 
   const reviewRationale = decisionRationale(review.reason, review.notes);
 
+  const removeCandidate = async () => {
+    if (!run) return;
+    const name = run.candidate_label || run.candidate_reference;
+    if (!window.confirm(`Delete ${name} from this job?\n\nThis removes the screening run, decision and HR records for this application. The resume stays in the candidate library.`)) return;
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      await api(`/screenings/${id}`, { method: "DELETE" });
+      navigate(run.job?.id ? `/jobs/${run.job.id}` : "/screening");
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+
+  const markSelected = async () => {
+    if (!run) return;
+    const name = run.candidate_label || run.candidate_reference;
+    if (!window.confirm(`Mark ${name} as selected?\n\nThis records the final "selected" decision and prepares the offer hand-off. The original AI advisory stays unchanged.`)) return;
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const result = await api(`/screenings/${id}/board-move`, {
+        method: "POST",
+        body: {
+          column: "offer",
+          rationale: `Recruiter marked ${name} as selected after the interview stage.`,
+        },
+      });
+      setRun(result.screening);
+      setNotice("Candidate marked as selected. The offer hand-off is ready.");
+      setPostDecisionPrompt({
+        screeningId: id,
+        candidate: name,
+        recipient: result.screening?.candidate_email || run.candidate_email || "",
+        decision: "selected",
+      });
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
   const submitReview = async (action) => {
     setError(""); setNotice(""); setBusy(true);
     try {
-      const body = { action, rationale: reviewRationale };
-      if (action === "request_reanalysis") body.rationale = reviewRationale || "Re-analysis requested by the reviewer.";
-      if (action !== "request_reanalysis") body.final_decision = review.final_decision;
+      const body = { rationale: reviewRationale };
+      if (action === "request_reanalysis") {
+        body.action = "request_reanalysis";
+        body.rationale = reviewRationale || "Re-analysis requested by the reviewer.";
+      } else {
+        body.final_decision = review.final_decision;
+      }
       const updated = await api(`/screenings/${id}/review`, { method: "POST", body });
       setRun(updated);
       setNotice(action === "request_reanalysis" ? "Re-analysis requested. The workflow is paused again for review." : "");
@@ -276,7 +320,21 @@ export default function ScreeningDetail({ user }) {
   if (!run) return <div className="panel empty">{error || "Loading screening run…"}</div>;
 
   const coverage = run.evidence_coverage || {};
-  const rec = run.ai_recommendation || {};
+  const storedRecommendation = run.ai_recommendation;
+  const hasRecommendation = Boolean(
+    typeof storedRecommendation?.label === "string" &&
+    storedRecommendation.label.trim() &&
+    typeof storedRecommendation?.text === "string" &&
+    storedRecommendation.text.trim() &&
+    !["manual_review_required", "no_recommendation"].includes(storedRecommendation.code) &&
+    !storedRecommendation.text.toLowerCase().includes("no recommendation")
+  );
+  const rec = hasRecommendation ? storedRecommendation : {
+    label: "Cautious AI take - assessment incomplete",
+    stance: "caution",
+    text: "This assessment could not be completed, so there is no reliable positive or negative signal. Review the source resume before deciding.",
+    model_conclusion: "",
+  };
   const finalDecision = run.human_decision?.final_decision || null;
   const llmMetadata = run.llm_metadata || {};
   const isAdmin = hasRole(user, "system_admin");
@@ -284,6 +342,10 @@ export default function ScreeningDetail({ user }) {
   const fallbackUsed = Boolean(llmMetadata.fallback_used);
   const fallbackFailed = !fallbackUsed && Boolean(llmMetadata.fallback_reason);
   const reviewable = ["awaiting_review", "manual_review"].includes(run.status);
+  const missingMandatory = coverage.mandatory_not_evidenced || [];
+  const missingMandatoryText = missingMandatory.length
+    ? `Missing mandatory evidence: ${missingMandatory.join(", ")}.`
+    : "One step did not complete. Inspect the source resume before deciding.";
 
   const download = () => {
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
@@ -348,6 +410,16 @@ export default function ScreeningDetail({ user }) {
           <div className="muted small">Review status</div>
           <StatusBadge value={run.status === "completed" ? (finalDecision || "completed") : run.status} />
           {finalDecision && <div className="muted small">Recorded by recruiter</div>}
+          {canRecordDecision(user) && finalDecision === "interview" && (
+            <button className="btn small" style={{ marginTop: 10 }} disabled={busy} onClick={markSelected}>
+              {busy ? "Updating…" : "Mark selected"}
+            </button>
+          )}
+          {canDeleteCandidates(user) && !["created", "processing"].includes(run.status) && (
+            <button className="btn ghost small" style={{ marginTop: 10 }} disabled={busy} onClick={removeCandidate}>
+              {busy ? "Deleting…" : "Delete candidate"}
+            </button>
+          )}
         </div>
       </header>
 
@@ -403,9 +475,11 @@ export default function ScreeningDetail({ user }) {
               setActionCard(postDecisionPrompt);
               setPostDecisionPrompt(null);
             }}>Prepare candidate email</button>
-            <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
-              {busy ? "Handing to HR…" : "Hand to HR"}
-            </button>
+            {canRecordDecision(user) && (
+              <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
+                {busy ? "Handing to HR…" : "Hand to HR"}
+              </button>
+            )}
             <button className="btn ghost small" disabled={busy} onClick={() => setPostDecisionPrompt(null)}>
               Not now
             </button>
@@ -429,7 +503,7 @@ export default function ScreeningDetail({ user }) {
         </div>
         <div className="panel tight">
           <div className="stat-label">AI recommendation</div>
-          <div className="rec-code">{rec.code ? rec.code.replaceAll("_", " ") : "—"}</div>
+          <div className={`rec-code ${rec.stance || ""}`}>{rec.label || (rec.code ? rec.code.replaceAll("_", " ") : "-")}</div>
           <div className="muted small">{rec.text || "No advisory text available."}</div>
         </div>
         <div className="panel tight">
@@ -439,14 +513,14 @@ export default function ScreeningDetail({ user }) {
           </div>
           <div className="muted small">
             {run.validation?.fatal
-              ? "One step did not complete. Inspect the source resume before deciding."
+              ? missingMandatoryText
               : "All checks completed; the decision is still yours."}
           </div>
         </div>
       </div>
 
       <div className="ai-summary-panel" style={{ marginTop: 14 }}>
-        <h3>AI candidate summary · evidence-based, unweighted</h3>
+        <h3>Key candidate evidence</h3>
         {candidateSummary ? (
           <p className="ai-summary-text large">{candidateSummary}</p>
         ) : (
@@ -454,12 +528,6 @@ export default function ScreeningDetail({ user }) {
             No qualitative summary was returned for this run. The criterion assessments below still show
             exactly what was found and where.
           </p>
-        )}
-        {rec.text && (
-          <>
-            <div className="stat-label" style={{ marginTop: 16 }}>Overall conclusion</div>
-            <p className="final-conclusion">{rec.text}</p>
-          </>
         )}
       </div>
 
@@ -895,7 +963,7 @@ export default function ScreeningDetail({ user }) {
               </div>
 
               <div className="ai-summary-panel" style={{ marginBottom: 16 }}>
-                <h3>AI candidate summary · evidence-based, unweighted</h3>
+                <h3>Key candidate evidence</h3>
                 <p className="ai-summary-text">
                   {report.candidate_summary || candidateSummary || "No qualitative summary was recorded for this run."}
                 </p>
@@ -1102,6 +1170,7 @@ export default function ScreeningDetail({ user }) {
           candidate={actionCard.candidate}
           recipient={actionCard.recipient}
           decision={actionCard.decision}
+          canAssignToHr={canRecordDecision(user)}
           onClose={() => { setActionCard(null); load(); }}
           onDone={() => { setActionCard(null); load(); }}
         />

@@ -25,7 +25,15 @@ export function canCommunicateCandidates(user) {
 }
 
 export function canDeleteJobs(user) {
-  return hasAnyRole(user, ["recruiter", "system_admin"]);
+  return hasAnyRole(user, ["recruiter", "hr_operations", "system_admin"]);
+}
+
+export function canCloseJobs(user) {
+  return hasAnyRole(user, ["recruiter", "hr_operations", "system_admin"]);
+}
+
+export function canDeleteCandidates(user) {
+  return hasAnyRole(user, ["recruiter", "hr_operations", "system_admin"]);
 }
 
 export function canApproveCriteria(user) {

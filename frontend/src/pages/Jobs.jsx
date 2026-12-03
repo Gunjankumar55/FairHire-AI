@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canApproveCriteria, canDeleteJobs, canRecruit } from "../utils/access.js";
+import { canApproveCriteria, canCloseJobs, canDeleteJobs, canRecruit } from "../utils/access.js";
 import { formatIST } from "../utils/formatDate.js";
 
 const blankCriterion = () => ({ name: "", type: "mandatory", description: "", weight: 1 });
@@ -222,6 +222,20 @@ export default function Jobs({ user }) {
     } catch (e) { setError(e.message); }
   };
 
+  const toggleStatus = async (job) => {
+    const closing = job.status !== "closed";
+    const message = closing
+      ? `Close "${job.title}"?\n\nNo new candidates or screenings can be added until it is reopened. Existing candidates and decisions stay available.`
+      : `Reopen "${job.title}"? New candidates and screenings can be added again.`;
+    if (!window.confirm(message)) return;
+    setError(""); setNotice("");
+    try {
+      const updated = await api(`/jobs/${job.id}/${closing ? "close" : "reopen"}`, { method: "POST" });
+      setNotice(`Job "${updated.title}" ${updated.status === "closed" ? "closed" : "reopened"}.`);
+      load();
+    } catch (e) { setError(e.message); }
+  };
+
   const remove = async (job) => {
     const count = screenings.filter((s) => s.job_id === job.id).length;
     const warning = count
@@ -436,7 +450,10 @@ export default function Jobs({ user }) {
               <article className={`job-card ${editingId === job.id ? "editing" : ""}`} key={job.id}>
                 <div className="row space-between">
                   <h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3>
-                  <StatusBadge value={job.approval_status} />
+                  <div className="row" style={{ gap: 6 }}>
+                    {job.status === "closed" && <StatusBadge value="closed" />}
+                    <StatusBadge value={job.approval_status} />
+                  </div>
                 </div>
                 <div className="job-meta">
                   Job #{job.id} · criteria v{job.version} · {runs.length} candidate{runs.length === 1 ? "" : "s"}
@@ -509,6 +526,11 @@ export default function Jobs({ user }) {
                   )}
                   {canRecruit(user) && (
                     <button className="btn ghost small" onClick={() => startEdit(job)}>Edit</button>
+                  )}
+                  {canCloseJobs(user) && (
+                    <button className="btn ghost small" onClick={() => toggleStatus(job)}>
+                      {job.status === "closed" ? "Reopen job" : "Close job"}
+                    </button>
                   )}
                   {canDeleteJobs(user) && (
                     <button className="btn danger small" onClick={() => remove(job)}>Delete</button>

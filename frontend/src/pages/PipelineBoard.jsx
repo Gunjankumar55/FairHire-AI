@@ -3,13 +3,13 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { hasAnyRole } from "../utils/access.js";
+import { canRecordDecision, hasAnyRole } from "../utils/access.js";
 
 const COLUMNS = [
-  { key: "screened", label: "Screened", hint: "AI evidence ready · human review pending" },
-  { key: "human_approved", label: "Human approved", hint: "Recruiter shortlisted the candidate" },
+  { key: "screened", label: "Screened", hint: "Screening in progress or awaiting review" },
+  { key: "human_approved", label: "Shortlisted", hint: "Recruiter shortlisted the candidate" },
   { key: "interview_scheduled", label: "Interview scheduled", hint: "HR receives a scheduling task" },
-  { key: "offer", label: "Offer", hint: "Selected · HR prepares the offer" },
+  { key: "offer", label: "Selected", hint: "Recruiter selection · HR prepares the offer" },
   { key: "rejected", label: "Rejected", hint: "Respectful close-out" },
   { key: "on_hold", label: "On hold", hint: "Waiting for a decision" },
 ];
@@ -34,7 +34,7 @@ export default function PipelineBoard({ user }) {
   const [rationale, setRationale] = useState("");
   const [busy, setBusy] = useState("");
   const [actionCard, setActionCard] = useState(null);
-  const canMove = hasAnyRole(user, ["recruiter", "system_admin"]);
+  const canMove = hasAnyRole(user, ["recruiter"]);
 
   const load = () =>
     api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
@@ -65,15 +65,15 @@ export default function PipelineBoard({ user }) {
       });
       setNotice(
         `Moved to ${COLUMNS.find((c) => c.key === pending.column)?.label}. ` +
-        "The LangGraph thread state was updated and a candidate draft is ready."
+        "Workflow state and HR status updated."
       );
       setPending(null);
       await load();
-      if (result.draft && pending.column !== "screened") {
+      if (pending.column !== "screened") {
         setActionCard({
           screeningId: pending.candidate.screening_id,
           candidate: pending.candidate.candidate_label || pending.candidate.candidate_reference,
-          recipient: result.draft.recipient,
+          recipient: result.screening?.candidate_email || pending.candidate.candidate_email || "",
           decision: result.screening?.human_decision?.final_decision || pending.candidate.decision,
         });
       }
@@ -98,9 +98,6 @@ export default function PipelineBoard({ user }) {
           </p>
         </div>
         <div className="row">
-          {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
-            <Link className="btn ghost" to={`/manager-digest/${id}`}>Shortlist overview</Link>
-          )}
           <button className="btn ghost" onClick={load}>Refresh</button>
         </div>
       </header>
@@ -109,8 +106,7 @@ export default function PipelineBoard({ user }) {
       {notice && <div className="alert success">{notice}</div>}
       {!canMove && (
         <div className="alert info">
-          This board is read-only for your role. The recruiter records stage changes; the hiring
-          manager signs off from the digest.
+          This board is read-only for your role. Recruiters record stage changes and decisions.
         </div>
       )}
 
@@ -157,7 +153,12 @@ export default function PipelineBoard({ user }) {
                 </div>
                 <div className="row">
                   <Link className="btn ghost small" to={`/screening/${candidate.screening_id}`}>Open</Link>
-                  {candidate.candidate_email && candidate.decision && (
+                  {canMove && columnFor(candidate) === "interview_scheduled" && (
+                    <button className="btn small" onClick={() => beginMove(candidate, "offer")}>
+                      Mark selected
+                    </button>
+                  )}
+                  {candidate.decision && (
                     <button
                       className="btn ghost small"
                       onClick={() => setActionCard({
@@ -186,7 +187,7 @@ export default function PipelineBoard({ user }) {
                 <h2>{pending.candidate.candidate_label || pending.candidate.candidate_reference}</h2>
                 <p className="muted small mb-0">
                   Move to <strong>{COLUMNS.find((c) => c.key === pending.column)?.label}</strong>.
-                  This is an audited action and triggers a draft e-mail.
+                  This is an audited action and opens an editable e-mail draft.
                 </p>
               </div>
               <button className="btn ghost small" onClick={() => setPending(null)}>✕</button>
@@ -211,6 +212,7 @@ export default function PipelineBoard({ user }) {
           candidate={actionCard.candidate}
           recipient={actionCard.recipient}
           decision={actionCard.decision}
+          canAssignToHr={canRecordDecision(user)}
           onClose={() => setActionCard(null)}
           onDone={() => { setActionCard(null); load(); }}
         />

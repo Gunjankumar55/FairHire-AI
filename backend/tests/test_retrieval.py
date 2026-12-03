@@ -1,5 +1,50 @@
+import pytest
+from chromadb.errors import NotFoundError
+
 from app.core.config import settings
 from app.services import embeddings, retrieval, vector_store
+
+
+def test_vector_store_only_handles_missing_collection_errors(monkeypatch):
+    class MissingCollectionClient:
+        def get_collection(self, name):
+            raise NotFoundError("missing")
+
+    monkeypatch.setattr(vector_store, "_client", lambda: MissingCollectionClient())
+    with pytest.raises(vector_store.IndexNotFound):
+        vector_store.query(1, [0.0], 1)
+
+    class BrokenClient:
+        def get_collection(self, name):
+            raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(vector_store, "_client", lambda: BrokenClient())
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        vector_store.query(1, [0.0], 1)
+
+
+def test_vector_store_reindex_ignores_only_missing_collection(monkeypatch):
+    class Collection:
+        def add(self, **kwargs):
+            pass
+
+    class MissingCollectionClient:
+        def delete_collection(self, name):
+            raise NotFoundError("missing")
+
+        def create_collection(self, name):
+            return Collection()
+
+    monkeypatch.setattr(vector_store, "_client", lambda: MissingCollectionClient())
+    vector_store.index_chunks(1, [], [], [], [])
+
+    class BrokenClient:
+        def delete_collection(self, name):
+            raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(vector_store, "_client", lambda: BrokenClient())
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        vector_store.index_chunks(1, [], [], [], [])
 
 
 def test_wide_retrieval_deduplicates_and_selects_diverse_top_three(monkeypatch):

@@ -23,10 +23,12 @@ from app.core.security import get_current_user, has_role, require_roles, user_ro
 from app.database.connection import get_db
 from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HRActionRequest,
                                  HRCase, HRDocument, HRInterview, HumanDecision, Job,
-                                 OutboxMessage, Resume, ScreeningRun, User)
+                                 ManagerReview, OfferLetter, OutboxMessage, Resume, ScreeningRun,
+                                 User)
 from app.graph.workflow import build_workflow
 from app.responsible_ai.pii import mask_pii
 from app.services import audit, mail_delivery
+from app.services import scoring
 from app.services.assessment import LLMError, get_llm_client, pairwise_evidence_pick
 from app.services.communication import (build_calendar_invite, draft_candidate_email,
                                         extract_email)
@@ -105,12 +107,44 @@ def _decision_action(recommendation: str | None, final_decision: str) -> str:
     return "override"
 
 
+def _advisory_code(recommendation: dict | None) -> str:
+    if scoring.has_substantive_recommendation(recommendation):
+        return str(recommendation["code"])
+    return scoring.incomplete_assessment_advisory()["code"]
+
+
 def _err(status: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message})
 
 
 def _config(run: ScreeningRun) -> dict:
     return {"configurable": {"thread_id": run.graph_thread_id}}
+
+
+def _update_pipeline_checkpoint(
+    db: Session,
+    user: User,
+    run: ScreeningRun,
+    stage: str,
+    action: str,
+    detail: dict | None = None,
+) -> None:
+    try:
+        build_workflow(db).update_state(_config(run), {"pipeline_stage": stage})
+    except Exception as exc:
+        logger.exception("Could not update workflow state for %s on run %s", action, run.id)
+        db.rollback()
+        audit.record(
+            db, user=user, action=f"{action}_failed", outcome="error",
+            entity_type="screening_run", entity_id=run.id,
+            correlation_id=run.correlation_id,
+            detail={**(detail or {}), "error": type(exc).__name__},
+        )
+        db.commit()
+        raise _err(
+            503, "workflow_state_update_failed",
+            "The change was not saved because the workflow state could not be updated.",
+        ) from exc
 
 
 def _evidence_index(run: ScreeningRun) -> dict:
@@ -136,7 +170,8 @@ def _resume_links(resume: Resume | None) -> list[dict]:
 def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> None:
     run.retrieved_evidence = state.get("retrieved_evidence") or run.retrieved_evidence
     run.validation = state.get("validation") or run.validation
-    run.ai_recommendation = state.get("ai_recommendation") or run.ai_recommendation
+    if "ai_recommendation" in state:
+        run.ai_recommendation = state.get("ai_recommendation") or None
     run.evidence_coverage = (state.get("evidence_coverage") or {}).get("percentage", run.evidence_coverage)
     if state.get("evidence_coverage"):
         run.evidence_coverage_detail = state["evidence_coverage"]
@@ -165,6 +200,12 @@ def _sync(db: Session, run: ScreeningRun, state: dict, interrupted: bool) -> Non
         run.status = workflow_status if workflow_status in ("manual_review", "failed") else "awaiting_review"
     else:
         run.status = workflow_status
+    if (
+        state.get("errors")
+        or run.status in ("manual_review", "failed")
+        or not scoring.has_substantive_recommendation(run.ai_recommendation)
+    ):
+        run.ai_recommendation = scoring.incomplete_assessment_advisory()
 
     assessments = state.get("assessments") or []
     if assessments:
@@ -237,6 +278,13 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
     decision = run.decision
     criteria = _run_criteria(run, job)
     llm_metadata = _run_llm_metadata(run)
+    recommendation = run.ai_recommendation
+    failed_assessment = (
+        run.status in ("manual_review", "failed")
+        or (run.report or {}).get("run_type") == "manual_review_of_failed_run"
+    )
+    if failed_assessment or not scoring.has_substantive_recommendation(recommendation):
+        recommendation = scoring.incomplete_assessment_advisory()
     evidence = _evidence_index(run)
     assessments = []
     for a in run.assessments:
@@ -291,9 +339,9 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
             "percentage": run.evidence_coverage,
             **(run.evidence_coverage_detail or {}),
         },
-        "ai_recommendation": run.ai_recommendation,
+        "ai_recommendation": recommendation,
         "candidate_summary": (run.report or {}).get("candidate_summary")
-        or (run.ai_recommendation or {}).get("model_conclusion", ""),
+        or (recommendation or {}).get("model_conclusion", ""),
         "privacy": run.privacy,
         "timings": run.timings,
         "errors": run.errors,
@@ -312,7 +360,11 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
             "final_decision": decision.final_decision,
             "rationale": decision.rationale,
             "reviewer_id": decision.reviewer_id,
-            "original_recommendation": decision.original_recommendation,
+            "original_recommendation": (
+                _advisory_code(recommendation)
+                if decision.original_recommendation in ("no_recommendation", "manual_review_required")
+                else decision.original_recommendation
+            ),
             "created_at": decision.created_at.isoformat() if decision.created_at else None,
             "is_override": decision.action == "override",
         } if decision else None,
@@ -330,6 +382,8 @@ def start_screening(
     job = db.get(Job, payload.job_id)
     if not job:
         raise _err(404, "job_not_found", "Job not found.")
+    if job.status == "closed":
+        raise _err(409, "job_closed", "This job is closed. Reopen it before starting new screenings.")
     if job.approval_status != "approved":
         raise _err(409, "criteria_not_approved",
                    "Screening cannot start until a hiring manager approves the criteria.")
@@ -525,6 +579,89 @@ def screening_progress(screening_id: int, user: User = Depends(get_current_user)
     }
 
 
+@router.delete("/screenings/{screening_id}", status_code=204)
+def delete_candidate(
+    screening_id: int,
+    user: User = Depends(require_roles("recruiter", "hr_operations")),
+    db: Session = Depends(get_db),
+):
+    """Remove one candidate application from a job.
+
+    The screening run, its decision, evidence assessments and HR coordination records are
+    deleted. The source resume stays in the candidate library so it can be used for another job.
+    """
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+    if run.status in ("created", "processing"):
+        raise _err(409, "screening_in_progress",
+                   "This screening is still running. Wait for it to finish before deleting the candidate.")
+    resume = db.get(Resume, run.resume_id)
+    candidate = db.get(Candidate, resume.candidate_id) if resume else None
+    case = run.hr_case
+
+    if case:
+        offer_ids = [
+            row[0] for row in db.query(OfferLetter.id)
+            .filter(OfferLetter.hr_case_id == case.id).all()
+        ]
+        if offer_ids:
+            db.query(OutboxMessage).filter(
+                OutboxMessage.offer_letter_id.in_(offer_ids)
+            ).delete(synchronize_session=False)
+            db.query(OfferLetter).filter(OfferLetter.id.in_(offer_ids)).delete(
+                synchronize_session=False
+            )
+        db.query(OutboxMessage).filter(OutboxMessage.hr_case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(HRActionRequest).filter(HRActionRequest.hr_case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(HRDocument).filter(HRDocument.hr_case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(HRInterview).filter(HRInterview.hr_case_id == case.id).delete(
+            synchronize_session=False
+        )
+        db.query(HRCase).filter(HRCase.id == case.id).delete(synchronize_session=False)
+
+    db.query(OutboxMessage).filter(OutboxMessage.screening_run_id == run.id).delete(
+        synchronize_session=False
+    )
+    db.query(HRActionRequest).filter(
+        HRActionRequest.screening_run_id == run.id
+    ).delete(synchronize_session=False)
+    db.query(ManagerReview).filter(ManagerReview.screening_run_id == run.id).delete(
+        synchronize_session=False
+    )
+    db.query(Assessment).filter(Assessment.screening_run_id == run.id).delete(
+        synchronize_session=False
+    )
+    db.query(HumanDecision).filter(HumanDecision.screening_run_id == run.id).delete(
+        synchronize_session=False
+    )
+    job_id, criteria_version = run.job_id, run.criteria_version
+    had_decision = run.decision is not None
+    db.query(ScreeningRun).filter(ScreeningRun.id == run.id).delete(
+        synchronize_session=False
+    )
+    audit.record(
+        db, user=user, action="screening.candidate_deleted",
+        entity_type="screening_run", entity_id=screening_id,
+        detail={
+            "job_id": job_id,
+            "resume_id": resume.id if resume else None,
+            "candidate": (candidate.display_name if candidate else
+                          (resume.original_filename if resume else None)),
+            "criteria_version": criteria_version,
+            "had_decision": had_decision,
+        },
+    )
+    db.commit()
+    return None
+
+
 @router.post("/screenings/{screening_id}/review")
 def review_screening(
     screening_id: int,
@@ -546,8 +683,7 @@ def review_screening(
         if payload.final_decision not in DECISIONS:
             raise _err(422, "invalid_decision",
                        "final_decision must be shortlist, interview, selected, hold or reject.")
-        recommendation = (run.ai_recommendation or {}).get("code")
-        action = _decision_action(recommendation, payload.final_decision)
+        action = _decision_action(_advisory_code(run.ai_recommendation), payload.final_decision)
     if action is None:
         raise _err(422, "review_action_required",
                    "An action is required when no final decision is provided.")
@@ -579,7 +715,7 @@ def review_screening(
         raise _err(500, "workflow_resume_failed", "The workflow could not resume.")
 
     if action in ("accept", "override"):
-        recommendation = (run.ai_recommendation or {}).get("code", "no_recommendation")
+        recommendation = _advisory_code(run.ai_recommendation)
         db.add(HumanDecision(
             screening_run_id=run.id, reviewer_id=user.id, action=action,
             final_decision=payload.final_decision,
@@ -644,8 +780,8 @@ def update_human_decision(
     decision.rationale = rationale
     decision.reviewer_id = user.id
     decision.created_at = datetime.now(timezone.utc)
-    decision.action = (
-        "accept" if payload.final_decision == decision.original_recommendation else "override"
+    decision.action = _decision_action(
+        decision.original_recommendation, payload.final_decision
     )
     run.pipeline_stage = payload.final_decision
 
@@ -671,6 +807,12 @@ def update_human_decision(
                         document_type=document_type, label=label, status="pending"
                     ))
 
+    db.flush()
+    _update_pipeline_checkpoint(
+        db, user, run, payload.final_decision,
+        "screening.human_decision_edit",
+        {"final_decision": payload.final_decision},
+    )
     audit.record(
         db,
         user=user,
@@ -909,18 +1051,35 @@ class BoardMoveIn(BaseModel):
 
 @router.post("/screenings/{screening_id}/board-move")
 def board_move(screening_id: int, payload: BoardMoveIn,
-               user: User = Depends(require_roles("recruiter")),
+               user: User = Depends(require_roles("recruiter", allow_admin=False)),
                db: Session = Depends(get_db)):
     """Move a candidate between pipeline stages from the Kanban board.
 
     The move updates the LangGraph thread state (pipeline_stage), the HR application status and
-    returns a ready-to-edit candidate draft. Final decision history is never overwritten: a new
-    decision is only created when the run does not have one yet.
+    records any decision change in the audit trail. The candidate email draft is prepared by the
+    action card so it is generated only once.
     """
     run = db.get(ScreeningRun, screening_id)
     if not run:
         raise _err(404, "screening_not_found", "Screening run not found.")
     application_status, decision_value = BOARD_COLUMNS[payload.column]
+
+    if payload.column == "screened":
+        if run.decision:
+            raise _err(
+                409, "decision_already_recorded",
+                "Edit the recorded decision from the candidate review page.",
+            )
+        if run.status not in ("created", "processing", "awaiting_review", "manual_review"):
+            raise _err(409, "candidate_not_ready", "This candidate cannot return to screening.")
+    elif not run.decision and run.status not in ("awaiting_review", "manual_review"):
+        raise _err(
+            409, "human_review_required",
+            "A candidate must be ready for recruiter review before a decision is recorded.",
+        )
+    elif run.decision and run.decision.final_decision == decision_value:
+        raise _err(409, "candidate_already_in_stage", "The candidate is already at this stage.")
+
     if not run.hr_case:
         run.hr_case = HRCase(
             screening_run_id=run.id, job_id=run.job_id, resume_id=run.resume_id,
@@ -928,17 +1087,30 @@ def board_move(screening_id: int, payload: BoardMoveIn,
         )
         db.add(run.hr_case)
         db.flush()
-    if payload.column != "screened" and not run.decision:
+
+    previous_decision = run.decision.final_decision if run.decision else None
+    if decision_value is not None:
         rationale = payload.rationale.strip() or (
             f"Recruiter moved the candidate to {payload.column.replace('_', ' ')} on the "
             "pipeline board."
         )
-        db.add(HumanDecision(
-            screening_run_id=run.id, reviewer_id=user.id, action="accept",
-            final_decision=decision_value,
-            original_recommendation=(run.ai_recommendation or {}).get("code", "no_recommendation"),
-            rationale=rationale,
-        ))
+        if run.decision:
+            run.decision.final_decision = decision_value
+            run.decision.action = _decision_action(
+                run.decision.original_recommendation, decision_value
+            )
+            run.decision.rationale = rationale
+            run.decision.reviewer_id = user.id
+            run.decision.created_at = datetime.now(timezone.utc)
+        else:
+            recommendation = _advisory_code(run.ai_recommendation)
+            db.add(HumanDecision(
+                screening_run_id=run.id, reviewer_id=user.id,
+                action=_decision_action(recommendation, decision_value),
+                final_decision=decision_value,
+                original_recommendation=recommendation,
+                rationale=rationale,
+            ))
         run.pipeline_stage = decision_value
         if decision_value == "selected":
             existing = {doc.document_type for doc in run.hr_case.documents}
@@ -950,84 +1122,61 @@ def board_move(screening_id: int, payload: BoardMoveIn,
                     run.hr_case.documents.append(HRDocument(
                         document_type=document_type, label=label, status="pending"
                     ))
+    else:
+        run.pipeline_stage = "screening"
+
     run.hr_case.application_status = application_status
     run.pipeline_stage = application_status
-    try:
-        # Real LangGraph state update for the persisted thread, not just a UI label.
-        build_workflow(db).update_state(_config(run), {"pipeline_stage": application_status})
-    except Exception:
-        pass
     task = None
     if payload.column == "interview_scheduled":
-        task = HRActionRequest(
-            hr_case_id=run.hr_case.id, screening_run_id=run.id, kind="schedule_interview",
-            message="Recruiter moved this candidate to Interview scheduled. Please agree a slot "
-                    "and send the invitation.",
-            priority="high", requested_by=user.id,
+        task = (
+            db.query(HRActionRequest)
+            .filter(
+                HRActionRequest.screening_run_id == run.id,
+                HRActionRequest.kind == "schedule_interview",
+                HRActionRequest.status == "pending",
+            )
+            .first()
         )
-        db.add(task)
+        if not task:
+            task = HRActionRequest(
+                hr_case_id=run.hr_case.id, screening_run_id=run.id,
+                kind="schedule_interview",
+                message="Recruiter moved this candidate to Interview scheduled. Please agree a slot "
+                        "and send the invitation.",
+                priority="high", requested_by=user.id,
+            )
+            db.add(task)
+
+    db.flush()
+    _update_pipeline_checkpoint(
+        db, user, run, application_status, "screening.board_move",
+        {"column": payload.column},
+    )
+
+    if previous_decision and previous_decision != decision_value:
+        audit.record(
+            db, user=user, action="screening.human_decision_edited",
+            entity_type="screening_run", entity_id=run.id,
+            correlation_id=run.correlation_id,
+            detail={
+                "previous_decision": previous_decision,
+                "final_decision": decision_value,
+                "source": "pipeline_board",
+            },
+        )
     audit.record(db, user=user, action="screening.board_move", entity_type="screening_run",
                  entity_id=run.id, correlation_id=run.correlation_id,
-                 detail={"column": payload.column, "application_status": application_status})
+                 detail={
+                     "column": payload.column,
+                     "application_status": application_status,
+                     "previous_decision": previous_decision,
+                     "final_decision": decision_value,
+                 })
     db.commit()
     db.refresh(run)
-    resume = db.get(Resume, run.resume_id)
-    draft = None
-    address = extract_email(resume.extracted_text) if resume else ""
-    if address and run.decision:
-        try:
-            draft = _draft_email(db, run, user, address, payload.rationale)
-        except Exception:
-            draft = None
-    return {"screening": _run_detail(run, db), "draft": draft,
-            "column": payload.column,
+    return {"screening": _run_detail(run, db), "column": payload.column,
             "hr_task": {"id": task.id, "kind": task.kind} if task else None}
-
-
-@router.get("/jobs/{job_id}/manager-digest")
-def manager_digest(job_id: int, user: User = Depends(require_roles("hiring_manager")),
-                   db: Session = Depends(get_db)):
-    """Compact shortlist digest: small, decision-ready cards, not the full evidence workspace."""
-    job = db.get(Job, job_id)
-    if not job:
-        raise _err(404, "job_not_found", "Job not found.")
-    runs = (db.query(ScreeningRun).filter(ScreeningRun.job_id == job.id).all())
-    shortlisted = [
-        run for run in runs
-        if run.decision and run.decision.final_decision in ("shortlist", "interview", "selected")
-    ]
-    shortlisted.sort(key=lambda run: run.evidence_coverage or 0, reverse=True)
-    candidates = []
-    for run in shortlisted[:5]:
-        resume = db.get(Resume, run.resume_id)
-        candidate = db.get(Candidate, resume.candidate_id) if resume else None
-        strengths = [
-            {
-                "criterion": assessment.criterion_name,
-                "status": assessment.status,
-                "evidence": (assessment.supporting_text or "").strip()[:220],
-            }
-            for assessment in run.assessments
-            if assessment.status in ("matched", "partial") and assessment.supporting_text
-        ][:2]
-        missing = sum(1 for a in run.assessments if a.missing_or_uncertain)
-        candidates.append({
-            "screening_id": run.id,
-            "candidate_label": candidate.display_name if candidate else None,
-            "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
-            "decision": run.decision.final_decision,
-            "decision_rationale": run.decision.rationale,
-            "evidence_coverage": run.evidence_coverage,
-            "strengths": strengths,
-            "missing_evidence": missing,
-            "validation_flags": len((run.validation or {}).get("flags", [])),
-        })
-    return {
-        "job": {"id": job.id, "title": job.title, "version": job.version},
-        "criteria": [{"name": c.name, "type": c.type} for c in job.criteria],
-        "candidates": candidates,
-        "total_shortlisted": len(shortlisted),
-    }
 
 
 @router.get("/screenings/{screening_id}/report")
@@ -1042,6 +1191,13 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
     if not run.report:
         raise _err(409, "report_not_ready", "The workflow has not generated the report yet.")
     report = dict(run.report)
+    recommendation = run.ai_recommendation
+    if (
+        report.get("run_type") == "manual_review_of_failed_run"
+        or not scoring.has_substantive_recommendation(recommendation)
+    ):
+        recommendation = scoring.incomplete_assessment_advisory()
+    report["ai_recommendation"] = recommendation
     decision = run.decision
     reviewer = db.get(User, decision.reviewer_id) if decision else None
     report["human_decision"] = {
@@ -1050,7 +1206,11 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
         "final_decision": decision.final_decision,
         "rationale": decision.rationale,
         "reviewer_id": decision.reviewer_id,
-        "original_recommendation": decision.original_recommendation,
+        "original_recommendation": (
+            _advisory_code(recommendation)
+            if decision.original_recommendation in ("no_recommendation", "manual_review_required")
+            else decision.original_recommendation
+        ),
         "recorded_at": decision.created_at.isoformat() if decision.created_at else None,
     }
     report["reviewer"] = {
@@ -1111,6 +1271,7 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "id": job.id,
             "title": job.title,
             "description": job.description,
+            "status": job.status,
             "version": job.version,
             "approval_status": job.approval_status,
             "approved_at": job.approved_at.isoformat() if job.approved_at else None,

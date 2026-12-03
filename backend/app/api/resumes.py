@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import re
 import uuid
@@ -20,6 +21,7 @@ from app.services.links import extract_links
 from app.services.pdf_parser import ResumeParseError, parse_pdf
 
 router = APIRouter(prefix="/resumes", tags=["resumes"])
+logger = logging.getLogger(__name__)
 
 ERROR_STATUS = {
     "not_pdf": 400,
@@ -199,6 +201,9 @@ def _approved_job(db: Session, job_id: int | None) -> Job | None:
     job = db.get(Job, job_id)
     if not job:
         raise _error(404, "job_not_found", "Job not found.")
+    if job.status == "closed":
+        raise _error(409, "job_closed",
+                     "This job is closed. Reopen it before adding new candidates.")
     if job.approval_status != "approved":
         raise _error(409, "criteria_not_approved",
                      "An application can only be created for a job with approved criteria.")
@@ -243,6 +248,7 @@ async def upload_resumes_batch(
             })
         except Exception:
             db.rollback()
+            logger.exception("Resume batch upload failed")
             failed.append({
                 "filename": os.path.basename(file.filename or "unknown"),
                 "code": "upload_failed",

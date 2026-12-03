@@ -57,13 +57,18 @@ def test_smtp_delivery_uses_tls_auth_and_message(monkeypatch):
     html_part = next(part for part in captured["message"].walk()
                      if part.get_content_type() == "text/html")
     html_content = html_part.get_content()
-    assert "cid:fairhire-logo" in html_content
-    assert '<tr><td style="background:#ffffff">' in html_content
-    logo_part = next(part for part in captured["message"].walk()
-                     if part.get_content_type() == "image/png")
-    assert logo_part["Content-ID"] == "<fairhire-logo>"
-    assert logo_part.get_content_disposition() == "inline"
-    assert logo_part.get_filename() is None
+    assert "FairHire" in html_content
+    assert "Talent Acquisition &amp; Recruitment" in html_content
+    assert 'bgcolor="#e9ecff"' in html_content
+    assert 'src="cid:fairhire-logo"' in html_content
+    image_parts = [
+        part for part in captured["message"].walk()
+        if part.get_content_type() == "image/png"
+    ]
+    assert len(image_parts) == 1
+    assert image_parts[0].get_content_disposition() == "inline"
+    assert image_parts[0].get_filename() == "FairHire-AI-Logo.png"
+    assert image_parts[0]["Content-ID"] == "<fairhire-logo>"
 
 
 def test_smtp_delivery_failure_is_not_reported_as_simulated(monkeypatch):

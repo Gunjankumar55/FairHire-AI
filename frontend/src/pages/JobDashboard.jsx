@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canCommunicateCandidates, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
+import { canCloseJobs, canCommunicateCandidates, canDeleteCandidates, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference } from "../utils/formatDate.js";
 
@@ -78,6 +78,56 @@ export default function JobDashboard({ user }) {
     finally { setBusy(false); }
   };
 
+  const toggleJobStatus = async () => {
+    if (!data?.job) return;
+    const closing = data.job.status !== "closed";
+    const message = closing
+      ? `Close "${data.job.title}"?\n\nNo new candidates or screenings can be added until it is reopened. Existing candidates and decisions stay available.`
+      : `Reopen "${data.job.title}"? New candidates and screenings can be added again.`;
+    if (!window.confirm(message)) return;
+    setError(""); setNotice("");
+    try {
+      const updated = await api(`/jobs/${data.job.id}/${closing ? "close" : "reopen"}`, { method: "POST" });
+      setNotice(`Job ${updated.status === "closed" ? "closed" : "reopened"}.`);
+      load();
+    } catch (e) { setError(e.message); }
+  };
+
+  const deleteCandidate = async (candidate) => {
+    const name = candidate.candidate_label || candidate.candidate_reference;
+    if (!window.confirm(`Delete ${name} from this job?\n\nThis removes the screening run, decision and HR records for this application. The resume stays in the candidate library.`)) return;
+    setError(""); setNotice("");
+    try {
+      await api(`/screenings/${candidate.screening_id}`, { method: "DELETE" });
+      setNotice(`${name} removed from this job.`);
+      load();
+    } catch (e) { setError(e.message); }
+  };
+
+  const markSelected = async (candidate) => {
+    const name = candidate.candidate_label || candidate.candidate_reference;
+    if (!window.confirm(`Mark ${name} as selected?\n\nThis records the final "selected" decision and prepares the offer hand-off. The original AI advisory stays unchanged.`)) return;
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const result = await api(`/screenings/${candidate.screening_id}/board-move`, {
+        method: "POST",
+        body: {
+          column: "offer",
+          rationale: `Recruiter marked ${name} as selected after the interview stage.`,
+        },
+      });
+      setNotice(`${name} marked as selected. Offer hand-off is ready.`);
+      setPostDecision({
+        screeningId: candidate.screening_id,
+        candidate: name,
+        recipient: result.screening?.candidate_email || candidate.candidate_email || "",
+        decision: "selected",
+      });
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
   const handoffDecisionToHr = async () => {
     if (!postDecision) return;
     const kind = {
@@ -122,13 +172,16 @@ export default function JobDashboard({ user }) {
           <h1>{job.title}</h1>
           <p>
             Criteria v{job.version} · <StatusBadge value={job.approval_status} /> ·{" "}
+            {job.status === "closed" && <><StatusBadge value="closed" /> · </>}
             {data.total_candidates} candidate{data.total_candidates === 1 ? "" : "s"} in this pipeline
           </p>
         </div>
         <div className="row">
           <Link className="btn ghost" to={`/jobs/${job.id}/board`}>Board view</Link>
-          {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
-            <Link className="btn ghost" to={`/manager-digest/${job.id}`}>Shortlist overview</Link>
+          {canCloseJobs(user) && (
+            <button className="btn ghost" onClick={toggleJobStatus}>
+              {job.status === "closed" ? "Reopen job" : "Close job"}
+            </button>
           )}
           <Link className="btn ghost" to="/jobs">Job settings</Link>
           {canRecruit(user) && <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>}
@@ -154,9 +207,11 @@ export default function JobDashboard({ user }) {
               setActionCard(postDecision);
               setPostDecision(null);
             }}>Prepare candidate email</button>
-            <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
-              {busy ? "Handing to HR…" : "Hand to HR"}
-            </button>
+            {canRecordDecision(user) && (
+              <button className="btn ghost small" disabled={busy} onClick={handoffDecisionToHr}>
+                {busy ? "Handing to HR…" : "Hand to HR"}
+              </button>
+            )}
             <button className="btn ghost small" disabled={busy} onClick={() => setPostDecision(null)}>
               Not now
             </button>
@@ -270,6 +325,23 @@ export default function JobDashboard({ user }) {
                       {decisionFor === c.screening_id ? "Close" : "Final decision"}
                     </button>
                   )}
+                  {canRecordDecision(user) && c.stage === "interview" && (
+                    <button
+                      className="btn small pipeline-select-action"
+                      disabled={busy}
+                      onClick={() => markSelected(c)}
+                    >
+                      Mark selected
+                    </button>
+                  )}
+                  {canDeleteCandidates(user) && c.stage !== "screening" && (
+                    <button
+                      className="btn ghost small"
+                      onClick={() => deleteCandidate(c)}
+                    >
+                      Delete
+                    </button>
+                  )}
                   {canCompare && (
                     <label
                       className="comparison-select pipeline-compare-action"
@@ -368,6 +440,7 @@ export default function JobDashboard({ user }) {
           candidate={actionCard.candidate}
           recipient={actionCard.recipient}
           decision={actionCard.decision}
+          canAssignToHr={canRecordDecision(user)}
           onClose={() => setActionCard(null)}
           onDone={() => { setActionCard(null); load(); }}
         />

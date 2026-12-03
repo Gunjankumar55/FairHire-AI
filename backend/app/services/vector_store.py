@@ -1,6 +1,7 @@
 """ChromaDB wrapper: one collection per resume (candidate data is isolated, never mixed)."""
 import chromadb
 from chromadb.config import Settings as ChromaSettings
+from chromadb.errors import NotFoundError
 
 from app.core.config import settings
 
@@ -29,7 +30,7 @@ def index_chunks(resume_id: int, ids: list[str], documents: list[str],
     client = _client()
     try:
         client.delete_collection(collection_name(resume_id))  # re-index = replace
-    except Exception:
+    except NotFoundError:
         pass
     col = client.create_collection(collection_name(resume_id))
     col.add(ids=ids, documents=documents, embeddings=embeddings, metadatas=metadatas)
@@ -38,7 +39,7 @@ def index_chunks(resume_id: int, ids: list[str], documents: list[str],
 def query(resume_id: int, query_embedding: list[float], top_k: int) -> list[dict]:
     try:
         col = _client().get_collection(collection_name(resume_id))
-    except Exception as e:
+    except NotFoundError as e:
         raise IndexNotFound(f"No vector index for resume {resume_id}") from e
     n = min(top_k, col.count())
     if n == 0:

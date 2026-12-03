@@ -191,9 +191,6 @@ export default function Dashboard({ user }) {
                 </div>
                 <div className="job-actions">
                   <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
-                  {hasAnyRole(user, ["hiring_manager", "system_admin"]) && (
-                    <Link className="btn ghost small" to={`/manager-digest/${job.id}`}>Shortlist overview</Link>
-                  )}
                   <Link className="btn ghost small" to={`/candidates?job=${job.id}`}>Add candidates</Link>
                 </div>
               </article>

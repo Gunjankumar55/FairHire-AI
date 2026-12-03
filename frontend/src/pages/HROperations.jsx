@@ -4,19 +4,6 @@ import { api, fetchBlob } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { formatIST } from "../utils/formatDate.js";
 
-const EMPTY_TEMPLATES = {
-  offer: { subject_template: "", body_template: "", available_fields: [] },
-  joining: { subject_template: "", body_template: "", available_fields: [] },
-};
-
-const OUTBOX_KIND_LABEL = {
-  interview_invitation: "Interview invitation",
-  document_request: "Document request",
-  offer: "Offer letter",
-  joining_letter: "Joining letter",
-  decision: "Candidate decision",
-};
-
 function deliveryLabel(message) {
   return message.delivery_mode === "simulated"
     ? "Simulated · no e-mail sent"
@@ -45,9 +32,6 @@ export default function HROperations({ approvalsOnly = false }) {
   const [approvalsLoading, setApprovalsLoading] = useState(approvalsOnly);
   const [caseId, setCaseId] = useState(null);
   const casePanelRef = useRef(null);
-  const [templates, setTemplates] = useState(EMPTY_TEMPLATES);
-  const [templateKind, setTemplateKind] = useState("offer");
-  const [templateDraft, setTemplateDraft] = useState(EMPTY_TEMPLATES.offer);
   const [email, setEmail] = useState("");
   const [interview, setInterview] = useState({
     scheduled_at: "", mode: "video", interviewer: "", recipient: "",
@@ -55,6 +39,8 @@ export default function HROperations({ approvalsOnly = false }) {
   const [interviewEmailDraft, setInterviewEmailDraft] = useState(null);
   const [offerTerms, setOfferTerms] = useState({
     start_date: "", employment_type: "Full-time", location: "", compensation: "",
+    department: "", reporting_manager: "", acceptance_deadline: "",
+    company_email: "", company_website: "",
   });
   const [offerDraft, setOfferDraft] = useState(null);
   const [joiningDraft, setJoiningDraft] = useState(null);
@@ -108,6 +94,9 @@ export default function HROperations({ approvalsOnly = false }) {
     && interview.interviewer.trim()
     && (interview.recipient.trim() || email.trim())
   );
+  const outstandingDocumentCount = selectedCase?.documents.filter(
+    (document) => ["pending", "rejected"].includes(document.status)
+  ).length || 0;
 
   const load = async () => {
     setError("");
@@ -116,13 +105,9 @@ export default function HROperations({ approvalsOnly = false }) {
       if (approvalsOnly) {
         setCases(await api("/hr/approvals"));
       } else {
-        const [dashboard, templateRows] = await Promise.all([
-          api("/hr/dashboard"),
-          api("/hr/templates"),
-        ]);
+        const dashboard = await api("/hr/dashboard");
         setData(dashboard);
         setCases(dashboard.cases);
-        setTemplates(templateRows);
         api("/compliance/dashboard")
           .then((governance) => {
             setGovernanceData(governance);
@@ -153,6 +138,11 @@ export default function HROperations({ approvalsOnly = false }) {
       employment_type: selectedCase.offer?.employment_type || "Full-time",
       location: selectedCase.offer?.location || "",
       compensation: selectedCase.offer?.compensation || "",
+      department: selectedCase.offer?.details?.department || "",
+      reporting_manager: selectedCase.offer?.details?.reporting_manager || "",
+      acceptance_deadline: selectedCase.offer?.details?.acceptance_deadline || "",
+      company_email: selectedCase.offer?.details?.company_email || "",
+      company_website: selectedCase.offer?.details?.company_website || "",
     });
     setOfferDraft(selectedCase.offer?.subject && selectedCase.offer?.body
       ? { subject: selectedCase.offer.subject, body: selectedCase.offer.body }
@@ -288,14 +278,19 @@ export default function HROperations({ approvalsOnly = false }) {
     }
   };
 
-  const requestDocument = async (document) => {
+  const requestAllDocuments = async () => {
     if (!selectedCase) return;
-    if (!confirmDelivery(`${document.label} request`)) return;
+    const outstanding = selectedCase.documents.filter(
+      (document) => ["pending", "rejected"].includes(document.status)
+    );
+    if (!outstanding.length || !confirmDelivery(
+      `requests for ${outstanding.length} outstanding document${outstanding.length === 1 ? "" : "s"}`
+    )) return;
     const recipient = encodeURIComponent(email);
     const query = recipient ? `?recipient=${recipient}` : "";
-    const result = await perform(`document-${document.id}`, `/hr/cases/${selectedCase.id}/documents/${document.id}/request${query}`, {
+    const result = await perform(`documents-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/documents/request${query}`, {
       method: "POST",
-    }, deliverySuccess(`${document.label} request`));
+    }, deliverySuccess("Document request"));
     if (result?.outbox_message) setOutboxMessage(result.outbox_message);
   };
 
@@ -407,20 +402,6 @@ export default function HROperations({ approvalsOnly = false }) {
     if (result?.outbox_message) setOutboxMessage(result.outbox_message);
   };
 
-  const updateTemplate = () => {
-    perform(`template-${templateKind}`, `/hr/templates/${templateKind}`, {
-      method: "PUT", body: templateDraft,
-    }, `${templateKind === "offer" ? "Offer" : "Joining"} template saved.`);
-  };
-
-  const resetTemplate = () => {
-    const label = templateKind === "offer" ? "offer" : "joining";
-    if (!window.confirm(`Replace the saved ${label} template with the standard version?`)) return;
-    perform(`template-${templateKind}-reset`, `/hr/templates/${templateKind}/reset`, {
-      method: "POST",
-    }, `${templateKind === "offer" ? "Offer" : "Joining"} template reset to the standard version.`);
-  };
-
   const selectView = (view) => {
     setActiveView(view);
     setSearchParams(view === "governance" ? { view } : {}, { replace: true });
@@ -443,10 +424,6 @@ export default function HROperations({ approvalsOnly = false }) {
       body: { decision, note: approvalNotes[`${kind}-${row.id}`] || "" },
     }, decision === "approve" ? `${kind === "offer" ? "Offer" : "Joining letter"} approved.` : "Changes requested from HR.");
   };
-
-  useEffect(() => {
-    setTemplateDraft(templates[templateKind] || EMPTY_TEMPLATES[templateKind]);
-  }, [templates, templateKind]);
 
   if (error && !data && !approvalsOnly) return <div className="panel empty">{error}</div>;
   if (!data && !approvalsOnly) return <div className="panel empty">Loading HR operations…</div>;
@@ -509,14 +486,11 @@ export default function HROperations({ approvalsOnly = false }) {
         <HRGovernancePanel data={governanceData} error={governanceError} />
       ) : (
       <>
-      <div className="alert info hr-email-note" role="status">
-        {mailMisconfigured
-          ? "Gmail SMTP settings are incomplete. Add a valid Gmail App Password and sender configuration before sending; messages will not be marked sent."
-          : liveEmail
-            ? `E-mail delivery is enabled through ${providerLabel}. Confirmed interview invitations, document requests, approved offers, and approved joining letters are sent by e-mail.`
-            : "Demo mode: interview invitations, document requests, offers, and joining letters are recorded as simulated sent events only. No emails leave this application."}
-        {" "}Manager approval is still required before offer and joining-letter send actions.
-      </div>
+      {mailMisconfigured && (
+        <div className="alert error" role="alert">
+          Outgoing email is unavailable because SMTP is not configured.
+        </div>
+      )}
       <p className="muted small hr-inbox-note">
         Incoming candidate replies are not synced into FairHire. Check the Gmail inbox;
         confirmed outgoing messages can be reviewed in Mail delivery history.
@@ -555,46 +529,6 @@ export default function HROperations({ approvalsOnly = false }) {
               </li>
             ))}
           </ul>
-        </section>
-      )}
-      {!!(data.outbox || []).length && (
-        <section className="panel outbox-panel">
-          <div className="panel-head">
-            <div>
-              <h2>Mail delivery history</h2>
-              <p className="muted small mb-0">
-                All candidate and HR messages are listed here. “Simulated” means no external e-mail
-                was delivered.
-              </p>
-            </div>
-            <div className="row">
-              <span className="pill">{data.outbox.length} records</span>
-              <Link className="btn ghost small" to="/mail-history">Open full history</Link>
-            </div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Message</th><th>Type</th><th>Recipient</th><th>Delivery</th><th /></tr></thead>
-              <tbody>
-                {data.outbox.map((message) => (
-                  <tr key={message.id}>
-                    <td>
-                      <strong>{message.subject}</strong>
-                      <div className="muted small">{formatIST(message.created_at)} · outbox #{message.id}</div>
-                    </td>
-                    <td className="small">{OUTBOX_KIND_LABEL[message.kind] || message.kind}</td>
-                    <td className="small">{message.recipient}</td>
-                    <td>
-                      <span className={`badge ${message.delivery_mode === "simulated" ? "amber" : "green"}`}>
-                        {deliveryLabel(message)}
-                      </span>
-                    </td>
-                    <td><button className="btn ghost small" disabled={busy !== ""} onClick={() => openOutbox(message.id)}>Preview</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
       )}
       {!!(pendingInterviews.length || pendingProcessing.length) && (
@@ -796,6 +730,16 @@ export default function HROperations({ approvalsOnly = false }) {
               <div className="hr-section">
                 <h3>Document collection and verification</h3>
                 <p className="muted small">FairHire tracks statuses only. Ask candidates to use your approved secure channel; do not request sensitive documents as ordinary email attachments.</p>
+                <div className="row">
+                  <button
+                    className="btn"
+                    disabled={busy !== "" || mailMisconfigured || outstandingDocumentCount === 0}
+                    onClick={requestAllDocuments}
+                  >
+                    {liveEmail ? "Send" : "Simulate"} request for all outstanding documents
+                    {outstandingDocumentCount ? ` (${outstandingDocumentCount})` : ""}
+                  </button>
+                </div>
                 <div className="hr-doc-list">
                   {selectedCase.documents.map((document) => {
                     const edit = documentEdits[document.id] || {};
@@ -821,10 +765,6 @@ export default function HROperations({ approvalsOnly = false }) {
                           )}
                           <button className="btn ghost small" disabled={busy !== "" || mailMisconfigured}
                                   onClick={() => saveDocument(document)}>Save</button>
-                          <button className="btn ghost small" disabled={busy !== "" || document.status === "verified"}
-                                  onClick={() => requestDocument(document)}>
-                            {document.status === "verified" ? "Verified" : document.status === "rejected" ? `${liveEmail ? "Send" : "Simulate"} resubmission request` : `${liveEmail ? "Send" : "Simulate"} document request`}
-                          </button>
                         </div>
                       </div>
                     );
@@ -840,7 +780,13 @@ export default function HROperations({ approvalsOnly = false }) {
                   <label>Employment type<input value={offerTerms.employment_type} onChange={(e) => setOfferTerms({ ...offerTerms, employment_type: e.target.value })} /></label>
                   <label>Work location<input value={offerTerms.location} onChange={(e) => setOfferTerms({ ...offerTerms, location: e.target.value })} /></label>
                   <label>Compensation<input value={offerTerms.compensation} onChange={(e) => setOfferTerms({ ...offerTerms, compensation: e.target.value })} /></label>
+                  <label>Department (optional)<input value={offerTerms.department} onChange={(e) => setOfferTerms({ ...offerTerms, department: e.target.value })} /></label>
+                  <label>Reporting manager (optional)<input value={offerTerms.reporting_manager} onChange={(e) => setOfferTerms({ ...offerTerms, reporting_manager: e.target.value })} /></label>
+                  <label>Acceptance deadline (optional)<input value={offerTerms.acceptance_deadline} onChange={(e) => setOfferTerms({ ...offerTerms, acceptance_deadline: e.target.value })} placeholder="e.g. 31 December 2026" /></label>
+                  <label>Company email (optional)<input type="email" value={offerTerms.company_email} onChange={(e) => setOfferTerms({ ...offerTerms, company_email: e.target.value })} /></label>
+                  <label>Company website (optional)<input type="url" value={offerTerms.company_website} onChange={(e) => setOfferTerms({ ...offerTerms, company_website: e.target.value })} placeholder="https://example.com" /></label>
                 </div>
+                <p className="muted small">Review and edit the generated letter below before requesting approval. Optional details left blank are omitted.</p>
                 <div className="row">
                   <StatusBadge value={selectedCase.offer.status} />
                   <button className="btn ghost small" disabled={busy !== "" || !offerTerms.start_date}
@@ -913,30 +859,6 @@ export default function HROperations({ approvalsOnly = false }) {
           )}
         </section>
       )}
-
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Reusable letter templates</h2>
-          <select value={templateKind} onChange={(e) => setTemplateKind(e.target.value)}>
-            <option value="offer">Offer</option><option value="joining">Joining</option>
-          </select>
-        </div>
-        <p className="muted small">
-          Save changes the reusable text used for future candidate previews; it does not send anything.
-          Open a candidate to generate a letter, request manager approval, then send it from that profile.
-        </p>
-        <p className="muted small">Available fields: {(templates[templateKind]?.available_fields || []).map((field) => `{{${field}}}`).join(", ")}</p>
-        <div className="stack">
-          <label>Subject template<input value={templateDraft.subject_template}
-            onChange={(e) => setTemplateDraft({ ...templateDraft, subject_template: e.target.value })} /></label>
-          <label>Body template<textarea rows={7} value={templateDraft.body_template}
-            onChange={(e) => setTemplateDraft({ ...templateDraft, body_template: e.target.value })} /></label>
-          <div className="row">
-            <button className="btn ghost" disabled={busy !== ""} onClick={updateTemplate}>Save reusable template</button>
-            <button className="btn ghost" disabled={busy !== ""} onClick={resetTemplate}>Reset to standard</button>
-          </div>
-        </div>
-      </section>
 
       <section className="panel">
         <h2>Upcoming joining dates</h2>

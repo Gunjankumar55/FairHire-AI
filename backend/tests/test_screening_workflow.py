@@ -132,6 +132,13 @@ def test_recruiter_can_correct_a_recorded_decision(client, headers_for):
     assert corrected.status_code == 200, corrected.text
     assert corrected.json()["human_decision"]["final_decision"] == "interview"
     assert corrected.json()["human_decision"]["original_recommendation"] == original_recommendation
+    expected_action = (
+        "accept"
+        if original_recommendation == "supports_progress"
+        and corrected.json()["human_decision"]["final_decision"] in ("shortlist", "interview", "selected")
+        else "override"
+    )
+    assert corrected.json()["human_decision"]["action"] == expected_action
     assert corrected.json()["application_status"] == "interview"
     assert client.get(f"/screenings/{run['id']}/report").json()["human_decision"]["final_decision"] == "interview"
 

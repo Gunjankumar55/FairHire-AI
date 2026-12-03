@@ -39,6 +39,8 @@ const colors = {
   override: "amber",
   success: "green",
   error: "red",
+  active: "green",
+  closed: "slate",
 };
 
 const labels = {
@@ -64,6 +66,8 @@ const labels = {
   review: "Needs review",
   completed: "Decision recorded",
   processing: "Processing",
+  active: "Open",
+  closed: "Closed",
 };
 
 export default function StatusBadge({ value }) {

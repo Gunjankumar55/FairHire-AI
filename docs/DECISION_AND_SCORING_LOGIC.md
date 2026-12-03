@@ -112,7 +112,8 @@ The advisory is deterministic text based on coverage and validation, never a hir
 
 | Condition | Advisory |
 |---|---|
-| Fatal validation error | Manual review required; no automated recommendation is made. |
+| Fatal validation error | A cautionary AI take explains that the evidence is unreliable and requires human review. |
+| Assessment cannot be completed | A cautionary AI take explains that no reliable positive or negative signal is available; the reviewer inspects the source and records the decision. |
 | One or more mandatory criteria Not Evidenced | Additional attention to the named mandatory gaps. |
 | Mandatory partial evidence, preferred evidence gaps, or validation warnings | Review with caution. |
 | No gaps or warnings | Evidence supports the approved criteria; human review is still required. |

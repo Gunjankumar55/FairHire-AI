@@ -9,7 +9,15 @@ const HR_KIND = {
   hold: "contact_candidate",
 };
 
-export default function ActionCard({ screeningId, candidate, recipient, decision, onClose, onDone }) {
+export default function ActionCard({
+  screeningId,
+  candidate,
+  recipient,
+  decision,
+  canAssignToHr,
+  onClose,
+  onDone,
+}) {
   const [draft, setDraft] = useState(null);
   const [form, setForm] = useState({ recipient: recipient || "", subject: "", body: "" });
   const [slot, setSlot] = useState("");
@@ -199,15 +207,17 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
                 </button>
               )}
               {sendResult && <button className="btn" onClick={finish}>Done · close and refresh</button>}
-              <button className="btn ghost" disabled={busy !== ""} onClick={() => setHandoff({ ...handoff, open: !handoff.open })}>
-                Hand to HR Operations
-              </button>
+              {canAssignToHr && (
+                <button className="btn ghost" disabled={busy !== ""} onClick={() => setHandoff({ ...handoff, open: !handoff.open })}>
+                  Hand to HR Operations
+                </button>
+              )}
               <button className="btn ghost" disabled={busy !== ""} onClick={sendResult ? finish : onClose}>
                 {sendResult ? "Close" : "Keep as draft"}
               </button>
             </div>
 
-            {handoff.open && (
+            {canAssignToHr && handoff.open && (
               <div className="handoff-box">
                 <label>What should HR do?
                   <textarea rows={2} value={handoff.note}

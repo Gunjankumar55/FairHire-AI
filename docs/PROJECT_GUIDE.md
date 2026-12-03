@@ -299,13 +299,16 @@ status value: Evidenced = 1.0, Partially Evidenced = 0.5, Not Evidenced = 0.0
 Mandatory and preferred criteria are reported separately, with counts and gap lists. The advisory text
 can only be one of:
 
-- `manual_review_required`
-- `insufficient_mandatory_evidence`
-- `review_with_caution`
-- `supports_progress`
+- `insufficient_mandatory_evidence` — negative signal
+- `review_with_caution` — cautious signal
+- `supports_progress` — positive signal
+- `assessment_incomplete` — cautious AI take when the assessment could not be completed
 
-It can never be “hire” or “reject”. The disclaimer states this is not a hiring probability, performance
-prediction, or measure of candidate quality.
+Every run always returns a substantive positive, negative, or cautious advisory; validation problems
+lower confidence but never leave the reviewer with “no recommendation”. It can never be “hire” or
+“reject”. The disclaimer states this is not a hiring probability, performance prediction, or measure
+of candidate quality. Incomplete runs explicitly state that they provide no reliable positive or
+negative signal and require source review before a human decision.
 
 ---
 
@@ -471,7 +474,7 @@ the Gmail inbox.
 ### Verified on the current tree
 
 ```
-backend:  pytest -q                 → 132 passed, 1 deselected
+backend:  pytest -q                 → 145 passed, 1 deselected
 frontend: npm test                  → 6 passed (highlight + date utilities)
 frontend: npm run build             → clean production build
 ```

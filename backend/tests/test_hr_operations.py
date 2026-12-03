@@ -177,20 +177,27 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert any(row["id"] == case["id"] for row in dashboard["cases"])
     assert {doc["type"] for doc in case["documents"]} == {"pan", "aadhaar", "education", "experience"}
 
-    document = next(doc for doc in case["documents"] if doc["type"] == "education")
     requested = client.post(
-        f"/hr/cases/{case['id']}/documents/{document['id']}/request",
+        f"/hr/cases/{case['id']}/documents/request",
         headers=headers_for("hr_operations"),
         params={"recipient": "candidate@example.test"},
     )
     assert requested.status_code == 200, requested.text
     assert requested.json()["delivery_mode"] == "simulated"
+    assert set(requested.json()["requested_documents"]) == {
+        "pan", "aadhaar", "education", "experience",
+    }
     requested_case = requested.json()["case"]
-    requested_document = next(row for row in requested_case["documents"] if row["id"] == document["id"])
-    assert requested_document["required"] is True
+    assert all(row["required"] for row in requested_case["documents"])
+    assert all(row["request_sent_at"] for row in requested_case["documents"])
+    assert all(label in sent[-1][2] for label in (
+        "PAN", "Aadhaar", "Educational certificates", "Experience letters",
+    ))
     assert "secure document-submission channel" in sent[-1][2]
     outbox = client.get("/hr/outbox", headers=headers_for("hr_operations")).json()
     assert outbox[0]["kind"] == "document_request"
+    assert len(outbox) == 1
+    document = next(doc for doc in case["documents"] if doc["type"] == "education")
 
     submitted = client.patch(
         f"/hr/cases/{case['id']}/documents/{document['id']}",
@@ -223,22 +230,48 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
         "employment_type": "Full-time",
         "location": "Bengaluru",
         "compensation": "As agreed in the approved compensation plan",
+        "department": "Product",
+        "reporting_manager": "Asha Sharma",
+        "acceptance_deadline": "31 December 2026",
+        "company_email": "careers@fairhire.example",
+        "company_website": "https://fairhire.example",
     }
+    basic_preview = client.post(
+        f"/hr/cases/{case['id']}/offer/preview",
+        headers=headers_for("hr_operations"),
+        json={key: terms[key] for key in (
+            "start_date", "employment_type", "location", "compensation",
+        )},
+    )
+    assert basic_preview.status_code == 200
+    for optional_label in (
+        "Department:", "Reporting To:", "on or before", "careers@fairhire.example",
+    ):
+        assert optional_label not in basic_preview.json()["body"]
+
     preview = client.post(
         f"/hr/cases/{case['id']}/offer/preview",
         headers=headers_for("hr_operations"),
         json=terms,
     )
     assert preview.status_code == 200
+    assert preview.json()["subject"] == "Offer of Employment | Product Analyst"
     assert "Product Analyst" in preview.json()["body"]
-    assert "OFFER DETAILS" in preview.json()["body"]
-    assert "Annual compensation:" in preview.json()["body"]
+    assert "POSITION DETAILS" in preview.json()["body"]
+    assert "- Annual Compensation:" in preview.json()["body"]
+    assert "- Department: Product" in preview.json()["body"]
+    assert "- Reporting To: Asha Sharma" in preview.json()["body"]
+    assert "on or before 31 December 2026" in preview.json()["body"]
+    assert "careers@fairhire.example" in preview.json()["body"]
+    assert "https://fairhire.example" in preview.json()["body"]
     draft = client.put(
         f"/hr/cases/{case['id']}/offer/draft",
         headers=headers_for("hr_operations"),
         json={**terms, **preview.json()},
     )
     assert draft.status_code == 200
+    saved_offer = draft.json()["offer"]
+    assert saved_offer["details"]["reporting_manager"] == "Asha Sharma"
     pending = client.get("/hr/approvals", headers=headers_for("hiring_manager"))
     assert pending.status_code == 200
     assert any(row["id"] == case["id"] for row in pending.json())
@@ -413,7 +446,7 @@ def test_hr_email_delivery_failure_does_not_mark_invitation_sent(
     )
     assert scheduled.status_code == 200
 
-    def fail_delivery(*_args):
+    def fail_delivery(*_args, **_kwargs):
         raise mail_delivery.EmailDeliveryError("SMTP delivery failed.")
 
     monkeypatch.setattr(mail_delivery, "deliver_email", fail_delivery)
@@ -429,19 +462,10 @@ def test_hr_email_delivery_failure_does_not_mark_invitation_sent(
     assert saved["interview"]["invitation_sent_at"] is None
 
 
-def test_hr_letter_templates_are_standard_and_can_be_reset(client, headers_for):
+def test_reusable_letter_template_management_is_removed(client, headers_for):
     hr = headers_for("hr_operations")
     templates = client.get("/hr/templates", headers=hr)
-    assert templates.status_code == 200
-    offer = templates.json()["offer"]["body_template"]
-    joining = templates.json()["joining"]["body_template"]
-    assert "offer you the position of {{job_title}}" in offer.lower()
-    assert "annual compensation" in offer.lower()
-    assert "pre-employment checks" in offer.lower()
-    assert "joining as {{job_title}} on {{joining_date}}" in joining.lower()
-    assert "reporting time, location" in joining.lower()
-    assert "do not send identity or bank documents by email" in joining.lower()
-
+    assert templates.status_code == 404
     custom = client.put(
         "/hr/templates/offer",
         headers=hr,
@@ -450,12 +474,47 @@ def test_hr_letter_templates_are_standard_and_can_be_reset(client, headers_for):
             "body_template": "Dear {{candidate_name}}, this is a custom offer.",
         },
     )
-    assert custom.status_code == 200
-    saved = client.get("/hr/templates", headers=hr).json()["offer"]
-    assert saved["body_template"] == "Dear {{candidate_name}}, this is a custom offer."
+    assert custom.status_code == 404
 
-    reset = client.post("/hr/templates/offer/reset", headers=hr)
-    assert reset.status_code == 200, reset.text
-    restored = client.get("/hr/templates", headers=hr).json()["offer"]
-    assert "annual compensation" in restored["body_template"].lower()
-    assert restored["body_template"] != saved["body_template"]
+
+def test_existing_offer_letter_schema_gets_optional_details_column(monkeypatch):
+    from sqlalchemy import create_engine
+    from app.database import connection
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE resumes (id INTEGER PRIMARY KEY)")
+        conn.exec_driver_sql(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, roles JSON, permissions JSON)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE screening_runs (id INTEGER PRIMARY KEY, criteria_snapshot JSON, "
+            "llm_metadata JSON, pipeline_stage VARCHAR(30), retrieval_candidate_k INTEGER)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE assessments (id INTEGER PRIMARY KEY, "
+            "contradictory_evidence BOOLEAN NOT NULL DEFAULT 0)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE hr_cases (id INTEGER PRIMARY KEY, job_id INTEGER, resume_id INTEGER, "
+            "screening_run_id INTEGER, offer_delivery_mode VARCHAR(20) NOT NULL DEFAULT 'simulated', "
+            "joining_delivery_mode VARCHAR(20) NOT NULL DEFAULT 'simulated')"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE hr_interviews (id INTEGER PRIMARY KEY, "
+            "delivery_mode VARCHAR(20) NOT NULL DEFAULT 'simulated')"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE hr_documents (id INTEGER PRIMARY KEY, "
+            "delivery_mode VARCHAR(20) NOT NULL DEFAULT 'simulated')"
+        )
+        conn.exec_driver_sql("CREATE TABLE offer_letters (id INTEGER PRIMARY KEY)")
+
+    monkeypatch.setattr(connection, "engine", engine)
+    connection._ensure_columns()
+    with engine.connect() as conn:
+        columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(offer_letters)")
+        }
+    engine.dispose()
+    assert "details" in columns

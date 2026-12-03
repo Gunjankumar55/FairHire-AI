@@ -344,6 +344,7 @@ class OfferLetter(Base):
     employment_type: Mapped[str] = mapped_column(String(100), default="")
     location: Mapped[str] = mapped_column(String(200), default="")
     compensation: Mapped[str] = mapped_column(String(200), default="")
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
     status: Mapped[str] = mapped_column(String(40), default="PENDING_MANAGER_APPROVAL")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -412,19 +413,6 @@ class ManagerReview(Base):
     action: Mapped[str] = mapped_column(String(20))  # approve | flag
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class HRLetterTemplate(Base):
-    __tablename__ = "hr_letter_templates"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20), unique=True)
-    subject_template: Mapped[str] = mapped_column(String(200))
-    body_template: Mapped[str] = mapped_column(Text)
-    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
 
 
 class AuditEvent(Base):

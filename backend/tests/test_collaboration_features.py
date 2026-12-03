@@ -1,4 +1,4 @@
-"""Rubric library, action cards, manager digest, Kanban moves and the simulated outbox."""
+"""Rubric library, action cards, Kanban moves and the simulated outbox."""
 from app.services import mail_delivery
 from tests.helpers import SAMPLE_RESUME, make_pdf
 from tests.test_screening_workflow import _approved_job
@@ -56,14 +56,6 @@ def test_deleting_a_job_keeps_the_rubric_library(client, headers_for):
     templates = client.get("/criteria-templates").json()
     kept = next(row for row in templates if row["id"] == saved["id"])
     assert kept["job_id"] is None
-
-
-def test_manager_digest_is_manager_only(client, headers_for):
-    job, _, _ = _run(client, headers_for, decision="shortlist")
-    assert client.get(
-        f"/jobs/{job['id']}/manager-digest", headers=headers_for("recruiter")
-    ).status_code == 403
-    assert client.get(f"/jobs/{job['id']}/manager-digest").status_code in (401, 403)
 
 
 def test_unapproved_job_criteria_cannot_become_a_template(client, headers_for):
@@ -191,41 +183,26 @@ def test_recruiter_can_hand_a_task_to_hr_and_hr_resolves_it(client, headers_for)
     assert client.get("/hr/notifications", headers=headers_for("hr_operations")).json() == []
 
 
-def test_manager_digest_is_read_only_for_candidate_decisions(client, headers_for):
-    job, _, run = _run(client, headers_for, decision="shortlist")
-    digest = client.get(
-        f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
-    )
-    assert digest.status_code == 200, digest.text
-    candidate = digest.json()["candidates"][0]
-    assert candidate["screening_id"] == run["id"]
-    assert "strengths" in candidate and "missing_evidence" in candidate
-    assert "assessment" not in candidate
-    assert "manager_review" not in candidate
-    assert "awaiting_manager_review" not in digest.json()
-
-    sign_off = client.post(
-        f"/jobs/{job['id']}/manager-digest/{run['id']}",
-        headers=headers_for("hiring_manager"),
-        json={"action": "approve", "note": "Happy to proceed."},
-    )
-    assert sign_off.status_code == 404
-    refreshed = client.get(
-        f"/jobs/{job['id']}/manager-digest", headers=headers_for("hiring_manager")
-    ).json()
-    assert refreshed["candidates"][0]["decision"] == "shortlist"
-
-
 def test_board_move_updates_state_and_creates_hr_task_for_interview(client, headers_for):
     job, _, run = _run(client, headers_for)
     recruiter = headers_for("recruiter")
+    denied = client.post(
+        f"/screenings/{run['id']}/board-move", headers=headers_for("system_admin"),
+        json={"column": "human_approved", "rationale": "Admin cannot make hiring decisions."},
+    )
+    assert denied.status_code == 403
+
     moved = client.post(
         f"/screenings/{run['id']}/board-move", headers=recruiter,
         json={"column": "human_approved", "rationale": "Strong evidence."},
     )
     assert moved.status_code == 200, moved.text
     assert moved.json()["screening"]["human_decision"]["final_decision"] == "shortlist"
-    assert moved.json()["draft"]["recipient"]
+    expected_action = (
+        "accept" if run["ai_recommendation"]["code"] == "supports_progress" else "override"
+    )
+    assert moved.json()["screening"]["human_decision"]["action"] == expected_action
+    assert "draft" not in moved.json()
 
     interview = client.post(
         f"/screenings/{run['id']}/board-move", headers=recruiter,
@@ -233,9 +210,67 @@ def test_board_move_updates_state_and_creates_hr_task_for_interview(client, head
     )
     assert interview.status_code == 200, interview.text
     assert interview.json()["hr_task"]["kind"] == "schedule_interview"
+    assert interview.json()["screening"]["human_decision"]["final_decision"] == "interview"
+    assert interview.json()["screening"]["human_decision"]["action"] == expected_action
+
+    duplicate = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "interview_scheduled", "rationale": "Duplicate move."},
+    )
+    assert duplicate.status_code == 409
+
+    rejected = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "rejected", "rationale": "Decision corrected after review."},
+    )
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["screening"]["human_decision"]["final_decision"] == "reject"
+    assert rejected.json()["screening"]["human_decision"]["action"] == "override"
+
+    rescheduled = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "interview_scheduled", "rationale": "Interview reconsidered."},
+    )
+    assert rescheduled.status_code == 200, rescheduled.text
+    assert rescheduled.json()["hr_task"]["id"] == interview.json()["hr_task"]["id"]
+    selected = client.post(
+        f"/screenings/{run['id']}/board-move", headers=recruiter,
+        json={"column": "offer", "rationale": "Interview completed; select for the role."},
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["screening"]["human_decision"]["final_decision"] == "selected"
+    assert selected.json()["screening"]["application_status"] == "selected"
+    assert selected.json()["screening"]["human_decision"]["rationale"] == (
+        "Interview completed; select for the role."
+    )
     tasks = client.get("/hr/notifications", headers=headers_for("hr_operations")).json()
+    assert len(tasks) == 1
     assert tasks[0]["kind"] == "schedule_interview"
     assert client.get(f"/jobs/{job['id']}/pipeline").json()["candidates"][0]["candidate_email"]
+
+
+def test_board_move_reports_checkpoint_failure_without_saving_move(
+    client, headers_for, monkeypatch
+):
+    job, _, run = _run(client, headers_for)
+
+    class FailedWorkflow:
+        def update_state(self, *args, **kwargs):
+            raise RuntimeError("checkpoint unavailable")
+
+    monkeypatch.setattr("app.api.screenings.build_workflow", lambda db: FailedWorkflow())
+    response = client.post(
+        f"/screenings/{run['id']}/board-move", headers=headers_for("recruiter"),
+        json={"column": "human_approved", "rationale": "Move should roll back."},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "workflow_state_update_failed"
+    candidate = next(
+        row for row in client.get(f"/jobs/{job['id']}/pipeline").json()["candidates"]
+        if row["screening_id"] == run["id"]
+    )
+    assert candidate["decision"] is None
+    assert candidate["application_status"] == "screening"
 
 
 def test_offer_uses_offer_letter_and_outbox_tables(client, headers_for):

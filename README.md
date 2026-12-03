@@ -24,7 +24,7 @@ TCS Xplore League semifinals · deadline 1 December 2026
 | Core functional workflow | 15% | Implemented + tested |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 132 passed, 1 deselected |
+| Testing and error handling | 10% | 145 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -51,6 +51,7 @@ Tests: pytest · API verification: Postman
 - **HR outgoing-message outbox** — interview invitations, document requests, offers, joining letters, and candidate decisions are all recorded and previewable.
 - **Editable interview invitations** — the selected interview time appears in the preview; HR can edit the message before confirming delivery. Incoming replies remain in the configured provider’s inbox and are not synced into FairHire.
 - **Optional real delivery** — Gmail SMTP is used when configured; otherwise messages are clearly labelled **simulated** and never claimed as sent.
+- **Job and candidate cleanup** — recruiters, HR Operations, and admins can close or reopen a job, and remove one candidate application without deleting the source resume.
 
 ---
 
@@ -69,7 +70,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 132 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 145 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -167,7 +168,7 @@ backend/app/core/config.py          settings (LLM, RAG, PII, checkpoint DB)
 backend/app/core/security.py        demo tokens + resource permission enforcement
 backend/app/database/models.py      User, Job, Criterion, Candidate, Resume, ResumeChunk,
                                     ScreeningRun, Assessment, HumanDecision, HRCase,
-                                    HRInterview, HRDocument, HRLetterTemplate, AuditEvent
+                                    HRInterview, HRDocument, AuditEvent
 backend/app/database/connection.py  SQLAlchemy engine + demo-user seeding
 backend/app/api/auth.py             POST /auth/login, GET /auth/me, /users
 backend/app/api/jobs.py             jobs CRUD, criteria revisions, /jobs/{id}/approve
@@ -212,7 +213,7 @@ docs/testing/postman_collection.json API verification
 ## Test results (verified)
 
 ```
-pytest -q               ->  132 passed, 1 deselected (integration marker)
+pytest -q               ->  145 passed, 1 deselected (integration marker)
 pytest -m integration   ->  real embedding model test
 ```
 

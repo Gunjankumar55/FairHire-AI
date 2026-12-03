@@ -22,7 +22,7 @@ def _read(name: str) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return {"status": "available", **data}
-    except Exception:
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return {"status": "unreadable"}
 
 

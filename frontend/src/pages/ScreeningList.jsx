@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canRecordDecision, canRecruit } from "../utils/access.js";
+import { canDeleteCandidates, canRecordDecision, canRecruit } from "../utils/access.js";
 import { candidateReference } from "../utils/formatDate.js";
 
 const STAGE_FILTERS = [
@@ -19,6 +19,7 @@ const STAGE_FILTERS = [
 export default function ScreeningList({ user }) {
   const recruiterAccess = canRecordDecision(user);
   const canAddCandidates = canRecruit(user);
+  const canDelete = canDeleteCandidates(user);
   const [rows, setRows] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [error, setError] = useState("");
@@ -26,11 +27,22 @@ export default function ScreeningList({ user }) {
   const [stage, setStage] = useState("all");
   const [query, setQuery] = useState("");
 
-  useEffect(() => {
+  const load = () =>
     Promise.all([api("/screenings"), api("/jobs")])
       .then(([runs, jobRows]) => { setRows(runs); setJobs(jobRows); })
       .catch((e) => setError(e.message));
-  }, []);
+
+  useEffect(() => { load(); }, []);
+
+  const remove = async (run) => {
+    const name = run.candidate_label || run.candidate_reference;
+    if (!window.confirm(`Delete ${name} from ${run.job_title}?\n\nThis removes the screening run, decision and HR records for this application. The resume stays in the candidate library.`)) return;
+    setError("");
+    try {
+      await api(`/screenings/${run.id}`, { method: "DELETE" });
+      load();
+    } catch (e) { setError(e.message); }
+  };
 
   const shown = useMemo(() => rows.filter((r) => {
     if (jobFilter !== "all" && String(r.job_id) !== jobFilter) return false;
@@ -101,7 +113,14 @@ export default function ScreeningList({ user }) {
                     <td><StatusBadge value={r.stage} /></td>
                     <td>{r.evidence_coverage == null ? "—" : `${r.evidence_coverage}%`}</td>
                     <td>{r.decision ? <StatusBadge value={r.decision} /> : <span className="muted small">Pending</span>}</td>
-                    <td><Link className="link" to={`/screening/${r.id}`}>Open →</Link></td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        <Link className="link" to={`/screening/${r.id}`}>Open →</Link>
+                        {canDelete && r.stage !== "screening" && (
+                          <button className="btn ghost tiny" onClick={() => remove(r)}>Delete</button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

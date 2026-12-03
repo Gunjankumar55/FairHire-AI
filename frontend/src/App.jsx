@@ -15,7 +15,6 @@ import HowItWorks from "./pages/HowItWorks.jsx";
 import Admin from "./pages/Admin.jsx";
 import HROperations from "./pages/HROperations.jsx";
 import MailHistory from "./pages/MailHistory.jsx";
-import ManagerDigest from "./pages/ManagerDigest.jsx";
 import PipelineBoard from "./pages/PipelineBoard.jsx";
 import { hasAnyRole } from "./utils/access.js";
 
@@ -65,14 +64,6 @@ export default function App() {
           element={
             <Allowed user={session.user} roles={["recruiter", "hiring_manager", "system_admin"]}>
               <PipelineBoard user={session.user} />
-            </Allowed>
-          }
-        />
-        <Route
-          path="/manager-digest/:id"
-          element={
-            <Allowed user={session.user} roles={["hiring_manager", "system_admin"]}>
-              <ManagerDigest user={session.user} />
             </Allowed>
           }
         />

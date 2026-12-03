@@ -31,8 +31,9 @@ def prune_legacy_users(db) -> int:
     clutters user administration. Accounts still referenced by a decision or an audit event are
     kept and left inactive instead of being deleted.
     """
-    from app.database.models import (AuditEvent, HRCase, HRDocument, HRInterview,
-                                     HRLetterTemplate, HumanDecision, Job, User)
+    from app.database.models import (
+        AuditEvent, HRCase, HRDocument, HRInterview, HumanDecision, Job, User,
+    )
 
     references = (
         (AuditEvent, AuditEvent.actor_id),
@@ -44,7 +45,6 @@ def prune_legacy_users(db) -> int:
         (HRCase, HRCase.joining_approved_by),
         (HRInterview, HRInterview.updated_by),
         (HRDocument, HRDocument.updated_by),
-        (HRLetterTemplate, HRLetterTemplate.updated_by),
     )
 
     def is_referenced(user_id: int) -> bool:
@@ -252,6 +252,12 @@ def _ensure_columns() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {column} "
                         "VARCHAR(20) NOT NULL DEFAULT 'simulated'"
                     )
+
+        offer_letter_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(offer_letters)")
+        }
+        if "details" not in offer_letter_columns:
+            conn.exec_driver_sql("ALTER TABLE offer_letters ADD COLUMN details JSON")
 
 
 def init_db() -> None:
