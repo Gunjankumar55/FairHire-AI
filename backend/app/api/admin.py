@@ -11,9 +11,12 @@ from app.core.security import (
     require_roles, user_roles,
 )
 from app.database.connection import get_db
-from app.database.models import AuditEvent, HumanDecision, Job, Resume, ScreeningRun, User
+from app.database.models import (Assessment, AuditEvent, HumanDecision, Job, Resume, ResumeChunk,
+                                 ScreeningRun, User)
+from app.graph.workflow import build_workflow
 from app.responsible_ai.criteria_policy import PROHIBITED_PATTERNS
 from app.services import audit, mail_delivery
+from app.services.workflow_progress import WORKFLOW_NODES, _iso, workflow_snapshot
 
 router = APIRouter(tags=["admin"])
 
@@ -210,6 +213,141 @@ def update_user(user_id: int, payload: UserUpdate,
     db.refresh(target)
     return {"user": _user_row(db, target), "changed": True,
             "note": "Permission changes take effect immediately."}
+
+
+def _run_stub(db: Session, run: ScreeningRun) -> dict:
+    job = db.get(Job, run.job_id)
+    resume = db.get(Resume, run.resume_id)
+    return {
+        "id": run.id,
+        "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else "CAND-???",
+        "job_title": job.title if job else "Role",
+        "status": run.status,
+        "updated_at": _iso(run.updated_at),
+        "graph_thread_id": run.graph_thread_id,
+        "decision": run.decision.final_decision if run.decision else None,
+    }
+
+
+@router.get("/admin/workflow/activity")
+def workflow_activity(user: User = Depends(require_roles("system_admin")),
+                      db: Session = Depends(get_db)):
+    """Live view of persisted LangGraph runs for the administration screen.
+
+    The checkpoints are read directly from the graph's SQLite checkpointer; this endpoint never
+    starts, resumes, or mutates a screening run.
+    """
+    runs = (db.query(ScreeningRun)
+            .order_by(ScreeningRun.updated_at.desc(), ScreeningRun.id.desc())
+            .limit(20).all())
+    graph = build_workflow(db) if runs else None
+    rows = []
+    for run in runs:
+        row = _run_stub(db, run)
+        if graph:
+            try:
+                snapshot = workflow_snapshot(run, graph)
+                row.update({
+                    "current_node": snapshot["current_node"],
+                    "paused": snapshot["paused"],
+                    "interrupt": snapshot["interrupt"],
+                    "checkpoint_steps": snapshot["checkpoint_steps"],
+                    "last_checkpoint_at": snapshot["last_checkpoint_at"],
+                    "node_states": [
+                        {"name": node["name"], "status": node["status"]}
+                        for node in snapshot["nodes"]
+                    ],
+                })
+            except Exception as exc:  # a missing/corrupt checkpoint must not break the page
+                row["checkpoint_error"] = f"{type(exc).__name__}: {exc}"
+        rows.append(row)
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "nodes": WORKFLOW_NODES,
+        "runs": rows,
+        "delivery_mode": mail_delivery.delivery_mode(),
+    }
+
+
+@router.get("/admin/workflow/runs/{run_id}")
+def workflow_run_detail(run_id: int,
+                        user: User = Depends(require_roles("system_admin")),
+                        db: Session = Depends(get_db)):
+    run = db.get(ScreeningRun, run_id)
+    if not run:
+        raise HTTPException(status_code=404,
+                            detail={"code": "screening_not_found", "message": "Screening run not found."})
+    graph = build_workflow(db)
+    try:
+        snapshot = workflow_snapshot(run, graph)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={
+            "code": "checkpoint_unavailable",
+            "message": f"Could not read the workflow checkpoint ({type(exc).__name__}).",
+        })
+    state = snapshot["state"]
+    retrieved = state.get("retrieved_evidence") or []
+    assessments = state.get("assessments") or []
+    criteria = state.get("criteria") or []
+    embedding = state.get("embedding_metadata") or {}
+    privacy = state.get("privacy") or {}
+    timings = state.get("timings") or {}
+
+    rag_queries = []
+    for block in retrieved:
+        rag_queries.append({
+            "criterion": block.get("criterion"),
+            "type": block.get("type"),
+            "query": block.get("query"),
+            "passages": len(block.get("evidence") or []),
+        })
+
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "run": _run_stub(db, run),
+        "nodes": snapshot["nodes"],
+        "sequence": snapshot["sequence"],
+        "current_node": snapshot["current_node"],
+        "paused": snapshot["paused"],
+        "interrupt": snapshot["interrupt"],
+        "checkpoint_steps": snapshot["checkpoint_steps"],
+        "last_checkpoint_at": snapshot["last_checkpoint_at"],
+        "rag": {
+            "criteria_count": len(criteria),
+            "queries": rag_queries,
+            "evidence_blocks": len(retrieved),
+            "passages_selected": sum(len(block.get("evidence") or []) for block in retrieved),
+            "candidate_pool": run.retrieval_candidate_k,
+            "top_k": run.top_k,
+            "embedding_model": embedding.get("model") or run.embedding_model,
+            "chunks_indexed": embedding.get("chunks_indexed"),
+            "vector_index": embedding.get("index"),
+            "retrieval_seconds": timings.get("retrieval"),
+            "protected_attributes_removed": bool(privacy.get("protected_attributes")),
+        },
+        "database": {
+            "screening_run_id": run.id,
+            "resume_chunks_stored": (db.query(ResumeChunk)
+                                     .filter(ResumeChunk.resume_id == run.resume_id).count()),
+            "assessments_stored": (db.query(Assessment)
+                                   .filter(Assessment.screening_run_id == run.id).count()),
+            "audit_events": (db.query(AuditEvent)
+                             .filter(AuditEvent.correlation_id == run.correlation_id).count()),
+            "checkpoint_steps": snapshot["checkpoint_steps"],
+            "checkpoint_file": settings.checkpoint_db.name,
+        },
+        "state": {
+            "workflow_status": state.get("workflow_status"),
+            "assessments": len(assessments),
+            "errors": state.get("errors") or [],
+            "timings": timings,
+            "evidence_coverage": state.get("evidence_coverage") or {},
+            "validation": state.get("validation") or {},
+            "ai_recommendation": state.get("ai_recommendation") or {},
+            "human_decision_recorded": bool(state.get("human_decision")),
+            "reanalysis_count": state.get("reanalysis_count", 0),
+        },
+    }
 
 
 @router.get("/admin/me")

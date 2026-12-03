@@ -100,8 +100,8 @@ links, compliance/admin role gating and the four seeded roles.
 Verification on 2026-11-26:
 
 ```
-pytest -q  ->  90 passed, 1 deselected
-npm test   ->  4 passed (highlight utility)
+pytest -q  ->  131 passed, 1 deselected
+npm test   ->  6 passed (highlight + date utilities)
 npm run build  ->  clean production build
 scripts/evaluate_retrieval.py  ->  Recall@3 28/28, Precision@3 80/84
 scripts/evaluate_fairness.py   ->  1 counterfactual pair, 0 differences

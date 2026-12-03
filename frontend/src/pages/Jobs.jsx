@@ -7,6 +7,76 @@ import { formatIST } from "../utils/formatDate.js";
 
 const blankCriterion = () => ({ name: "", type: "mandatory", description: "", weight: 1 });
 
+// Built-in starting points for the create-job form. Selecting one only fills the fields; every
+// value stays editable and nothing is saved until the recruiter submits the form.
+const ROLE_TEMPLATES = [
+  {
+    key: "junior-python",
+    name: "Junior Python Backend Developer",
+    title: "Junior Python Backend Developer",
+    required_skills: "Python, REST APIs, SQL, Git",
+    description:
+      "Build and maintain backend services and HTTP APIs in Python. Work with relational databases, write tested code, and collaborate with senior engineers to ship reliable features.",
+    responsibilities:
+      "- Build backend services and REST endpoints in Python.\n- Write and maintain SQL queries and simple schema changes.\n- Write unit tests and fix defects found in review or testing.\n- Use Git for version control and participate in code reviews.\n- Document APIs and operational steps for the team.",
+    preferred_skills: "FastAPI, Docker, PostgreSQL, pytest, basic CI/CD",
+    experience_requirements:
+      "0–2 years of professional or project experience building backend services in Python. Strong fundamentals and evidence of working code are acceptable in place of formal experience.",
+    certifications:
+      "Optional. Any relevant Python or cloud certification is a plus, not a requirement.",
+    criteria: [
+      { name: "Python programming", type: "mandatory", description: "Build backend services in Python.", weight: 1 },
+      { name: "REST API development", type: "mandatory", description: "Design and implement HTTP APIs.", weight: 1 },
+      { name: "SQL", type: "mandatory", description: "Write queries and design simple schemas.", weight: 1 },
+      { name: "Testing and Git workflow", type: "preferred", description: "Write tests and use Git for version control.", weight: 0.5 },
+      { name: "FastAPI or Docker", type: "preferred", description: "Build or package services with FastAPI or Docker.", weight: 0.5 },
+    ],
+  },
+  {
+    key: "java-developer",
+    name: "Java Developer",
+    title: "Java Developer",
+    required_skills: "Java, Spring Boot, REST APIs, SQL, Git",
+    description:
+      "Design, build, and maintain Java services and REST APIs using Spring Boot. Work with relational databases, write tested code, and contribute to reliable, maintainable backend systems.",
+    responsibilities:
+      "- Develop Java services and REST APIs using Spring Boot.\n- Design and implement data access with SQL and relational databases.\n- Write unit and integration tests and resolve defects.\n- Participate in code reviews and follow version-control practices.\n- Troubleshoot production issues and document fixes.",
+    preferred_skills: "Microservices, Docker, Kubernetes, JUnit, Maven or Gradle, CI/CD",
+    experience_requirements:
+      "1–3 years of experience building Java backend services, or equivalent project work demonstrating Spring Boot and API development.",
+    certifications: "Optional. Java, Spring, or cloud certifications are a plus.",
+    criteria: [
+      { name: "Java programming", type: "mandatory", description: "Build backend services in Java.", weight: 1 },
+      { name: "Spring Boot", type: "mandatory", description: "Develop services and APIs with Spring Boot.", weight: 1 },
+      { name: "REST API development", type: "mandatory", description: "Design and implement HTTP APIs.", weight: 1 },
+      { name: "SQL and relational databases", type: "mandatory", description: "Write queries and model relational data.", weight: 1 },
+      { name: "Docker or CI/CD", type: "preferred", description: "Package or deploy services using Docker or CI/CD pipelines.", weight: 0.5 },
+    ],
+  },
+  {
+    key: "junior-data-analyst",
+    name: "Junior Data Analyst",
+    title: "Junior Data Analyst",
+    required_skills: "SQL, Excel, data visualization, basic statistics",
+    description:
+      "Collect, clean, and analyze data to answer business questions. Build clear reports and dashboards, write SQL queries, and communicate findings to non-technical stakeholders.",
+    responsibilities:
+      "- Write SQL queries to extract and validate data.\n- Clean and prepare datasets for analysis.\n- Build reports and dashboards for business stakeholders.\n- Summarize findings in clear written and visual formats.\n- Check data quality and document assumptions.",
+    preferred_skills: "Python (pandas), Power BI, Tableau, Looker, A/B testing basics",
+    experience_requirements:
+      "0–2 years of experience in data analysis, internships, or academic projects using SQL and spreadsheets. A portfolio of analysis work is welcome.",
+    certifications:
+      "Optional. Analytics, SQL, Power BI, or Tableau certifications are a plus.",
+    criteria: [
+      { name: "SQL querying", type: "mandatory", description: "Extract and validate data with SQL.", weight: 1 },
+      { name: "Data cleaning and preparation", type: "mandatory", description: "Clean and prepare datasets for analysis.", weight: 1 },
+      { name: "Data visualization and reporting", type: "mandatory", description: "Build clear reports or dashboards.", weight: 1 },
+      { name: "Basic statistics", type: "preferred", description: "Apply descriptive statistics to business questions.", weight: 0.5 },
+      { name: "Python or BI tools", type: "preferred", description: "Analyze data with Python or a BI tool such as Power BI or Tableau.", weight: 0.5 },
+    ],
+  },
+];
+
 export default function Jobs({ user }) {
   const [jobs, setJobs] = useState([]);
   const [screenings, setScreenings] = useState([]);
@@ -62,6 +132,40 @@ export default function Jobs({ user }) {
     setNotice(`Loaded rubric "${template.name}" v${template.version}. Adjust the job details before creating it.`);
     const panel = document.querySelector(".create-job");
     if (panel) panel.open = true;
+  };
+
+  const applyRoleTemplate = (key) => {
+    if (!key) return;
+    const template = ROLE_TEMPLATES.find((item) => item.key === key);
+    if (!template) return;
+    setForm((current) => ({
+      ...current,
+      title: template.title,
+      description: template.description,
+      responsibilities: template.responsibilities,
+      required_skills: template.required_skills,
+      preferred_skills: template.preferred_skills,
+      experience_requirements: template.experience_requirements,
+      certifications: template.certifications,
+      criteria: template.criteria.map((criterion) => ({ ...criterion })),
+    }));
+    setNotice(
+      `Loaded the ${template.name} template into the form. Every field stays editable, so change anything before creating the job.`
+    );
+  };
+
+  const clearForm = () => {
+    setForm({
+      title: "",
+      description: "",
+      responsibilities: "",
+      required_skills: "",
+      preferred_skills: "",
+      experience_requirements: "",
+      certifications: "",
+      criteria: [blankCriterion(), blankCriterion(), blankCriterion()],
+    });
+    setNotice("Cleared the form. You can start again or pick another role template.");
   };
 
   const saveAsTemplate = async (job) => {
@@ -220,6 +324,24 @@ export default function Jobs({ user }) {
           <summary>Create a new job</summary>
           <div className="create-body">
             <form onSubmit={submit} className="stack">
+              <div className="template-picker role-template-picker">
+                <label>Start from a role template
+                  <select
+                    value=""
+                    onChange={(event) => applyRoleTemplate(event.target.value)}
+                  >
+                    <option value="">Choose a role template…</option>
+                    {ROLE_TEMPLATES.map((template) => (
+                      <option key={template.key} value={template.key}>{template.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <span className="muted small">
+                  Fills every field below. Nothing is locked — edit, add, or clear any value before
+                  creating the job.
+                </span>
+                <button type="button" className="btn ghost small" onClick={clearForm}>Clear form</button>
+              </div>
               <div className="grid-2">
                 <label>Job title
                   <input required minLength={3} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Junior Python Backend Developer" />

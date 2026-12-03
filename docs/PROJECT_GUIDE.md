@@ -469,8 +469,8 @@ The backend never sends email. This keeps the human in control and avoids accide
 ### Verified on the current tree
 
 ```
-backend:  pytest -q                 → 90 passed, 1 deselected
-frontend: npm test                  → 4 passed (highlight utility)
+backend:  pytest -q                 → 131 passed, 1 deselected
+frontend: npm test                  → 6 passed (highlight + date utilities)
 frontend: npm run build             → clean production build
 ```
 

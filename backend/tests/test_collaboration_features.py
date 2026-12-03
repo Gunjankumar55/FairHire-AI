@@ -100,6 +100,48 @@ def test_action_card_send_is_confirmed_and_stored_in_simulated_outbox(client, he
     assert outbox[0]["subject"] == "Next step"
 
 
+def test_recruiter_sees_plain_language_progress_and_pause_point(client, headers_for):
+    _, _, run = _run(client, headers_for)
+    response = client.get(
+        f"/screenings/{run['id']}/progress", headers=headers_for("recruiter")
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["paused"] is True
+    assert body["current_step"] == "human_review"
+    assert body["completed_steps"] == 4
+    assert body["steps"][4]["status"] == "paused"
+    assert body["steps"][4]["label"] == "Waiting for your decision"
+    assert "resume_processing" not in " ".join(step["label"] for step in body["steps"])
+    assert "pause" in body["message"].lower()
+
+
+def test_admin_can_inspect_live_workflow_nodes_and_rag_flow(client, headers_for):
+    _, _, run = _run(client, headers_for)
+    admin = headers_for("system_admin")
+
+    denied = client.get("/admin/workflow/activity", headers=headers_for("recruiter"))
+    assert denied.status_code == 403
+
+    activity = client.get("/admin/workflow/activity", headers=admin)
+    assert activity.status_code == 200, activity.text
+    row = next(item for item in activity.json()["runs"] if item["id"] == run["id"])
+    assert row["paused"] is True
+    assert row["current_node"] == "human_review"
+
+    detail = client.get(f"/admin/workflow/runs/{run['id']}", headers=admin)
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["paused"] is True
+    assert body["rag"]["criteria_count"] >= 3
+    assert body["rag"]["passages_selected"] > 0
+    assert body["database"]["resume_chunks_stored"] > 0
+    states = {node["name"]: node["status"] for node in body["nodes"]}
+    assert states["human_review"] == "paused"
+    assert states["resume_processing"] == "completed"
+    assert states["reporting"] == "pending"
+
+
 def test_recruiter_can_hand_a_task_to_hr_and_hr_resolves_it(client, headers_for):
     _, _, run = _run(client, headers_for, decision="interview")
     delegated = client.post(

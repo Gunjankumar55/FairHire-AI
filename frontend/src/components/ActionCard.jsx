@@ -17,6 +17,7 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [sendResult, setSendResult] = useState(null);
   const [handoff, setHandoff] = useState({ open: false, note: "" });
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
 
   const send = async () => {
     if (!confirmed) return;
-    setBusy("send"); setError(""); setNotice("");
+    setBusy("send"); setError(""); setNotice(""); setSendResult(null);
     try {
       const result = await api(`/screenings/${screeningId}/communication/send`, {
         method: "POST",
@@ -61,14 +62,20 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
           confirmed: true,
         },
       });
+      setSendResult(result);
+      setConfirmed(false);
       setNotice(
         result.delivery_mode === "simulated"
-          ? "Recorded in the local outbox as simulated sent. No e-mail left the application."
+          ? "Saved to the local outbox as a simulated send. No e-mail left the application."
           : `Message sent through ${result.delivery_mode}.`
       );
-      if (onDone) onDone(result);
     } catch (e) { setError(e.message); }
     finally { setBusy(""); }
+  };
+
+  const finish = () => {
+    if (onDone) onDone(sendResult);
+    else onClose();
   };
 
   const handToHr = async () => {
@@ -105,6 +112,24 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
 
         {error && <div className="alert error">{error}</div>}
         {notice && <div className="alert success">{notice}</div>}
+        {sendResult && (
+          <div className={`delivery-result ${sendResult.delivery_mode === "simulated" ? "simulated" : "live"}`} role="status">
+            <div className="delivery-result-head">
+              <span className={`badge ${sendResult.delivery_mode === "simulated" ? "amber" : "green"}`}>
+                {sendResult.delivery_mode === "simulated" ? "Simulated delivery" : `Delivered via ${sendResult.delivery_mode}`}
+              </span>
+              <span className="muted small">Outbox message #{sendResult.message?.id}</span>
+            </div>
+            <p className="mb-0">
+              <strong>{sendResult.message?.subject}</strong> to {sendResult.message?.recipient}
+            </p>
+            <p className="muted small mb-0">
+              {sendResult.delivery_mode === "simulated"
+                ? "A copy is stored in the local outbox and audit trail. No external e-mail provider is configured, so nothing was delivered."
+                : "The mail provider accepted this message. A copy remains in the outbox for audit."}
+            </p>
+          </div>
+        )}
         {!draft && !error && <div className="empty">Preparing the editable draft…</div>}
 
         {draft && (
@@ -114,8 +139,26 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
                 Decision: {decision}
               </span>
               <span className="badge amber">Draft source: {draft.source === "ai" ? "AI-assisted" : "template"}</span>
+              <span className={`badge ${["smtp", "brevo"].includes(draft.delivery_mode) ? "green" : draft.delivery_mode === "simulated" ? "slate" : "red"}`}>
+                {["smtp", "brevo"].includes(draft.delivery_mode)
+                  ? `E-mail delivery: ${draft.delivery_mode}`
+                  : draft.delivery_mode === "simulated"
+                    ? "Demo mode: simulated delivery"
+                    : "E-mail settings incomplete"}
+              </span>
               <span className="muted small">Audit rationale: {draft.rationale || "—"}</span>
             </div>
+            {draft.delivery_mode === "simulated" && (
+              <div className="alert info" role="status">
+                No mail provider is configured, so a confirmed send is stored in the local outbox
+                and audit trail but no external e-mail is delivered.
+              </div>
+            )}
+            {draft.delivery_mode && !["smtp", "brevo", "simulated"].includes(draft.delivery_mode) && (
+              <div className="alert error" role="status">
+                E-mail settings are incomplete. Fix the provider configuration before sending.
+              </div>
+            )}
 
             <div className="grid-2">
               <label>Candidate e-mail
@@ -144,23 +187,30 @@ export default function ActionCard({ screeningId, candidate, recipient, decision
               </div>
             )}
 
-            <label className="check-line">
-              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-              <span>I reviewed this message and confirm this one action.</span>
-            </label>
+            {!sendResult && (
+              <label className="check-line">
+                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                <span>I reviewed this message and confirm this one action.</span>
+              </label>
+            )}
 
             <div className="row action-buttons">
-              <button className="btn" disabled={!confirmed || busy !== ""} onClick={send}>
-                {busy === "send" ? "Sending…" : "Confirm & send e-mail"}
-              </button>
+              {!sendResult && (
+                <button className="btn" disabled={!confirmed || busy !== ""} onClick={send}>
+                  {busy === "send" ? "Sending…" : "Confirm & send e-mail"}
+                </button>
+              )}
+              {sendResult && <button className="btn" onClick={finish}>Done · close and refresh</button>}
               <button className="btn ghost" disabled={busy !== ""} onClick={() => setHandoff({ ...handoff, open: !handoff.open })}>
                 Hand to HR Operations
               </button>
-              <button className="btn ghost" disabled={busy !== ""} onClick={onClose}>Keep as draft</button>
+              <button className="btn ghost" disabled={busy !== ""} onClick={sendResult ? finish : onClose}>
+                {sendResult ? "Close" : "Keep as draft"}
+              </button>
             </div>
             <p className="muted small mb-0">
-              Delivery is simulated unless a mail provider is configured; every message is stored in
-              the audit trail and in the outbox.
+              Delivery is simulated unless a mail provider is configured; every confirmed message is
+              stored in the audit trail and in the outbox, and the result stays visible until you close it.
             </p>
 
             {handoff.open && (

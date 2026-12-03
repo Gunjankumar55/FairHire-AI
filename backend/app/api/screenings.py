@@ -32,6 +32,7 @@ from app.services.assessment import LLMError, get_llm_client, pairwise_evidence_
 from app.services.communication import (build_calendar_invite, draft_candidate_email,
                                         extract_email)
 from app.services.links import extract_links
+from app.services.workflow_progress import RECRUITER_STEPS, WORKFLOW_NODES, workflow_snapshot
 
 router = APIRouter(tags=["screenings"])
 logger = logging.getLogger(__name__)
@@ -437,6 +438,80 @@ def get_screening(screening_id: int, user: User = Depends(get_current_user),
     return _run_detail(run, db)
 
 
+@router.get("/screenings/{screening_id}/progress")
+def screening_progress(screening_id: int, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    """Plain-language progress through the six-step screening workflow.
+
+    This is deliberately presentation-only: it shows friendly step names and the pause point,
+    never the technical node names or RAG internals used by the admin monitor.
+    """
+    run = db.get(ScreeningRun, screening_id)
+    if not run:
+        raise _err(404, "screening_not_found", "Screening run not found.")
+
+    try:
+        snapshot = workflow_snapshot(run, build_workflow(db))
+        node_rows = snapshot["nodes"]
+        paused = snapshot["paused"]
+        current_node = snapshot["current_node"]
+    except Exception:
+        # A missing checkpoint should not hide the run; fall back to the persisted status.
+        paused = run.status in ("awaiting_review", "manual_review", "failed")
+        current_node = "human_review" if paused else None
+        node_rows = []
+        for index, meta in enumerate(WORKFLOW_NODES):
+            if run.status == "completed":
+                status = "completed"
+            elif paused and index < 4:
+                status = "completed"
+            elif paused and index == 4:
+                status = "paused"
+            else:
+                status = "pending"
+            node_rows.append({**meta, "status": status})
+
+    steps = []
+    for node in node_rows:
+        friendly = RECRUITER_STEPS[node["name"]]
+        status = {
+            "completed": "done",
+            "paused": "paused",
+            "running": "current",
+            "skipped": "skipped",
+            "pending": "upcoming",
+        }.get(node["status"], "upcoming")
+        steps.append({
+            "key": node["name"],
+            "label": friendly["label"],
+            "description": friendly["description"],
+            "status": status,
+            "at": node.get("finished_at") or node.get("started_at"),
+        })
+
+    done = sum(step["status"] == "done" for step in steps)
+    current = next((step for step in steps if step["status"] in ("paused", "current")), None)
+    if run.status == "completed":
+        message = "Screening complete. The report is ready."
+    elif current and current["status"] == "paused":
+        message = "Screening paused for your decision. Review the evidence and record the next step."
+    elif current:
+        message = f"Step {steps.index(current) + 1} of {len(steps)} is running: {current['label']}."
+    else:
+        message = "Screening is queued."
+
+    return {
+        "screening_id": run.id,
+        "status": run.status,
+        "paused": paused,
+        "current_step": current["key"] if current else None,
+        "completed_steps": done,
+        "total_steps": len(steps),
+        "message": message,
+        "steps": steps,
+    }
+
+
 @router.post("/screenings/{screening_id}/review")
 def review_screening(
     screening_id: int,
@@ -585,6 +660,7 @@ def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, not
         "decision": decision,
         "rationale": run.decision.rationale if run.decision else "",
         "calendar": calendar,
+        "delivery_mode": mail_delivery.delivery_mode(),
     }
 
 

@@ -203,6 +203,26 @@ def _datetime_iso(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
+def _store_outbox(db: Session, *, case: HRCase, run: ScreeningRun | None, kind: str,
+                  recipient: str, subject: str, body: str, delivery: str, user_id: int,
+                  offer_letter_id: int | None = None) -> OutboxMessage:
+    """Keep one auditable outbox copy for every confirmed HR e-mail."""
+    message = OutboxMessage(
+        offer_letter_id=offer_letter_id,
+        hr_case_id=case.id,
+        screening_run_id=run.id if run else None,
+        kind=kind,
+        recipient=recipient,
+        subject=subject.strip()[:200],
+        body=body,
+        status="SENT_TO_CANDIDATE",
+        delivery_mode=delivery,
+        created_by=user_id,
+    )
+    db.add(message)
+    return message
+
+
 def _case_payload(db: Session, case: HRCase) -> dict:
     run, job, resume, candidate = _candidate_details(db, case)
     interview = case.interview
@@ -540,12 +560,18 @@ def send_interview_invitation(case_id: int, user: User = Depends(require_roles("
     delivery = _deliver(recipient, subject, body)
     interview.invitation_sent_at = datetime.now(timezone.utc)
     interview.delivery_mode = delivery
+    message = _store_outbox(
+        db, case=case, run=run, kind="interview_invitation", recipient=recipient,
+        subject=subject, body=body, delivery=delivery, user_id=user.id,
+    )
     audit.record(db, user=user, action="hr.interview_invitation_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
                  detail={"recipient": recipient, "mode": interview.mode,
                          "delivery_mode": delivery})
     db.commit()
+    db.refresh(message)
     return {"sent": True, "delivery_mode": delivery,
+            "outbox_message": _outbox_payload(message),
             "case": _case_payload(db, case)}
 
 
@@ -576,12 +602,18 @@ def request_document(case_id: int, document_id: int, recipient: str | None = Non
     document.request_sent_at = datetime.now(timezone.utc)
     document.delivery_mode = delivery
     document.updated_by = user.id
+    message = _store_outbox(
+        db, case=case, run=run, kind="document_request", recipient=address,
+        subject=subject, body=body, delivery=delivery, user_id=user.id,
+    )
     audit.record(db, user=user, action="hr.document_request_sent", entity_type="hr_document",
                  entity_id=document.id, correlation_id=run.correlation_id if run else "",
                  detail={"document_type": document.document_type, "recipient": address,
                          "delivery_mode": delivery})
     db.commit()
+    db.refresh(message)
     return {"sent": True, "delivery_mode": delivery,
+            "outbox_message": _outbox_payload(message),
             "case": _case_payload(db, case)}
 
 
@@ -739,19 +771,11 @@ def send_offer(case_id: int, recipient: str | None = None,
     case.application_status = "onboarding"
     if letter:
         letter.status = "SENT_TO_CANDIDATE"
-    message = OutboxMessage(
-        offer_letter_id=letter.id if letter else None,
-        hr_case_id=case.id,
-        screening_run_id=run.id if run else None,
-        kind="offer",
-        recipient=address,
-        subject=case.offer_subject,
-        body=case.offer_body,
-        status="SENT_TO_CANDIDATE",
-        delivery_mode=delivery,
-        created_by=user.id,
+    message = _store_outbox(
+        db, case=case, run=run, kind="offer", recipient=address,
+        subject=case.offer_subject, body=case.offer_body, delivery=delivery,
+        user_id=user.id, offer_letter_id=letter.id if letter else None,
     )
-    db.add(message)
     audit.record(db, user=user, action="hr.offer_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
                  detail={"recipient": address, "delivery_mode": delivery,
@@ -905,9 +929,16 @@ def send_joining_letter(case_id: int, recipient: str | None = None,
     case.joining_letter_status = "sent"
     case.joining_sent_at = datetime.now(timezone.utc)
     case.joining_delivery_mode = delivery
+    message = _store_outbox(
+        db, case=case, run=run, kind="joining_letter", recipient=address,
+        subject=case.joining_subject, body=case.joining_body, delivery=delivery,
+        user_id=user.id,
+    )
     audit.record(db, user=user, action="hr.joining_letter_sent", entity_type="hr_case",
                  entity_id=case.id, correlation_id=run.correlation_id if run else "",
                  detail={"recipient": address, "delivery_mode": delivery})
     db.commit()
+    db.refresh(message)
     return {"sent": True, "delivery_mode": delivery,
+            "outbox_message": _outbox_payload(message),
             "case": _case_payload(db, case)}

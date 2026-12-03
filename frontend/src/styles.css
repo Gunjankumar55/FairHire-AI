@@ -746,6 +746,9 @@ details.quote blockquote { margin-top: 8px; }
 /* ---------- rubric templates ---------- */
 .template-picker { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .template-picker label { min-width: 260px; flex: 1; }
+.role-template-picker { align-items: center; border-color: var(--blue-line); background: var(--blue-bg); }
+.role-template-picker .muted { flex: 2; min-width: 240px; }
+.role-template-picker .btn { flex: 0 0 auto; }
 .template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
 .template-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
 
@@ -792,5 +795,67 @@ details.quote blockquote { margin-top: 8px; }
 .email-preview-head { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 13px; }
 .email-preview pre { white-space: pre-wrap; font-family: inherit; font-size: 14px; padding: 14px; margin: 0; max-height: 50vh; overflow-y: auto; }
 
-@media (max-width: 1100px) { .kanban { grid-template-columns: repeat(3, minmax(210px, 1fr)); } }
-@media (max-width: 700px) { .kanban, .digest-grid, .template-grid { grid-template-columns: 1fr; } .modal { padding: 14px; } }
+/* ---------- admin live workflow monitor ---------- */
+.workflow-run-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.workflow-nodes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.workflow-node { position: relative; display: flex; gap: 8px; border: 1px solid var(--line); border-top: 4px solid var(--line-strong); border-radius: 10px; padding: 10px; background: var(--panel); }
+.workflow-node.completed { border-top-color: var(--green); }
+.workflow-node.paused { border-top-color: var(--amber); background: var(--amber-bg); }
+.workflow-node.running { border-top-color: var(--blue); background: var(--blue-bg); }
+.workflow-node.skipped { border-top-color: var(--slate); opacity: 0.8; }
+.workflow-node-step { font-size: 11px; font-weight: 700; color: var(--muted); }
+.workflow-node-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.workflow-node-body strong { font-size: 12.5px; line-height: 1.25; }
+.workflow-node-body p { margin: 0; font-size: 11.5px; }
+.workflow-node-body .badge { align-self: flex-start; font-size: 10px; padding: 1px 6px; }
+.workflow-node-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 10.5px; color: var(--muted); }
+.workflow-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.workflow-fact-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
+.workflow-fact-card h3 { margin: 0; font-size: 14px; }
+.workflow-fact-card .facts { gap: 6px; }
+.workflow-query-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+.workflow-query-list li { border-top: 1px solid var(--line); padding-top: 7px; font-size: 12px; }
+.workflow-selected-row { background: var(--blue-bg); }
+
+/* ---------- mail delivery feedback ---------- */
+.delivery-result { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.delivery-result.live { border-color: var(--green-line); background: var(--green-bg); }
+.delivery-result.simulated { border-color: var(--amber-line); background: var(--amber-bg); }
+.delivery-result-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+.delivery-history { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.delivery-history h4 { margin: 0; font-size: 14px; }
+.delivery-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.delivery-list li { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; background: var(--panel-2); }
+.delivery-list li > div { min-width: 0; }
+.outbox-panel { border-color: var(--blue-line); }
+
+/* ---------- recruiter screening progress ---------- */
+.screening-progress { border-color: var(--line); }
+.screening-progress.is-paused { border-color: var(--amber-line); }
+.progress-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.progress-step { display: flex; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--panel-2); }
+.progress-step p { margin: 3px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+.progress-step strong { font-size: 12.5px; }
+.progress-dot { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; border: 1px solid var(--line-strong); background: var(--panel); color: var(--muted); }
+.progress-step.done { border-color: var(--green-line); background: var(--green-bg); }
+.progress-step.done .progress-dot { border-color: var(--green); color: #fff; background: var(--green); }
+.progress-step.paused { border-color: var(--amber-line); background: var(--amber-bg); }
+.progress-step.paused .progress-dot { border-color: var(--amber); color: #fff; background: var(--amber); }
+.progress-step.current { border-color: var(--blue-line); background: var(--blue-bg); }
+.progress-step.current .progress-dot { border-color: var(--blue); color: #fff; background: var(--blue); }
+.progress-step.skipped { opacity: 0.7; border-style: dashed; }
+.progress-step.upcoming .progress-dot { background: transparent; }
+
+@media (max-width: 1100px) {
+  .kanban { grid-template-columns: repeat(3, minmax(210px, 1fr)); }
+  .workflow-nodes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .workflow-facts { grid-template-columns: 1fr; }
+  .progress-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .kanban, .digest-grid, .template-grid { grid-template-columns: 1fr; }
+  .workflow-nodes { grid-template-columns: 1fr; }
+  .progress-steps { grid-template-columns: 1fr; }
+  .delivery-list li { flex-direction: column; }
+  .modal { padding: 14px; }
+}

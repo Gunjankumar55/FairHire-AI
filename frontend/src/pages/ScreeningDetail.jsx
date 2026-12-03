@@ -72,6 +72,8 @@ export default function ScreeningDetail({ user }) {
   const [confirmed, setConfirmed] = useState(false);
   const [outreachBusy, setOutreachBusy] = useState(false);
   const [actionCard, setActionCard] = useState(null);
+  const [outbox, setOutbox] = useState([]);
+  const [progress, setProgress] = useState(null);
 
   const load = () => api(`/screenings/${id}`).then((data) => {
     setRun(data);
@@ -87,6 +89,31 @@ export default function ScreeningDetail({ user }) {
     ));
   }).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]);
+
+  useEffect(() => {
+    api(`/screenings/${id}/outbox`)
+      .then(setOutbox)
+      .catch(() => setOutbox([]));
+  }, [id, run?.status, actionCard]);
+
+  useEffect(() => {
+    let active = true;
+    let timer = null;
+    const fetchProgress = () => api(`/screenings/${id}/progress`)
+      .then((data) => {
+        if (!active) return;
+        setProgress(data);
+        const settled = data.paused || ["completed", "failed"].includes(data.status);
+        if (settled && timer) { clearInterval(timer); timer = null; }
+        if (!settled) load();
+      })
+      .catch(() => { if (active) setProgress(null); });
+
+    fetchProgress();
+    timer = setInterval(fetchProgress, 4000);
+    return () => { active = false; if (timer) clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, run?.status]);
 
   const reviewRationale = decisionRationale(review.reason, review.notes);
 
@@ -269,6 +296,39 @@ export default function ScreeningDetail({ user }) {
           {finalDecision && <div className="muted small">Recorded by recruiter</div>}
         </div>
       </header>
+
+      {progress && (
+        <section className={`panel screening-progress ${progress.paused ? "is-paused" : ""}`}>
+          <div className="panel-head">
+            <div>
+              <h2>Screening progress</h2>
+              <p className="muted small mb-0">{progress.message}</p>
+            </div>
+            <span className="pill">
+              {progress.completed_steps} of {progress.total_steps} steps done
+            </span>
+          </div>
+          <ol className="progress-steps">
+            {progress.steps.map((step, index) => (
+              <li key={step.key} className={`progress-step ${step.status}`}>
+                <span className="progress-dot">
+                  {step.status === "done" ? "✓" : step.status === "paused" ? "!" : index + 1}
+                </span>
+                <div>
+                  <strong>{step.label}</strong>
+                  <p>{step.description}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {progress.paused && (
+            <div className="alert warn" role="status">
+              The screening is paused at <strong>{progress.steps.find((step) => step.status === "paused")?.label}</strong>.
+              Nothing is finalised until the recruiter records a decision with a reason.
+            </div>
+          )}
+        </section>
+      )}
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
@@ -827,6 +887,35 @@ export default function ScreeningDetail({ user }) {
                     </button>
                   </div>
                 )}
+
+                <div className="delivery-history">
+                  <div className="row space-between" style={{ gap: 10 }}>
+                    <h4>Delivery history</h4>
+                    <span className="muted small">{outbox.length} confirmed message{outbox.length === 1 ? "" : "s"}</span>
+                  </div>
+                  {!outbox.length ? (
+                    <p className="muted small mb-0">
+                      No confirmed e-mail has been recorded for this candidate yet. Nothing is sent
+                      until the recruiter confirms an action.
+                    </p>
+                  ) : (
+                    <ul className="delivery-list">
+                      {outbox.map((message) => (
+                        <li key={message.id}>
+                          <div>
+                            <strong>{message.subject}</strong>
+                            <div className="muted small">
+                              To {message.recipient} · {formatIST(message.created_at)} · outbox #{message.id}
+                            </div>
+                          </div>
+                          <span className={`badge ${message.delivery_mode === "simulated" ? "amber" : "green"}`}>
+                            {message.delivery_mode === "simulated" ? "Simulated · no e-mail sent" : `Sent via ${message.delivery_mode}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                   </>
                 )}
               </div>
@@ -901,7 +990,7 @@ export default function ScreeningDetail({ user }) {
           candidate={actionCard.candidate}
           recipient={actionCard.recipient}
           decision={actionCard.decision}
-          onClose={() => setActionCard(null)}
+          onClose={() => { setActionCard(null); load(); }}
           onDone={() => { setActionCard(null); load(); }}
         />
       )}

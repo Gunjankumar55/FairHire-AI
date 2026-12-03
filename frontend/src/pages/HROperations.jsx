@@ -9,6 +9,20 @@ const EMPTY_TEMPLATES = {
   joining: { subject_template: "", body_template: "", available_fields: [] },
 };
 
+const OUTBOX_KIND_LABEL = {
+  interview_invitation: "Interview invitation",
+  document_request: "Document request",
+  offer: "Offer letter",
+  joining_letter: "Joining letter",
+  decision: "Candidate decision",
+};
+
+function deliveryLabel(message) {
+  return message.delivery_mode === "simulated"
+    ? "Simulated · no e-mail sent"
+    : `Sent via ${message.delivery_mode}`;
+}
+
 function localDateTime(value) {
   if (!value) return "";
   const date = new Date(value);
@@ -231,6 +245,7 @@ export default function HROperations({ approvalsOnly = false }) {
       if (!interviewScheduleSaved) await persistInterview();
       const result = await api(`/hr/cases/${selectedCase.id}/interview/invite`, { method: "POST" });
       if (result?.case?.interview) applyInterview(result.case.interview);
+      if (result?.outbox_message) setOutboxMessage(result.outbox_message);
       setNotice(deliverySuccess("Interview invitation"));
       await load();
     } catch (e) {
@@ -240,14 +255,15 @@ export default function HROperations({ approvalsOnly = false }) {
     }
   };
 
-  const requestDocument = (document) => {
+  const requestDocument = async (document) => {
     if (!selectedCase) return;
     if (!confirmDelivery(`${document.label} request`)) return;
     const recipient = encodeURIComponent(email);
     const query = recipient ? `?recipient=${recipient}` : "";
-    perform(`document-${document.id}`, `/hr/cases/${selectedCase.id}/documents/${document.id}/request${query}`, {
+    const result = await perform(`document-${document.id}`, `/hr/cases/${selectedCase.id}/documents/${document.id}/request${query}`, {
       method: "POST",
     }, deliverySuccess(`${document.label} request`));
+    if (result?.outbox_message) setOutboxMessage(result.outbox_message);
   };
 
   const saveDocument = (document) => {
@@ -346,12 +362,16 @@ export default function HROperations({ approvalsOnly = false }) {
     }, "Joining letter sent to the hiring manager for approval.");
   };
 
-  const sendJoining = () => {
+  const sendJoining = async () => {
     if (!selectedCase) return;
     if (!confirmDelivery("approved joining letter")) return;
-    perform(`joining-${selectedCase.id}`, `/hr/cases/${selectedCase.id}/joining-letter/send?recipient=${encodeURIComponent(email)}`, {
-      method: "POST",
-    }, deliverySuccess("Approved joining letter"));
+    const result = await perform(
+      `joining-${selectedCase.id}`,
+      `/hr/cases/${selectedCase.id}/joining-letter/send?recipient=${encodeURIComponent(email)}`,
+      { method: "POST" },
+      deliverySuccess("Approved joining letter")
+    );
+    if (result?.outbox_message) setOutboxMessage(result.outbox_message);
   };
 
   const updateTemplate = () => {
@@ -490,6 +510,43 @@ export default function HROperations({ approvalsOnly = false }) {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+      {!!(data.outbox || []).length && (
+        <section className="panel outbox-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Recent outgoing messages</h2>
+              <p className="muted small mb-0">
+                Every confirmed e-mail is stored here. “Simulated” means it was recorded for the demo
+                but no external e-mail was delivered.
+              </p>
+            </div>
+            <span className="pill">{data.outbox.length} stored</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Message</th><th>Type</th><th>Recipient</th><th>Delivery</th><th /></tr></thead>
+              <tbody>
+                {data.outbox.map((message) => (
+                  <tr key={message.id}>
+                    <td>
+                      <strong>{message.subject}</strong>
+                      <div className="muted small">{formatIST(message.created_at)} · outbox #{message.id}</div>
+                    </td>
+                    <td className="small">{OUTBOX_KIND_LABEL[message.kind] || message.kind}</td>
+                    <td className="small">{message.recipient}</td>
+                    <td>
+                      <span className={`badge ${message.delivery_mode === "simulated" ? "amber" : "green"}`}>
+                        {deliveryLabel(message)}
+                      </span>
+                    </td>
+                    <td><button className="btn ghost small" disabled={busy !== ""} onClick={() => openOutbox(message.id)}>Preview</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
       {!!(pendingInterviews.length || pendingProcessing.length) && (
@@ -826,10 +883,13 @@ export default function HROperations({ approvalsOnly = false }) {
           <div className="modal outbox-modal">
             <div className="modal-head">
               <div>
-                <div className="eyebrow">Local outbox · {outboxMessage.status}</div>
+                <div className="eyebrow">Outbox message #{outboxMessage.id} · {outboxMessage.status}</div>
                 <h2>{outboxMessage.subject}</h2>
                 <p className="muted small mb-0">
-                  To {outboxMessage.recipient} · delivery {outboxMessage.delivery_mode} · {formatIST(outboxMessage.created_at)}
+                  To {outboxMessage.recipient} · {formatIST(outboxMessage.created_at)} ·{" "}
+                  <span className={`badge ${outboxMessage.delivery_mode === "simulated" ? "amber" : "green"}`}>
+                    {deliveryLabel(outboxMessage)}
+                  </span>
                 </p>
               </div>
               <button className="btn ghost small" onClick={() => setOutboxMessage(null)}>✕</button>
@@ -846,8 +906,9 @@ export default function HROperations({ approvalsOnly = false }) {
               <button className="btn ghost" onClick={() => setOutboxMessage(null)}>Close</button>
             </div>
             <p className="muted small mb-0">
-              This message is stored in SQLite. No SMTP server is required; simulated delivery means
-              nothing left the application.
+              {outboxMessage.delivery_mode === "simulated"
+                ? "This message is stored in the local SQLite outbox. Simulated delivery means no external e-mail left the application."
+                : `This message was delivered through ${outboxMessage.delivery_mode}. A copy is retained in the outbox for audit.`}
             </p>
           </div>
         </div>

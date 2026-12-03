@@ -127,6 +127,9 @@ def test_hr_role_can_schedule_and_send_interview_but_cannot_select(
     completed_interview = next(row for row in dashboard["cases"] if row["id"] == case["id"])
     assert completed_interview["decision_details"]["type"] == "interview"
     assert completed_interview["interview"]["invitation_sent_at"]
+    outbox = client.get("/hr/outbox", headers=headers_for("hr_operations")).json()
+    assert outbox[0]["kind"] == "interview_invitation"
+    assert outbox[0]["delivery_mode"] == "simulated"
 
     pipeline = client.get(f"/jobs/{job['id']}/pipeline").json()
     row = next(item for item in pipeline["candidates"] if item["screening_id"] == run["id"])
@@ -158,6 +161,8 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     requested_document = next(row for row in requested_case["documents"] if row["id"] == document["id"])
     assert requested_document["required"] is True
     assert "secure document-submission channel" in sent[-1][2]
+    outbox = client.get("/hr/outbox", headers=headers_for("hr_operations")).json()
+    assert outbox[0]["kind"] == "document_request"
 
     submitted = client.patch(
         f"/hr/cases/{case['id']}/documents/{document['id']}",
@@ -229,6 +234,7 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert offer_sent.json()["delivery_mode"] == "simulated"
     assert offer_sent.json()["case"]["offer"]["delivery_mode"] == "simulated"
     assert offer_sent.json()["case"]["application_status"] == "onboarding"
+    assert offer_sent.json()["outbox_message"]["kind"] == "offer"
 
     incomplete = client.post(
         f"/hr/cases/{case['id']}/joining-letter/preview",
@@ -271,6 +277,7 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert joining_sent.status_code == 200
     assert joining_sent.json()["delivery_mode"] == "simulated"
     assert joining_sent.json()["case"]["onboarding"]["joining_delivery_mode"] == "simulated"
+    assert joining_sent.json()["outbox_message"]["kind"] == "joining_letter"
 
     marked_joined = client.put(
         f"/hr/cases/{case['id']}/onboarding",

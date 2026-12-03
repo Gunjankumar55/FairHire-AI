@@ -24,7 +24,7 @@ TCS Xplore League semifinals · deadline 1 December 2026
 | Core functional workflow | 15% | Implemented + tested |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 100 passed, 1 deselected |
+| Testing and error handling | 10% | 131 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -38,6 +38,18 @@ LLM: Google Gemini (default `gemini-3.5-flash-lite`, configurable via `LLM_MODEL
 Tests: pytest · API verification: Postman
 
 **Backend-only LLM:** React never calls Gemini and never sees secrets. All model requests pass through FastAPI.
+
+---
+
+## Demo features
+
+- **Role-start job templates** — Python Developer, Java Developer, and Junior Data Analyst templates prefill every create-job field, then stay fully editable.
+- **Live screening workflow monitor (admin)** — reads the persisted LangGraph checkpoints and shows each of the six nodes, the `human_review` pause, RAG retrieval facts, and database persistence without changing the run.
+- **Plain-language progress for recruiters** — the candidate screening page shows friendly step names, live polling, and the exact pause point, without exposing technical internals.
+- **Visible delivery receipts** — confirmed candidate e-mails keep their delivery mode and outbox ID on screen instead of disappearing when a modal closes.
+- **Per-candidate delivery history** — each screening lists every confirmed message and whether it was simulated or delivered.
+- **HR outgoing-message outbox** — interview invitations, document requests, offers, joining letters, and candidate decisions are all recorded and previewable.
+- **Optional real delivery** — Brevo or SMTP is used when configured; otherwise messages are clearly labelled **simulated** and never claimed as sent.
 
 ---
 
@@ -56,7 +68,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 101 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 131 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -94,15 +106,18 @@ are enforced server-side; resource permission changes take effect immediately.
 Recruiter uploads associated with an approved job create an `Applied` application immediately. When
 screening starts, that same application advances to `Screening`; recruiter decisions synchronize its
 status and decision type into the HR dashboard. Interview decisions remain visible in HR coordination
-until an invitation is simulated as sent. Only recruiters can make final candidate decisions. HR
+until an invitation is confirmed as sent. Only recruiters can make final candidate decisions. HR
 coordinates interviews and post-selection processing, and a hiring manager must approve offer and
 joining letters before HR can mark them sent.
 
-HR email actions run in simulated mode: interview invitations, document requests, offers, and joining
-letters update workflow status and audit history, but no email is delivered and no SMTP configuration
-is used. A hiring manager must still approve offer and joining-letter drafts before HR can mark them
-simulated as sent. After the candidate accepts an offer and HR records a joining date, HR can prepare
-the joining letter; background and bank-check status remains visible but does not block this demo flow.
+HR e-mail actions use Brevo when `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` are set, or SMTP when a full
+SMTP configuration is present. With no provider configured, interview invitations, document requests,
+offers, joining letters, and candidate decision e-mails are recorded as **simulated** deliveries and
+clearly labelled in the UI; nothing is silently claimed as sent. Every confirmed message is stored in
+the outbox with its delivery mode, and the HR dashboard lists all outgoing messages with a preview.
+A hiring manager must still approve offer and joining-letter drafts before HR can send them. After the
+candidate accepts an offer and HR records a joining date, HR can prepare the joining letter;
+background and bank-check status remains visible but does not block this demo flow.
 FairHire tracks document types, requests, verification status, and rejection reasons,
 but does not upload or store PAN, Aadhaar, bank, or other sensitive document contents; candidates must
 use the organization's secure submission channel.
@@ -163,7 +178,7 @@ backend/app/api/screenings.py       /screenings, /screenings/{id}/review, /repor
 backend/app/api/compliance.py       /compliance/dashboard, /compliance/governance (HR governance workspace APIs)
 backend/app/api/admin.py            /admin/overview, /admin/users/{id}
 backend/app/api/hr.py               HR dashboard, interview/document workflows, letters, onboarding
-backend/app/services/mail_delivery.py simulated HR email delivery (no network transport)
+backend/app/services/mail_delivery.py optional Brevo/SMTP delivery with a labelled simulated fallback
 backend/app/api/labs.py             GET /evaluation, GET /fairness (read docs/*.json)
 backend/app/services/pdf_parser.py  PyMuPDF extraction, pages + sections
 backend/app/services/chunking.py    section-aware chunking with page metadata
@@ -194,7 +209,7 @@ docs/testing/postman_collection.json API verification
 ## Test results (verified)
 
 ```
-pytest -q               ->  90 passed, 1 deselected (integration marker)
+pytest -q               ->  131 passed, 1 deselected (integration marker)
 pytest -m integration   ->  real embedding model test
 ```
 
@@ -277,7 +292,7 @@ RAG, validation, demo script and likely judge questions), see `docs/PROJECT_GUID
     prepare letters for manager approval, update onboarding, and review governance incidents in the
     same workspace. Log in as administrator
     → edit each user's resource permissions and view/export or clear audit history. Other roles can export only their own activity from the Dashboard.
-13. In HR Operations, simulate interview invitations, document requests, approved offers, and joining letters; the UI records timestamps and clearly states that no email is delivered.
+13. In HR Operations, send or simulate interview invitations, document requests, approved offers, and joining letters. Every confirmed message appears in the outbox with its delivery mode; simulated messages clearly state that no external e-mail was delivered. As administrator, open **Live screening workflow** to see RAG retrieval, database persistence, and each LangGraph node, including the paused `human_review` step.
 14. Offline fallback: `LLM_PROVIDER=fake` + saved reports/screenshots.
 
 Fake LLM output is never represented as live Gemini output.
@@ -306,5 +321,6 @@ Fake LLM output is never represented as live Gemini output.
 - Fairness checking is a limited counterfactual pair, not a statistical benchmark.
 - No OCR/DOCX, no cloud deployment (out of MVP scope). Bulk upload is supported, but each candidate is
   still screened and decided individually.
-- HR email delivery is simulated only; no SMTP transport is configured. Sensitive document contents
-  are deliberately not stored in FairHire; only request and verification metadata is tracked.
+- Real e-mail delivery requires provider credentials (Brevo or SMTP). Without them, delivery stays in
+  the clearly labelled simulated mode. Sensitive document contents are deliberately not stored in
+  FairHire; only request and verification metadata is tracked.
