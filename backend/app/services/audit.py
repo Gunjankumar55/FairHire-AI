@@ -14,10 +14,11 @@ def record(
     outcome: str = "success",
     correlation_id: str = "",
     detail: dict | None = None,
+    actor_role: str | None = None,
 ) -> AuditEvent:
     event = AuditEvent(
         actor_id=user.id if user else None,
-        actor_role=user.role if user else "system",
+        actor_role=actor_role or (user.role if user else "system"),
         action=action,
         entity_type=entity_type,
         entity_id=str(entity_id),

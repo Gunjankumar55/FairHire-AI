@@ -13,7 +13,7 @@ class ScreeningState(TypedDict, total=False):
     correlation_id: str
     job: dict
     criteria: list[dict]
-    criteria_version: int
+    criteria_version: str
     resume_id: int
     candidate_reference: str
     resume_pages: list[dict]

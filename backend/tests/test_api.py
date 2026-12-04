@@ -17,7 +17,7 @@ def test_create_and_get_job(client):
     r = client.post("/jobs", json=GOOD_JOB)
     assert r.status_code == 201
     body = r.json()
-    assert body["version"] == 1 and len(body["criteria"]) == 5
+    assert body["version"] == "1.0" and len(body["criteria"]) == 5
     assert client.get(f"/jobs/{body['id']}").json()["title"] == GOOD_JOB["title"]
     assert len(client.get("/jobs").json()) == 1
 
@@ -62,7 +62,7 @@ def test_uploading_same_resume_again_is_rejected(client):
     )
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "duplicate_resume"
-    assert "Duplicate entries are not allowed" in duplicate.json()["detail"]["message"]
+    assert "already exists in the candidate library" in duplicate.json()["detail"]["message"]
 
 
 def test_candidate_name_is_inferred_from_resume_text_not_filename(client):

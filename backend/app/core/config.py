@@ -19,6 +19,11 @@ class Settings:
         self.max_upload_mb = int(os.getenv("MAX_UPLOAD_MB", "5"))
         self.max_pages = int(os.getenv("MAX_PAGES", "5"))
         self.company_name = os.getenv("COMPANY_NAME", "FairHire AI").strip()
+        # Public candidate portal link base (the React dev server by default).
+        self.frontend_base_url = os.getenv(
+            "FRONTEND_BASE_URL", "http://localhost:5173"
+        ).strip().rstrip("/")
+        self.candidate_invite_ttl_hours = int(os.getenv("CANDIDATE_INVITE_TTL_HOURS", "168"))
         # --- RAG ---
         self.embedding_model = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
         self.chroma_dir = self.data_dir / "chroma"

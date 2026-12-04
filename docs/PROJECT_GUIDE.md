@@ -474,7 +474,7 @@ the Gmail inbox.
 ### Verified on the current tree
 
 ```
-backend:  pytest -q                 → 145 passed, 1 deselected
+backend:  pytest -q                 → 165 passed, 1 deselected
 frontend: npm test                  → 6 passed (highlight + date utilities)
 frontend: npm run build             → clean production build
 ```

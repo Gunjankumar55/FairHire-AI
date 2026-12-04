@@ -1,42 +1,42 @@
-flowchart LR
-    subgraph Parse["PyMuPDF parse"]
-        P1[PDF bytes] --> P2[Extract text per page]
-        P2 --> P3[Sections + page refs]
-        P3 --> P4[Protected-attribute exclusion]
+flowchart TD
+    subgraph INGEST["Resume ingestion and indexing"]
+        PDF["Uploaded PDF"] --> PARSE["PyMuPDF: extract page text and sections"]
+        PARSE --> STORE_RESUME["Store resume, pages, sections, parse flags in SQLite"]
+        PARSE --> EXCLUDE["Remove protected and proxy attributes"]
+        EXCLUDE --> CHUNK["Section-aware chunks with page/section provenance"]
+        CHUNK --> EMBED["Embed chunk text with configured BGE model"]
+        EMBED --> SQL_CHUNKS["Persist chunk text and metadata in SQLite"]
+        EMBED --> CHROMA["Store vectors, documents, and metadata in per-resume Chroma collection"]
+        PII["Presidio / spaCy PII detection"] -. "privacy metadata" .-> PRIVACY["Store PII categories/counts, not masked values"]
+        PARSE --> PII
     end
 
-    subgraph Index["Chunk + embed + ChromaDB"]
-        P4 --> C1[Section-aware chunks MAX_CHARS=450]
-        C1 --> C2[Embedding: BAAI/bge-small-en-v1.5]
-        C2 --> C3[Store SQL + Chroma collection per resume]
-        C3 --> C4[chunk_uid r<resume>_c<n>]
+    subgraph RETRIEVE["Criterion-wise retrieval"]
+        CRITERIA["Hiring-manager-approved criteria snapshot"] --> QUERY["Criterion name + description"]
+        QUERY --> QEMBED["Embed query (BGE query prefix where applicable)"]
+        QEMBED --> SEARCH["Search that resume's Chroma collection"]
+        SEARCH --> POOL["Ranked candidate pool (default 10 per criterion)"]
+        POOL --> DEDUP["Remove exact and near-duplicate passages"]
+        DEDUP --> DIVERSE["Select up to top 3; prefer section diversity near best similarity"]
+        DIVERSE --> TRACE["Keep chunk IDs, similarity, page, section, and text provenance"]
     end
 
-    subgraph Retrieve["Retrieval per criterion"]
-        Q1[Criterion name + description] --> Q2[Query embedding]
-        Q2 --> Q3[Vector search top_k=3]
-        Q3 --> Q4[chunk_uid, page, section, similarity]
+    subgraph ASSESS["Assessment and responsible-AI checks"]
+        TRACE --> FILTER["Exclude prompt-injection chunks from model evidence"]
+        FILTER --> MASK["Mask PII in evidence sent to the model"]
+        MASK --> LLM["Structured assessment; one repair retry and labelled fallback when enabled"]
+        LLM --> RESULT["Criterion status, cited chunk IDs, supporting quote, confidence"]
+        RESULT --> VALIDATE["Validate schema, evidence IDs, quoted text, protected references, and claims"]
+        VALIDATE --> COVERAGE["Compute evidence coverage and non-binding AI recommendation"]
+        COVERAGE --> HUMAN["Authorized human review; accept/override or request re-analysis"]
     end
 
-    subgraph Assess["Gemini assessment"]
-        Q4 --> A1[<EVIDENCE> block: chunk text]
-        A1 --> A2[Structured JSON per criterion]
-        A2 --> A3[status / evidence ids / supporting text / confidence]
-    end
+    CHROMA --> SEARCH
+    SQL_CHUNKS -. "auditable chunk text and metadata" .-> TRACE
+    STORE_RESUME --> EXCLUDE
+    HUMAN --> DECISION["Persist human decision and rationale"]
 
-    subgraph Validate["Responsible-AI validation"]
-        A3 --> V1[Schema + evidence IDs]
-        V1 --> V2[Supporting text in cited chunk]
-        V2 --> V3[No protected attributes / unsupported claims]
-        V3 --> V4[Pass -> human review | Fail -> manual review]
-    end
-
-    P1:::io --> C4:::store
-    Q1:::query --> Q4:::evidence
-    Q4 --> A1
-    A3 --> V4
-
-    classDef io fill:#0d1327,stroke:#8b6cff,color:#fff;
-    classDef store fill:#121a33,stroke:#35d0c0,color:#fff;
-    classDef query fill:#172041,stroke:#ffc861,color:#fff;
-    classDef evidence fill:#172041,stroke:#ff6b81,color:#fff;
+    note1["Retrieval finds evidence; it does not decide whether a criterion is met. Only selected top-3 passages can support model citations; the wider candidate pool remains reviewer-visible."]
+    TRACE -.-> note1
+    note2["Protected/proxy attributes are removed before chunking and embedding. Prompt-injection text is untrusted and excluded from assessment input, but remains available in the evidence trace for reviewer inspection."]
+    FILTER -.-> note2

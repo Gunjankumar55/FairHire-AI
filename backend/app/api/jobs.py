@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user, require_roles
@@ -15,6 +15,7 @@ from app.database.connection import get_db
 from app.database.models import (Assessment, CriteriaTemplate, Criterion, HRActionRequest,
                                  HRCase, HRDocument, HRInterview, HumanDecision, Job,
                                  ManagerReview, OfferLetter, OutboxMessage, ScreeningRun, User)
+from app.database.versioning import bump_major, bump_minor, format_version
 from app.responsible_ai.criteria_policy import review_criteria
 from app.services import audit
 
@@ -61,7 +62,7 @@ class CriterionOut(BaseModel):
     type: str
     description: str
     weight: float
-    job_version: int
+    job_version: str
 
 
 class JobOut(BaseModel):
@@ -75,7 +76,7 @@ class JobOut(BaseModel):
     experience_requirements: str
     certifications: str
     status: str
-    version: int
+    version: str
     approval_status: str
     approved_by: int | None
     approved_at: datetime | None
@@ -84,6 +85,16 @@ class JobOut(BaseModel):
     created_at: datetime
     criteria: list[CriterionOut]
 
+    @field_validator("approved_criteria", mode="before")
+    @classmethod
+    def normalize_approved_criteria_versions(cls, value):
+        if value is None:
+            return None
+        return [
+            {**criterion, "job_version": format_version(criterion.get("job_version", 1))}
+            for criterion in value
+        ]
+
 
 def _err(status: int, code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message, **extra})
@@ -91,6 +102,18 @@ def _err(status: int, code: str, message: str, **extra) -> HTTPException:
 
 def _criteria_payload(payload: list[CriterionIn]) -> list[dict]:
     return [c.model_dump() for c in payload]
+
+
+def _criteria_signature(criteria: list[dict]) -> list[dict]:
+    return [
+        {
+            "name": criterion["name"],
+            "type": criterion["type"],
+            "description": criterion["description"],
+            "weight": float(criterion["weight"]),
+        }
+        for criterion in criteria
+    ]
 
 
 def _snapshot(job: Job) -> list[dict]:
@@ -131,13 +154,13 @@ def create_job(
         experience_requirements=payload.experience_requirements,
         certifications=payload.certifications,
         status="active",
-        version=1,
+        version="1.0",
         approval_status="pending",
         criteria_warnings=review["warnings"],
     )
     job.criteria = [
         Criterion(name=c.name, type=c.type, description=c.description,
-                  weight=c.weight, job_version=1)
+                  weight=c.weight, job_version="1.0")
         for c in payload.criteria
     ]
     db.add(job)
@@ -320,32 +343,34 @@ def update_job(
     user: User = Depends(require_roles("recruiter", "hiring_manager")),
     db: Session = Depends(get_db),
 ):
-    """Edit job details. If criteria are provided and changed, bump version and clear approval."""
+    """Minor-version job-detail edits; major-version criteria edits invalidate approval."""
     job = db.get(Job, job_id)
     if not job:
         raise _err(404, "job_not_found", "Job not found.")
 
-    job.title = payload.title
-    job.description = payload.description
-    job.responsibilities = payload.responsibilities
-    job.required_skills = payload.required_skills
-    job.preferred_skills = payload.preferred_skills
-    job.experience_requirements = payload.experience_requirements
-    job.certifications = payload.certifications
+    detail_fields = (
+        "title", "description", "responsibilities", "required_skills",
+        "preferred_skills", "experience_requirements", "certifications",
+    )
+    details_changed = any(
+        getattr(job, field) != getattr(payload, field) for field in detail_fields
+    )
+    for field in detail_fields:
+        setattr(job, field, getattr(payload, field))
 
     criteria_changed = False
     if payload.criteria is not None:
         new_payload = _criteria_payload(payload.criteria)
-        old_payload = [{"name": c.name, "type": c.type, "description": c.description, "weight": c.weight} for c in job.criteria]
-        normalized_new = [{k: (float(v) if k == "weight" else v) for k, v in c.items()} for c in new_payload]
-        normalized_old = [{k: (float(v) if k == "weight" else v) for k, v in c.items()} for c in old_payload]
+        old_payload = _snapshot(job)
+        normalized_new = _criteria_signature(new_payload)
+        normalized_old = _criteria_signature(old_payload)
         criteria_changed = normalized_new != normalized_old
         if criteria_changed:
             review = review_criteria(new_payload)
             if review["violations"]:
                 raise _err(422, "criteria_policy_violation", "Criteria contain prohibited attributes.",
                            violations=review["violations"])
-            job.version += 1
+            job.version = bump_major(job.version)
             job.approval_status = "pending"
             job.approved_by = None
             job.approved_at = None
@@ -360,8 +385,16 @@ def update_job(
             # Still refresh warnings from current criteria in case policy logic changes.
             job.criteria_warnings = review_criteria(_snapshot(job))["warnings"]
 
+    if details_changed and not criteria_changed:
+        job.version = bump_minor(job.version)
+        for criterion in job.criteria:
+            criterion.job_version = job.version
+        if job.approval_status == "approved":
+            job.approved_criteria = _snapshot(job)
+
     audit.record(db, user=user, action="job.update", entity_type="job", entity_id=job.id,
-                 detail={"version": job.version, "criteria_changed": criteria_changed})
+                 detail={"version": job.version, "criteria_changed": criteria_changed,
+                         "details_changed": details_changed})
     db.commit()
     db.refresh(job)
     return job
@@ -381,11 +414,13 @@ def revise_criteria(
     if not (3 <= len(body.criteria) <= 5):
         raise _err(422, "criteria_count", "A job must have between 3 and 5 criteria.")
     criteria = _criteria_payload(body.criteria)
+    if _criteria_signature(criteria) == _criteria_signature(_snapshot(job)):
+        return job
     review = review_criteria(criteria)
     if review["violations"]:
         raise _err(422, "criteria_policy_violation", "Criteria contain prohibited attributes.",
                    violations=review["violations"])
-    job.version += 1
+    job.version = bump_major(job.version)
     job.approval_status = "pending"
     job.approved_by = None
     job.approved_at = None

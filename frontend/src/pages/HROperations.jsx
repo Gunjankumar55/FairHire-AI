@@ -30,6 +30,9 @@ export default function HROperations({ approvalsOnly = false }) {
   const [governanceError, setGovernanceError] = useState("");
   const [cases, setCases] = useState([]);
   const [approvalsLoading, setApprovalsLoading] = useState(approvalsOnly);
+  const [portalRequests, setPortalRequests] = useState([]);
+  const [portalLinks, setPortalLinks] = useState({});
+  const [portalBusy, setPortalBusy] = useState("");
   const [caseId, setCaseId] = useState(null);
   const casePanelRef = useRef(null);
   const [email, setEmail] = useState("");
@@ -114,6 +117,9 @@ export default function HROperations({ approvalsOnly = false }) {
             setGovernanceError("");
           })
           .catch((e) => setGovernanceError(e.message));
+        api("/hr/candidate-requests?status=open")
+          .then(setPortalRequests)
+          .catch(() => setPortalRequests([]));
       }
     } catch (e) {
       setError(e.message);
@@ -402,6 +408,45 @@ export default function HROperations({ approvalsOnly = false }) {
     if (result?.outbox_message) setOutboxMessage(result.outbox_message);
   };
 
+  const createPortalLink = async (row) => {
+    setPortalBusy(`link-${row.id}`);
+    setError(""); setNotice("");
+    try {
+      const result = await api(`/hr/cases/${row.id}/invite`, { method: "POST" });
+      setPortalLinks((current) => ({ ...current, [row.id]: result.url }));
+      setNotice(`Private candidate link created for ${row.candidate_label}. It expires ${formatIST(result.expires_at)}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setPortalBusy("");
+    }
+  };
+
+  const resolvePortalRequest = async (row) => {
+    const note = window.prompt("Resolution note for the candidate (optional):", "") ?? null;
+    if (note === null) return;
+    setPortalBusy(`request-${row.id}`);
+    setError(""); setNotice("");
+    try {
+      await api(`/hr/candidate-requests/${row.id}/resolve`, { method: "POST", body: { note } });
+      setPortalRequests((current) => current.filter((item) => item.id !== row.id));
+      setNotice("Candidate request marked resolved.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setPortalBusy("");
+    }
+  };
+
+  const copyPortalLink = async (url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setNotice("Candidate link copied to the clipboard.");
+    } catch {
+      setNotice("Copy failed — select the link and copy it manually.");
+    }
+  };
+
   const selectView = (view) => {
     setActiveView(view);
     setSearchParams(view === "governance" ? { view } : {}, { replace: true });
@@ -481,9 +526,98 @@ export default function HROperations({ approvalsOnly = false }) {
                 onClick={() => selectView("operations")}>HR workflow</button>
         <button className={`tab ${activeView === "governance" ? "active" : ""}`}
                 onClick={() => selectView("governance")}>Governance &amp; review</button>
+        <button className={`tab ${activeView === "portal" ? "active" : ""}`}
+                onClick={() => selectView("portal")}>
+          Candidate portal{portalRequests.length ? ` · ${portalRequests.length}` : ""}
+        </button>
       </div>
       {activeView === "governance" ? (
         <HRGovernancePanel data={governanceData} error={governanceError} />
+      ) : activeView === "portal" ? (
+        <>
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>Candidate correction &amp; review requests</h2>
+                <p className="muted small mb-0">
+                  Requests submitted through a candidate's private link. Resolve them after updating the
+                  candidate record or answering the candidate.
+                </p>
+              </div>
+              <span className="pill">{portalRequests.length} open</span>
+            </div>
+            {!portalRequests.length ? (
+              <div className="empty">No open candidate requests.</div>
+            ) : (
+              <div className="portal-requests">
+                {portalRequests.map((row) => (
+                  <div className="portal-request" key={row.id}>
+                    <div className="row space-between">
+                      <div>
+                        <strong>{row.candidate_label}</strong>
+                        <span className="muted small"> · {row.job_title}</span>
+                      </div>
+                      <span className="badge amber">{row.kind}</span>
+                    </div>
+                    <p className="small mb-0">{row.message}</p>
+                    <div className="row space-between" style={{ marginTop: 8 }}>
+                      <span className="muted small">{formatIST(row.created_at)}</span>
+                      <button className="btn small" disabled={portalBusy === `request-${row.id}`}
+                              onClick={() => resolvePortalRequest(row)}>
+                        {portalBusy === `request-${row.id}` ? "Resolving…" : "Mark resolved"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>Send a private candidate link</h2>
+                <p className="muted small mb-0">
+                  The candidate opens the link in a browser without a FairHire login. Creating a new
+                  link revokes the previous one for that application.
+                </p>
+              </div>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Candidate</th><th>Job</th><th>Status</th><th>Private link</th></tr>
+                </thead>
+                <tbody>
+                  {cases.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.candidate_label}</td>
+                      <td>{row.job_title}</td>
+                      <td><StatusBadge value={row.application_status} /></td>
+                      <td>
+                        <div className="row" style={{ flexWrap: "wrap" }}>
+                          {portalLinks[row.id] ? (
+                            <>
+                              <input readOnly className="portal-link-input"
+                                     value={portalLinks[row.id]}
+                                     onFocus={(e) => e.target.select()} />
+                              <button className="btn ghost tiny" onClick={() => copyPortalLink(portalLinks[row.id])}>Copy</button>
+                              <a className="btn ghost tiny" href={portalLinks[row.id]} target="_blank" rel="noreferrer">Open</a>
+                            </>
+                          ) : (
+                            <button className="btn ghost tiny" disabled={portalBusy === `link-${row.id}`}
+                                    onClick={() => createPortalLink(row)}>
+                              {portalBusy === `link-${row.id}` ? "Creating…" : "Create link"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       ) : (
       <>
       {mailMisconfigured && (

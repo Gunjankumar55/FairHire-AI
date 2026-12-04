@@ -149,7 +149,15 @@ def _request_resource(path: str) -> str | None:
         return None
     # Closing/reopening a job is a lifecycle action shared by recruiters and HR Operations, not a
     # criteria edit. The endpoint enforces its own role list.
-    if path.startswith("/jobs/") and path.endswith(("/close", "/reopen")):
+    if path.startswith("/jobs/") and path.endswith(
+        ("/close", "/reopen", "/application-link")
+    ):
+        return None
+    # Candidate invite/portal management is shared by recruiters and HR Operations. The endpoints
+    # enforce their own role list; mapping to hr_operations would wrongly block recruiters.
+    if path.startswith("/hr/cases/") and path.endswith(("/invite", "/portal")):
+        return None
+    if path.startswith("/hr/candidate-requests"):
         return None
     if path == "/hr/approvals" or (
         path.startswith("/hr/")

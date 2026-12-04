@@ -6,6 +6,7 @@ from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Intege
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
+from app.database.versioning import SemanticVersionCode
 
 
 def utcnow() -> datetime:
@@ -39,8 +40,8 @@ class Job(Base):
     experience_requirements: Mapped[str] = mapped_column(Text, default="")
     certifications: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="active")
-    # Criteria are versioned: a screening run must remember which version it used.
-    version: Mapped[int] = mapped_column(Integer, default=1)
+    # Minor versions track job-detail edits; major versions track screening-criteria changes.
+    version: Mapped[str] = mapped_column(SemanticVersionCode(), default="1.0")
     # Hiring-manager approval (BRD 5.1): only approved criteria may be screened.
     approval_status: Mapped[str] = mapped_column(String(20), default="pending")
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -59,7 +60,7 @@ class Criterion(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"))
-    job_version: Mapped[int] = mapped_column(Integer, default=1)
+    job_version: Mapped[str] = mapped_column(SemanticVersionCode(), default="1.0")
     name: Mapped[str] = mapped_column(String(100))
     type: Mapped[str] = mapped_column(String(20))  # mandatory | preferred
     description: Mapped[str] = mapped_column(Text, default="")
@@ -94,6 +95,8 @@ class Resume(Base):
     # Links the recruiter explicitly supplies when the resume does not contain them.
     extra_links: Mapped[list] = mapped_column(JSON, default=list)
     parse_status: Mapped[str] = mapped_column(String(20), default="parsed")
+    # recruiter_upload | candidate_upload — kept for provenance and candidate portal corrections.
+    source: Mapped[str] = mapped_column(String(30), default="recruiter_upload")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     candidate: Mapped[Candidate] = relationship(back_populates="resumes")
@@ -125,7 +128,7 @@ class ScreeningRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"))
     resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id"))
-    criteria_version: Mapped[int] = mapped_column(Integer)
+    criteria_version: Mapped[str] = mapped_column(SemanticVersionCode())
     status: Mapped[str] = mapped_column(String(24), default="created", index=True)
     pipeline_stage: Mapped[str | None] = mapped_column(String(30), nullable=True)
     graph_thread_id: Mapped[str] = mapped_column(String(80), unique=True)
@@ -227,6 +230,12 @@ class HRCase(Base):
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
     resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id"), index=True)
     application_status: Mapped[str] = mapped_column(String(30), default="applied", index=True)
+    # Contact details submitted through a public job application link (empty for recruiter uploads).
+    applicant_name: Mapped[str] = mapped_column(String(200), default="")
+    applicant_email: Mapped[str] = mapped_column(String(200), default="")
+    applicant_phone: Mapped[str] = mapped_column(String(40), default="")
+    applicant_note: Mapped[str] = mapped_column(Text, default="")
+    application_source: Mapped[str] = mapped_column(String(30), default="recruiter_upload")
 
     offer_status: Mapped[str] = mapped_column(String(30), default="not_started")
     offer_subject: Mapped[str] = mapped_column(String(200), default="")
@@ -268,6 +277,89 @@ class HRCase(Base):
     documents: Mapped[list["HRDocument"]] = relationship(
         back_populates="hr_case", cascade="all, delete-orphan", order_by="HRDocument.id"
     )
+
+
+class CandidateInvite(Base):
+    """A private, expiring magic link for one candidate application.
+
+    Only the SHA-256 hash of the token is stored; the raw token is returned once to the recruiter.
+    """
+
+    __tablename__ = "candidate_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_opened_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    hr_case: Mapped[HRCase] = relationship()
+
+
+class JobApplicationInvite(Base):
+    """A public, expiring link that lets candidates apply to one approved job themselves."""
+
+    __tablename__ = "job_application_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # Raw token kept so the same public URL can be shown again after a page reload.
+    token_value: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_opened_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    job: Mapped[Job] = relationship()
+
+
+class CandidateConsent(Base):
+    """Versioned consent for candidate data processing, separate from the resume itself."""
+
+    __tablename__ = "candidate_consents"
+    __table_args__ = (UniqueConstraint("hr_case_id", "purpose"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(80), default="recruitment_screening")
+    policy_version: Mapped[str] = mapped_column(String(40))
+    text_hash: Mapped[str] = mapped_column(String(64))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
+    user_agent: Mapped[str] = mapped_column(String(300), default="")
+
+    hr_case: Mapped[HRCase] = relationship()
+
+
+class CandidateRequest(Base):
+    """A candidate correction/review request routed to the recruiting team."""
+
+    __tablename__ = "candidate_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hr_case_id: Mapped[int] = mapped_column(ForeignKey("hr_cases.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # correction | review
+    message: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    resolution_note: Mapped[str] = mapped_column(Text, default="")
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    hr_case: Mapped[HRCase] = relationship()
 
 
 class HRInterview(Base):

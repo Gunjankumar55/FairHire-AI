@@ -182,7 +182,7 @@ export default function Dashboard({ user }) {
                   <h3><Link to={`/jobs/${job.id}`}>{job.title}</Link></h3>
                   <StatusBadge value={job.approval_status} />
                 </div>
-                <div className="job-meta">Criteria v{job.version} · {job.criteria.length} criteria</div>
+                <div className="job-meta">Job v{job.version} · {job.criteria.length} criteria</div>
                 <div className="row small">
                   <span className="pill">{runs.length} candidate{runs.length === 1 ? "" : "s"}</span>
                   <span className="pill">{pending} awaiting review</span>

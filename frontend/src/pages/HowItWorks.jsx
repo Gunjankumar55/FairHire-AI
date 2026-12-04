@@ -112,7 +112,7 @@ export default function HowItWorks() {
         <div className="sample-grid">
           <div className="sample-card">
             <h3>Job profile</h3>
-            <div className="muted small">Junior Python Backend Developer · criteria v1 · approved</div>
+            <div className="muted small">Junior Python Backend Developer · job v1.0 · approved</div>
             <ul className="criteria-list" style={{ marginTop: 12 }}>
               <li><span className="dot mandatory" /><span><strong>Python programming</strong> · mandatory · weight 1.0<br /><span className="muted small">Build backend services in Python.</span></span></li>
               <li><span className="dot mandatory" /><span><strong>REST API development</strong> · mandatory · weight 1.0<br /><span className="muted small">Design and implement HTTP APIs.</span></span></li>

@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import Candidate, HRCase, Job, Resume, User
+from app.database.models import (Candidate, CandidateConsent, CandidateInvite,
+                                 CandidateRequest, HRCase, Job, Resume, User)
 from app.responsible_ai.content_safety import detect_prompt_injection
 from app.services import audit
 from app.services.links import extract_links
@@ -149,11 +150,39 @@ async def _read_and_store(
     if len(data) > settings.max_upload_bytes:
         raise _error(413, "file_too_large", f"File exceeds {settings.max_upload_mb} MB.")
     file_sha256 = hashlib.sha256(data).hexdigest()
-    if db.query(Resume.id).filter(Resume.sha256 == file_sha256).first():
+    existing = db.query(Resume).filter(Resume.sha256 == file_sha256).first()
+    if existing:
+        # One physical resume may legitimately apply to several jobs. Reuse the stored file and
+        # candidate, but never create the same application twice for the same job.
+        if job is not None:
+            already_applied = (
+                db.query(HRCase)
+                .filter(HRCase.job_id == job.id, HRCase.resume_id == existing.id)
+                .first()
+            )
+            if already_applied:
+                raise _error(
+                    409,
+                    "duplicate_application",
+                    "This candidate is already in this job's pipeline.",
+                )
+            db.add(HRCase(job_id=job.id, resume_id=existing.id, application_status="applied"))
+            audit.record(
+                db,
+                user=user,
+                action="resume.reused_for_job",
+                entity_type="resume",
+                entity_id=existing.id,
+                detail={"job_id": job.id, "filename": filename},
+            )
+            db.commit()
+            db.refresh(existing)
+            return existing
         raise _error(
             409,
             "duplicate_resume",
-            "This resume has already been uploaded. Duplicate entries are not allowed.",
+            "This resume already exists in the candidate library. Select a job to add it to "
+            "another application.",
         )
 
     try:
@@ -274,15 +303,56 @@ def pending_screening_applications(
     pending = []
     for case in cases:
         resume = db.get(Resume, case.resume_id)
-        if resume:
-            pending.append({
-                "application_id": case.id,
-                "resume_id": resume.id,
-                "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
-                "original_filename": resume.original_filename,
-                "page_count": resume.page_count,
-                "parse_status": resume.parse_status,
-            })
+        if not resume:
+            continue
+        consent = (
+            db.query(CandidateConsent)
+            .filter(
+                CandidateConsent.hr_case_id == case.id,
+                CandidateConsent.purpose == "recruitment_screening",
+            )
+            .first()
+        )
+        consent_given = bool(consent and consent.granted_at and not consent.withdrawn_at)
+        invite = (
+            db.query(CandidateInvite)
+            .filter(CandidateInvite.hr_case_id == case.id)
+            .order_by(CandidateInvite.created_at.desc())
+            .first()
+        )
+        open_requests = (
+            db.query(CandidateRequest)
+            .filter(
+                CandidateRequest.hr_case_id == case.id,
+                CandidateRequest.status == "open",
+            )
+            .order_by(CandidateRequest.created_at)
+            .all()
+        )
+        pending.append({
+            "application_id": case.id,
+            "resume_id": resume.id,
+            "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
+            "original_filename": resume.original_filename,
+            "page_count": resume.page_count,
+            "parse_status": resume.parse_status,
+            "resume_source": resume.source,
+            "application_source": case.application_source,
+            "applicant_email": case.applicant_email,
+            "applicant_phone": case.applicant_phone,
+            "applicant_note": case.applicant_note,
+            "consent_given": consent_given,
+            "consent_status": (
+                "granted" if consent_given
+                else ("withdrawn" if consent and consent.withdrawn_at else "pending")
+            ),
+            "invite_status": invite.status if invite else "not_created",
+            "open_request_count": len(open_requests),
+            "open_requests": [
+                {"id": row.id, "kind": row.kind, "message": row.message}
+                for row in open_requests
+            ],
+        })
     return pending
 
 

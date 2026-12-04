@@ -5,7 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import admin, auth, compliance, hr, jobs, labs, rag, resumes, rubrics, screenings
+from app.api import (admin, applications, auth, compliance, hr, jobs, labs, portal, rag,
+                     resumes, rubrics, screenings)
 from app.database.connection import init_db
 
 logger = logging.getLogger("uvicorn.error")
@@ -52,6 +53,8 @@ app.include_router(rag.router)
 app.include_router(screenings.router)
 app.include_router(compliance.router)
 app.include_router(hr.router)
+app.include_router(portal.router)
+app.include_router(applications.router)
 app.include_router(rubrics.router)
 app.include_router(admin.router)
 app.include_router(labs.router)

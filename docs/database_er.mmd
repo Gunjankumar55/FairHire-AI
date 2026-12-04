@@ -1,21 +1,45 @@
 erDiagram
-    User ||--o{ HumanDecision : makes
-    User ||--o{ AuditEvent : performs
+    User ||--o{ HumanDecision : reviews
+    User o|--o{ AuditEvent : acts
+    User o|--o{ Job : approves_criteria
+    User o|--o{ CriteriaTemplate : creates_or_approves
+    User o|--o{ HRCase : creates_or_approves_letters
+    User ||--o{ HRInterview : updates
+    User o|--o{ HRDocument : updates
+    User o|--o{ OfferLetter : creates_or_approves
+    User o|--o{ OutboxMessage : creates
+    User o|--o{ HRActionRequest : requests_or_resolves
+    User ||--o{ ManagerReview : manages
+
     Job ||--o{ Criterion : defines
     Job ||--o{ ScreeningRun : screens
-    Job }|--|{ Criterion : approved_version
+    Job ||--o{ HRCase : receives_applications
+    Job o|--o{ CriteriaTemplate : source_for
     Candidate ||--o{ Resume : submits
-    Resume ||--o{ ResumeChunk : chunked
-    Resume ||--o{ ScreeningRun : assessed
-    ScreeningRun ||--|{ Assessment : per criterion
-    ScreeningRun ||--|| HumanDecision : decided
-    ScreeningRun ||--o{ AuditEvent : traced
+    Resume ||--o{ ResumeChunk : split_into
+    Resume ||--o{ ScreeningRun : assessed_in
+    Resume ||--o{ HRCase : application_source
+    ScreeningRun ||--o{ Assessment : produces
+    Criterion ||--o{ Assessment : assessed_against
+    ScreeningRun ||--o| HumanDecision : finalized_by
+    ScreeningRun o|--o| HRCase : coordinates
+    ScreeningRun ||--o| ManagerReview : reviewed_by_manager
+    ScreeningRun o|--o{ OutboxMessage : communication_history
+    ScreeningRun o|--o{ HRActionRequest : triggers
+    HRCase ||--o| HRInterview : schedules
+    HRCase ||--o{ HRDocument : tracks
+    HRCase ||--o| OfferLetter : prepares
+    HRCase o|--o{ OutboxMessage : delivery_history
+    HRCase ||--o{ HRActionRequest : receives
+    OfferLetter o|--o{ OutboxMessage : delivered_as
 
     User {
         int id PK
         string name
         string email UK
-        string role recruiter|hiring_manager|hr_operations|system_admin
+        string role
+        json roles
+        json permissions
         bool active
         datetime created_at
     }
@@ -24,11 +48,18 @@ erDiagram
         int id PK
         string title
         text description
+        text responsibilities
+        text required_skills
+        text preferred_skills
+        text experience_requirements
+        text certifications
+        string status
         int version
-        string approval_status pending|approved
+        string approval_status
         int approved_by FK
         datetime approved_at
         json approved_criteria
+        json criteria_warnings
         datetime created_at
     }
 
@@ -37,21 +68,31 @@ erDiagram
         int job_id FK
         int job_version
         string name
-        string type mandatory|preferred
+        string type
         text description
         float weight
+    }
+
+    Candidate {
+        int id PK
+        string display_name
+        datetime created_at
     }
 
     Resume {
         int id PK
         int candidate_id FK
         string original_filename
+        string stored_path
+        string sha256
         int page_count
         text extracted_text
         json pages
         json sections
         json injection_flags
+        json extra_links
         string parse_status
+        datetime created_at
     }
 
     ResumeChunk {
@@ -64,6 +105,7 @@ erDiagram
         string pages
         text text
         string embedding_model
+        datetime created_at
     }
 
     ScreeningRun {
@@ -71,20 +113,29 @@ erDiagram
         int job_id FK
         int resume_id FK
         int criteria_version
-        string status created|processing|awaiting_review|completed|manual_review|failed
+        string status
+        string pipeline_stage
         string graph_thread_id UK
         string embedding_model
         string llm_provider
         string llm_model
         string prompt_version
         int top_k
+        int retrieval_candidate_k
+        json criteria_snapshot
         json retrieved_evidence
+        json assessment_history
+        json llm_metadata
         json validation
         json ai_recommendation
         float evidence_coverage
+        json evidence_coverage_detail
         json privacy
         json timings
-        string correlation_id UK
+        json errors
+        json report
+        int reanalysis_count
+        string correlation_id
         datetime created_at
         datetime updated_at
     }
@@ -95,7 +146,7 @@ erDiagram
         int criterion_id FK
         string criterion_name
         string criterion_type
-        string status Evidenced|Partially|Not
+        string status
         text supporting_text
         json evidence_chunk_ids
         json page_refs
@@ -103,17 +154,154 @@ erDiagram
         float confidence
         text explanation
         bool missing_or_uncertain
+        bool contradictory_evidence
         json validation_flags
+        datetime created_at
     }
 
     HumanDecision {
         int id PK
-        int screening_run_id UK FK
+        int screening_run_id FK
         int reviewer_id FK
-        string action accept|override
-        string final_decision shortlist|reject|interview
+        string action
+        string final_decision
         string original_recommendation
         text rationale
+        datetime created_at
+    }
+
+    HRCase {
+        int id PK
+        int screening_run_id FK
+        int job_id FK
+        int resume_id FK
+        string application_status
+        string offer_status
+        string offer_subject
+        text offer_body
+        date offer_start_date
+        string offer_compensation
+        string offer_location
+        string offer_employment_type
+        int offer_created_by FK
+        int offer_approved_by FK
+        datetime offer_approved_at
+        text offer_approval_note
+        datetime offer_sent_at
+        string offer_response
+        string offer_delivery_mode
+        string background_status
+        bool bank_details_received
+        date joining_date
+        string joining_subject
+        text joining_body
+        string joining_letter_status
+        string joining_delivery_mode
+        int joining_created_by FK
+        int joining_approved_by FK
+        datetime joining_approved_at
+        text joining_approval_note
+        datetime joining_sent_at
+        datetime created_at
+        datetime updated_at
+    }
+
+    HRInterview {
+        int id PK
+        int hr_case_id FK
+        datetime scheduled_at
+        string mode
+        string interviewer
+        string recipient
+        datetime invitation_sent_at
+        string delivery_mode
+        int updated_by FK
+        datetime created_at
+    }
+
+    HRDocument {
+        int id PK
+        int hr_case_id FK
+        string document_type
+        string label
+        bool required
+        string status
+        text rejection_reason
+        datetime request_sent_at
+        string delivery_mode
+        int updated_by FK
+        datetime updated_at
+    }
+
+    CriteriaTemplate {
+        int id PK
+        string name
+        text description
+        int version
+        json criteria
+        int job_id FK
+        int created_by FK
+        int approved_by FK
+        datetime approved_at
+        datetime created_at
+    }
+
+    OfferLetter {
+        int id PK
+        int hr_case_id FK
+        int version
+        string subject
+        text body
+        date start_date
+        string employment_type
+        string location
+        string compensation
+        json details
+        string status
+        int created_by FK
+        int approved_by FK
+        datetime approved_at
+        text approval_note
+        datetime created_at
+        datetime updated_at
+    }
+
+    OutboxMessage {
+        int id PK
+        int offer_letter_id FK
+        int hr_case_id FK
+        int screening_run_id FK
+        string kind
+        string recipient
+        string subject
+        text body
+        string status
+        string delivery_mode
+        int created_by FK
+        datetime created_at
+    }
+
+    HRActionRequest {
+        int id PK
+        int hr_case_id FK
+        int screening_run_id FK
+        string kind
+        text message
+        string priority
+        string status
+        int requested_by FK
+        int resolved_by FK
+        text resolution_note
+        datetime created_at
+        datetime resolved_at
+    }
+
+    ManagerReview {
+        int id PK
+        int screening_run_id FK
+        int manager_id FK
+        string action
+        text note
         datetime created_at
     }
 
@@ -129,3 +317,12 @@ erDiagram
         json detail
         datetime created_at
     }
+
+%% JSON evidence_chunk_ids and page/section references preserve provenance; they are not relational foreign keys.
+%% ChromaDB vectors live outside this SQLAlchemy schema. ResumeChunk rows retain the corresponding searchable text and metadata.
+%% HRDocument stores request/verification metadata only, not uploaded sensitive document contents.
+%% Job.version, Criterion.job_version and ScreeningRun.criteria_version use integer-backed semantic version codes;
+%% API responses format them as MAJOR.MINOR (for example 1.1), while legacy integer versions read as MAJOR.0.
+%% Unique constraints: HumanDecision.screening_run_id; HRCase.screening_run_id; HRInterview.hr_case_id;
+%% OfferLetter.hr_case_id; ManagerReview.screening_run_id; (HRDocument.hr_case_id, HRDocument.document_type);
+%% (CriteriaTemplate.name, CriteriaTemplate.version).

@@ -164,6 +164,11 @@ def _ensure_columns() -> None:
         }
         if "extra_links" not in resume_columns:
             conn.exec_driver_sql("ALTER TABLE resumes ADD COLUMN extra_links JSON")
+        if "source" not in resume_columns:
+            conn.exec_driver_sql(
+                "ALTER TABLE resumes ADD COLUMN source VARCHAR(30) NOT NULL "
+                "DEFAULT 'recruiter_upload'"
+            )
 
         user_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)")
@@ -225,6 +230,11 @@ def _ensure_columns() -> None:
                     selections.append(f"hr_cases.{quoted}")
                 elif name in ("offer_delivery_mode", "joining_delivery_mode"):
                     selections.append("'simulated'")
+                elif name == "application_source":
+                    selections.append("'recruiter_upload'")
+                elif name in ("applicant_name", "applicant_email", "applicant_phone",
+                              "applicant_note"):
+                    selections.append("''")
                 else:
                     raise RuntimeError(f"Cannot migrate existing hr_cases column: {name}")
             columns_sql = ", ".join(preparer.quote(name) for name in target_columns)
@@ -252,6 +262,30 @@ def _ensure_columns() -> None:
                         f"ALTER TABLE {table} ADD COLUMN {column} "
                         "VARCHAR(20) NOT NULL DEFAULT 'simulated'"
                     )
+
+        job_link_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(job_application_invites)")
+        }
+        if job_link_columns and "token_value" not in job_link_columns:
+            conn.exec_driver_sql(
+                "ALTER TABLE job_application_invites ADD COLUMN token_value "
+                "VARCHAR(120) NOT NULL DEFAULT ''"
+            )
+
+        hr_case_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(hr_cases)")
+        }
+        for column, sql_type in (
+            ("applicant_name", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("applicant_email", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("applicant_phone", "VARCHAR(40) NOT NULL DEFAULT ''"),
+            ("applicant_note", "TEXT NOT NULL DEFAULT ''"),
+            ("application_source", "VARCHAR(30) NOT NULL DEFAULT 'recruiter_upload'"),
+        ):
+            if column not in hr_case_columns:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE hr_cases ADD COLUMN {column} {sql_type}"
+                )
 
         offer_letter_columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(offer_letters)")

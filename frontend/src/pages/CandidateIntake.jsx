@@ -10,6 +10,7 @@ export default function CandidateIntake({ user }) {
   const [results, setResults] = useState(null);
   const [pendingApplications, setPendingApplications] = useState([]);
   const [pendingRefresh, setPendingRefresh] = useState(0);
+  const [excludedIds, setExcludedIds] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,6 +32,18 @@ export default function CandidateIntake({ user }) {
   }, [wantedJob]);
 
   const selectedJob = useMemo(() => jobs.find((j) => String(j.id) === String(jobId)), [jobs, jobId]);
+  const includedApplications = useMemo(
+    () => pendingApplications.filter((row) => !excludedIds.includes(row.application_id)),
+    [pendingApplications, excludedIds],
+  );
+  const excludedApplications = useMemo(
+    () => pendingApplications.filter((row) => excludedIds.includes(row.application_id)),
+    [pendingApplications, excludedIds],
+  );
+
+  useEffect(() => {
+    setExcludedIds([]);
+  }, [jobId]);
 
   useEffect(() => {
     if (!jobId) {
@@ -80,10 +93,18 @@ export default function CandidateIntake({ user }) {
     finally { setBusy(false); }
   };
 
+  const toggleExcluded = (applicationId) => {
+    setExcludedIds((current) => (
+      current.includes(applicationId)
+        ? current.filter((id) => id !== applicationId)
+        : [...current, applicationId]
+    ));
+  };
+
   const startAll = async () => {
-    if (!pendingApplications.length || !jobId) return;
+    if (!includedApplications.length || !jobId) return;
     const screeningJobId = jobId;
-    const applications = pendingApplications;
+    const applications = includedApplications;
     setError(""); setNotice(""); setBusy(true);
     const errors = [];
     let done = 0;
@@ -217,29 +238,81 @@ export default function CandidateIntake({ user }) {
             <div className="result-box" style={{ marginTop: 18, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
               <div className="row space-between">
                 <h3 className="mb-0">Resumes parsed and ready for screening</h3>
-                <span className="pill">{pendingApplications.length}</span>
+                <span className="pill">{includedApplications.length} of {pendingApplications.length}</span>
               </div>
               <div className="upload-results">
-                {pendingApplications.map((application) => (
-                  <div className="upload-row" key={application.application_id}>
-                    <span>
-                      <strong>{application.candidate_label}</strong>
-                      {application.page_count ? (
-                        <span className="muted small"> · {application.page_count} page{application.page_count === 1 ? "" : "s"}</span>
-                      ) : null}
-                    </span>
-                    {application.parse_status === "flagged" ? (
-                      <span className="badge amber">Parsed · flagged for review</span>
-                    ) : (
-                      <span className="badge green">Parsed · ready for screening</span>
-                    )}
-                  </div>
+                {includedApplications.map((application) => (
+                    <div className="upload-row portal-row" key={application.application_id}>
+                      <span>
+                        <strong>{application.candidate_label}</strong>
+                        {application.page_count ? (
+                          <span className="muted small"> · {application.page_count} page{application.page_count === 1 ? "" : "s"}</span>
+                        ) : null}
+                        {application.application_source === "job_link" ? (
+                          <div className="portal-status-line">
+                            <span className="badge blue">Applied via link</span>
+                          </div>
+                        ) : null}
+                        {application.applicant_note ? (
+                          <details className="candidate-note">
+                            <summary>Candidate note</summary>
+                            <p>{application.applicant_note}</p>
+                          </details>
+                        ) : null}
+                      </span>
+                      <span className="portal-row-actions">
+                        <button
+                          type="button"
+                          className="candidate-exclude"
+                          disabled={busy}
+                          aria-label="Remove this candidate from the screening run"
+                          title="Remove from this screening"
+                          onClick={() => toggleExcluded(application.application_id)}
+                        >
+                          ×
+                        </button>
+                        {application.parse_status === "flagged" ? (
+                          <span className="badge amber">Parsed · flagged for review</span>
+                        ) : (
+                          <span className="badge green">Parsed · ready for screening</span>
+                        )}
+                      </span>
+                    </div>
                 ))}
+                {!includedApplications.length && (
+                  <p className="muted small mb-0">No candidates remain in this screening selection.</p>
+                )}
               </div>
               <div style={{ marginTop: 14 }}>
-                <button className="btn" disabled={busy || !jobId} onClick={startAll}>
-                  {busy ? "Running screenings…" : `Start screening for ${pendingApplications.length} candidate${pendingApplications.length === 1 ? "" : "s"}`}
+                <button
+                  className="btn"
+                  disabled={busy || !jobId || !includedApplications.length}
+                  onClick={startAll}
+                >
+                  {busy ? "Running screenings…" : `Start screening for ${includedApplications.length} candidate${includedApplications.length === 1 ? "" : "s"}`}
                 </button>
+                {!!excludedApplications.length && (
+                  <details className="excluded-candidate-list">
+                    <summary>
+                      {excludedApplications.length} candidate{excludedApplications.length === 1 ? "" : "s"} removed from this screening
+                    </summary>
+                    <div className="excluded-candidate-items">
+                      {excludedApplications.map((application) => (
+                        <div className="row space-between" key={application.application_id}>
+                          <span>{application.candidate_label}</span>
+                          <button
+                            type="button"
+                            className="btn ghost tiny"
+                            disabled={busy}
+                            onClick={() => toggleExcluded(application.application_id)}
+                          >
+                            Restore
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
                 {progress && (
                   <>
                     <div className="progress-line">

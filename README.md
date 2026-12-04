@@ -24,7 +24,7 @@ TCS Xplore League semifinals · deadline 1 December 2026
 | Core functional workflow | 15% | Implemented + tested |
 | Evidence-grounded assessment | 15% | Implemented + validated |
 | Responsible AI and human control | 10% | Implemented + tested |
-| Testing and error handling | 10% | 145 passed, 1 deselected |
+| Testing and error handling | 10% | 165 passed, 1 deselected |
 | Documentation and demonstration | 5% | This README + diagrams + Postman collection |
 
 ---
@@ -52,6 +52,7 @@ Tests: pytest · API verification: Postman
 - **Editable interview invitations** — the selected interview time appears in the preview; HR can edit the message before confirming delivery. Incoming replies remain in the configured provider’s inbox and are not synced into FairHire.
 - **Optional real delivery** — Gmail SMTP is used when configured; otherwise messages are clearly labelled **simulated** and never claimed as sent.
 - **Job and candidate cleanup** — recruiters, HR Operations, and admins can close or reopen a job, and remove one candidate application without deleting the source resume.
+- **Candidate portal (private magic link)** — recruiters and HR Operations can create an expiring link for one application. The candidate can view the job and approved requirements, grant or withdraw consent, correct the resume before screening starts, and raise a correction or review request. The portal never exposes AI evidence, confidence, reviewer notes or other candidates.
 
 ---
 
@@ -70,7 +71,7 @@ Copy-Item .env.example .env
 
 # 3) Run tests
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest -q                    # 145 passed, 1 deselected
+..\.venv\Scripts\python.exe -m pytest -q                    # 165 passed, 1 deselected
 ..\.venv\Scripts\python.exe -m pytest -m integration        # real embedding model test
 Set-Location ..
 
@@ -126,6 +127,43 @@ FairHire tracks document types, requests, verification status, and rejection rea
 but does not upload or store PAN, Aadhaar, bank, or other sensitive document contents; candidates must
 use the organization's secure submission channel.
 
+### Candidate portal (private magic link)
+
+The candidate experience is a **public page** at `/portal/<token>`; it does not use a FairHire staff
+login. The unguessable token is the credential, so it works in a normal browser (including an
+incognito window) and is safe to demonstrate next to the recruiter screen.
+
+1. Recruiter or HR opens **Candidates**, selects an approved job, and clicks **Send candidate link**
+   for a parsed application. The link is shown once with **Copy** and **Open portal** actions.
+2. The candidate sees the job, the approved requirements in plain language, the resume already on
+   file, the consent text, their application status, and their own requests.
+3. The candidate may grant/withdraw consent, replace the resume **before screening starts**, and send
+   a correction or review request. Each action writes an audit event.
+4. The recruiter sees consent status, link status, and open requests on the Candidates page, and can
+   resolve a request from `GET /hr/candidate-requests`.
+
+Creating a new link revokes the previous one. Links expire after `CANDIDATE_INVITE_TTL_HOURS`
+(default 168 hours). Set `FRONTEND_BASE_URL` so generated links point at the React app
+(default `http://localhost:5173`).
+
+### Public job application link
+
+After a job's criteria are approved, a recruiter or HR can open the job and click
+**Application link** to open its settings. Set the validity (1–365 days, default 7) before creating
+the first `/apply/<token>` link. Reopening the settings returns the same active URL and expiry;
+updating validity changes the existing link without changing its URL. **Close link** revokes it,
+while the red X only dismisses the settings panel. A new URL is created only after the previous link
+expires or is closed. Closing the job also prevents new applications.
+
+The public page lets a candidate read the job details, enter name/email/phone, consent, and upload
+a PDF resume. Internal assessment criteria are not shown on this form. Submission creates the same
+`Candidate` → `Resume` → `HRCase` records used by recruiter uploads, records consent, and the
+application appears in **Candidates → Resumes parsed and ready for screening**.
+
+The same physical resume may be used for multiple jobs. It is stored once and reused, so a
+candidate is never blocked from applying to a second role; submitting the same resume twice for
+the **same** job is rejected as `duplicate_application`.
+
 Synthetic resumes only: `sample_data/resumes/*.pdf` (8 files). Never commit `.env`,
 `.venv`, `data/`, `node_modules/` or uploaded resumes.
 
@@ -143,6 +181,13 @@ No path bypasses human review. A final report cannot exist before a recorded hum
 (HTTP 409 otherwise). The AI never shortlists, rejects, interviews or hires. If retrieval, assessment or
 validation fails, the run still pauses for human review and the report is explicitly labelled
 `manual_review_of_failed_run`.
+
+### Job versioning
+
+Jobs start at `1.0`. Editing descriptive job details increments the minor version (`1.0` → `1.1`)
+without invalidating approved screening criteria. Changing screening criteria increments the major
+version (`1.1` → `2.0`) and requires hiring-manager approval again. No-op edits do not increment the
+version, and historical screening runs retain the version and criteria snapshot they used.
 
 ### Candidate comparison
 
@@ -213,7 +258,7 @@ docs/testing/postman_collection.json API verification
 ## Test results (verified)
 
 ```
-pytest -q               ->  145 passed, 1 deselected (integration marker)
+pytest -q               ->  165 passed, 1 deselected (integration marker)
 pytest -m integration   ->  real embedding model test
 ```
 

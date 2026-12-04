@@ -182,7 +182,7 @@ def build_prompt(
         "",
         f"JOB TITLE: {job.get('title', '')}",
         f"JOB DESCRIPTION: {job.get('description', '')}",
-        f"CRITERIA VERSION: {job.get('criteria_version', 1)}",
+        f"CRITERIA VERSION: {job.get('criteria_version', '1.0')}",
         "",
         "APPROVED CRITERIA:",
     ]

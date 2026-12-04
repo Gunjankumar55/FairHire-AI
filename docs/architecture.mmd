@@ -1,68 +1,85 @@
-flowchart TD
-    subgraph UI ["React Frontend (Vite, :5173)"]
-        L[Login]
-        D[Dashboard]
-        J[Jobs & Criteria]
-        C[Candidate Intake]
-        S[Screening Detail]
-        E[Evidence Explorer]
-        R[Human Review]
-        F[Final Report]
-        A[Audit Logs]
+flowchart LR
+    subgraph UI["React + Vite frontend"]
+        AUTH_UI["Login / role-aware navigation"]
+        RECRUITER["Jobs, candidate intake, screening, evidence, review, reports"]
+        HR_UI["HR operations: interviews, documents, letters, onboarding"]
+        ADMIN_UI["Permissions, audit, governance, workflow monitor"]
     end
 
-    subgraph API ["FastAPI Backend (:8000)"]
-        AUTH[Auth: login /me /users]
-        JOBS[Jobs API + criteria approval]
-        RES[Resume upload + parse]
-        RAG[RAG: index / chunks / evidence]
-        SCR[Screening API: start / review / report]
-        LABS[Evaluation / Fairness read-only]
+    subgraph API["FastAPI backend"]
+        ROUTES["Auth / users / admin"]
+        JOB_API["Jobs / criteria approval"]
+        RESUME_API["Resume upload / parsing"]
+        RAG_API["RAG indexing / chunks / evidence"]
+        SCREEN_API["Screenings / review / reports / comparison"]
+        HR_API["HR / compliance / communications"]
+
+        subgraph SERVICES["Backend services"]
+            PARSER["PyMuPDF parser + section-aware chunker"]
+            PRIVACY["Protected-attribute exclusion + Presidio PII handling"]
+            EMBED["Sentence-Transformers embeddings"]
+            RETRIEVAL["Per-criterion retrieval + evidence selection"]
+            ASSESS["Structured assessment + deterministic validation/scoring"]
+            DELIVERY["SMTP delivery (or labelled simulation)"]
+        end
+
+        subgraph GRAPH["LangGraph screening workflow"]
+            NODES["Resume processing → retrieval → assessment → Responsible-AI validation"]
+            REVIEW["Human-review interrupt"]
+            REPORT["Decision-gated reporting"]
+            NODES --> REVIEW --> REPORT
+            REVIEW -. "authorized re-analysis" .-> RETRIEVAL
+        end
     end
 
-    subgraph DB["SQLite + SQLAlchemy (data/app.db)"]
-        U[(User)] 
-        JOB[(Job + Criterion)]
-        RESU[(Candidate + Resume + Chunk)]
-        RUN[(ScreeningRun + Assessment)]
-        DEC[(HumanDecision)]
-        AUD[(AuditEvent)]
+    subgraph PERSIST["Local persistent stores"]
+        APPDB[("SQLite + SQLAlchemy\napplication records, evidence metadata, decisions, HR, audit")]
+        CHECKPOINT[("Separate SQLite checkpoint DB\nLangGraph state by thread")]
+        CHROMA[("ChromaDB\npersistent per-resume vector collections")]
+        UPLOADS[("Local uploads directory\nsource resume files")]
     end
 
-    subgraph STORE["ChromaDB (data/chroma)"]
-        V[(Vector index per resume)]
+    subgraph EXTERNAL["Model and privacy dependencies"]
+        LLM["Configured LLM provider\n(Gemini or deterministic fake)"]
+        PII["Presidio / spaCy\nPII detection and masking"]
+        MAIL["Configured SMTP server\n(optional)"]
     end
 
-    subgraph EXT["External (backend only)"]
-        GEM[Google Gemini API]
-        PRES[Presidio PII + spaCy]
-    end
+    AUTH_UI --> ROUTES
+    RECRUITER --> JOB_API
+    RECRUITER --> RESUME_API
+    RECRUITER --> RAG_API
+    RECRUITER --> SCREEN_API
+    HR_UI --> HR_API
+    ADMIN_UI --> ROUTES
+    ADMIN_UI --> SCREEN_API
 
-    L --> AUTH
-    D --> SCR
-    J --> JOBS
-    C --> RES
-    S --> SCR
-    E --> RAG
-    R --> SCR
-    F --> SCR
-    A --> SCR
+    ROUTES --> APPDB
+    JOB_API --> APPDB
+    RESUME_API --> PARSER --> PRIVACY
+    RESUME_API --> UPLOADS
+    UPLOADS --> PARSER
+    PRIVACY --> APPDB
+    RAG_API --> PRIVACY
+    PRIVACY --> EMBED
+    EMBED --> CHROMA
+    EMBED --> APPDB
+    SCREEN_API --> GRAPH
+    SCREEN_API --> APPDB
+    GRAPH --> APPDB
+    GRAPH --> CHECKPOINT
+    GRAPH --> RETRIEVAL
+    RETRIEVAL --> EMBED
+    RETRIEVAL --> CHROMA
+    GRAPH --> ASSESS
+    ASSESS --> LLM
+    PRIVACY --> PII
+    ASSESS --> PII
+    HR_API --> APPDB
+    HR_API --> DELIVERY --> MAIL
+    REPORT --> APPDB
 
-    AUTH --> U
-    JOBS --> JOB
-    RES --> RESU
-    RAG --> V
-    SCR --> RUN
-    SCR --> DEC
-    SCR --> AUD
-
-    RUN -.-> GEM
-    RUN -.-> PRES
-    RES -.-> PRES
-    RAG -.-> V
-
-    style UI fill:#0d1327,stroke:#8b6cff,color:#fff
-    style API fill:#121a33,stroke:#35d0c0,color:#fff
-    style DB fill:#172041,stroke:#ffc861,color:#fff
-    style STORE fill:#172041,stroke:#ff6b81,color:#fff
-    style EXT fill:#172041,stroke:#6aa8ff,color:#fff
+    note1["Browser never calls the LLM directly; protected attributes are removed before chunking/embedding, and evidence is privacy-processed before assessment."]
+    UI -.-> note1
+    note2["A human reviewer records the authoritative decision and rationale. Failed runs also pause for review; a report cannot bypass that decision."]
+    REVIEW -.-> note2

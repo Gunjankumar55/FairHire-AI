@@ -36,6 +36,10 @@ export function canDeleteCandidates(user) {
   return hasAnyRole(user, ["recruiter", "hr_operations", "system_admin"]);
 }
 
+export function canManageCandidatePortal(user) {
+  return hasAnyRole(user, ["recruiter", "hr_operations", "system_admin"]);
+}
+
 export function canApproveCriteria(user) {
   return hasAnyRole(user, ["hiring_manager", "system_admin"]);
 }

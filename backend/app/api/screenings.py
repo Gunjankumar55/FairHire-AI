@@ -25,6 +25,7 @@ from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, H
                                  HRCase, HRDocument, HRInterview, HumanDecision, Job,
                                  ManagerReview, OfferLetter, OutboxMessage, Resume, ScreeningRun,
                                  User)
+from app.database.versioning import format_version
 from app.graph.workflow import build_workflow
 from app.responsible_ai.pii import mask_pii
 from app.services import audit, mail_delivery
@@ -248,7 +249,15 @@ def _run_criteria(run: ScreeningRun, job: Job | None) -> list[dict]:
     was introduced, but never mixes a newer job version into an older run.
     """
     if run.criteria_snapshot:
-        return run.criteria_snapshot
+        return [
+            {
+                **criterion,
+                "job_version": format_version(
+                    criterion.get("job_version", run.criteria_version)
+                ),
+            }
+            for criterion in run.criteria_snapshot
+        ]
     if job and job.version == run.criteria_version:
         return [
             {"id": c.id, "name": c.name, "type": c.type, "description": c.description,
@@ -312,6 +321,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
         "status": run.status,
         "pipeline_stage": run.pipeline_stage,
         "application_status": run.hr_case.application_status if run.hr_case else "screening",
+        "hr_case_id": run.hr_case.id if run.hr_case else None,
         "stage": _stage(run),
         "stage_label": STAGE_LABELS.get(_stage(run), run.status),
         "job": {
@@ -328,7 +338,10 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
         "candidate_reference": candidate_ref,
         "candidate_label": candidate.display_name if candidate else None,
         "links": _resume_links(resume),
-        "candidate_email": extract_email(resume.extracted_text) if resume else "",
+        "candidate_email": (
+            (run.hr_case.applicant_email if run.hr_case and run.hr_case.applicant_email else "")
+            or (extract_email(resume.extracted_text) if resume else "")
+        ),
         "resume_id": run.resume_id,
         "resume_filename": resume.original_filename if resume else None,
         "page_count": resume.page_count if resume else None,
@@ -390,7 +403,7 @@ def start_screening(
     resume = db.get(Resume, payload.resume_id)
     if not resume:
         raise _err(404, "resume_not_found", "Resume not found.")
-    if job.version != max((c.job_version for c in job.criteria), default=job.version):
+    if any(c.job_version != job.version for c in job.criteria):
         raise _err(409, "criteria_version_conflict", "Approved criteria version is stale.")
 
     run = ScreeningRun(
@@ -1191,6 +1204,7 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
     if not run.report:
         raise _err(409, "report_not_ready", "The workflow has not generated the report yet.")
     report = dict(run.report)
+    report["criteria_version"] = run.criteria_version
     recommendation = run.ai_recommendation
     if (
         report.get("run_type") == "manual_review_of_failed_run"
@@ -1247,7 +1261,10 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "candidate_label": candidate.display_name if candidate else None,
             "resume_filename": resume.original_filename if resume else None,
             "resume_id": run.resume_id,
-            "candidate_email": extract_email(resume.extracted_text) if resume else "",
+            "candidate_email": (
+                (run.hr_case.applicant_email if run.hr_case and run.hr_case.applicant_email else "")
+                or (extract_email(resume.extracted_text) if resume else "")
+            ),
             "links": _resume_links(resume),
             "status": run.status,
             "stage": stage,

@@ -1,34 +1,29 @@
-stateDiagram-v2
-    [*] --> ResumeProcessing
-    ResumeProcessing --> Retrieval : OK
-    ResumeProcessing --> [*] : failure -> controlled error
+flowchart TD
+    START([START]) --> RP["1. resume_processing<br/>Exclude protected attributes, PII metadata, chunk, embed, index"]
+    RP -->|success| RET["2. retrieval<br/>Fetch and select evidence per approved criterion"]
+    RP -->|hard failure| HR["5. human_review<br/>interrupt(payload)"]
+    RET -->|success| ASSESS["3. assessment<br/>Filter injected evidence; request structured assessment"]
+    RET -->|retrieval failure| HR
+    ASSESS -->|success| VALID["4. responsible_ai_validation<br/>Validate evidence, compute coverage and advisory"]
+    ASSESS -->|assessment failure| HR
+    VALID -->|normal result or validation issue| HR
+    VALID -->|unexpected terminal state| END([END])
 
-    Retrieval --> Assessment : OK
-    Retrieval --> [*] : retrieval failure -> manual review
+    HR -->|no review action yet| END
+    HR -->|request re-analysis; limit not reached| RET
+    HR -->|accept or override with rationale| REPORT["6. reporting<br/>Require final human decision + rationale"]
+    HR -->|re-analysis limit reached| END
+    REPORT -->|report and audit timeline persisted| END
 
-    Assessment --> ResponsibleAIValidation : OK
-    Assessment --> [*] : Gemini failure -> manual review
+    CHECKPOINT[("SQLite LangGraph checkpointer<br/>thread_id and JSON-serializable ScreeningState")]
+    RP -. "checkpoint each step" .-> CHECKPOINT
+    RET -.-> CHECKPOINT
+    ASSESS -.-> CHECKPOINT
+    VALID -.-> CHECKPOINT
+    HR -. "pause persists; resume with Command(resume=...)" .-> CHECKPOINT
+    REPORT -.-> CHECKPOINT
 
-    ResponsibleAIValidation --> HumanReview : valid (even with warnings)
-    ResponsibleAIValidation --> [*] : fatal validation -> manual review
-
-    state HumanReview {
-        [*] --> Waiting
-        Waiting --> Retrieval : request re-analysis (<=2)
-        Waiting --> Reporting : accept / override + rationale
-    }
-
-    Reporting --> [*] : report only after human decision
-    [*] --> [*] : no path bypasses HumanReview
-
-    note right of HumanReview
-        Real LangGraph interrupt().
-        Paused state persists in SQLite
-        checkpoint DB across restarts.
-        Resume with Command(resume=...).
-    end note
-
-    note right of Reporting
-        Final report preserves original
-        AI recommendation + human decision.
-    end note
+    NOTE1["Processing, retrieval, assessment, and validation failures still reach human review where applicable. No AI recommendation is a hiring decision."]
+    HR -.-> NOTE1
+    NOTE2["A final report is generated only after an authorized reviewer records a decision and rationale. Failed runs are explicitly reported as manual review of a failed run."]
+    REPORT -.-> NOTE2

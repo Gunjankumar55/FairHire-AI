@@ -303,10 +303,12 @@ export default function Jobs({ user }) {
         JSON.stringify(normalizeCriteria(currentJob?.criteria || []));
       const updated = await api(`/jobs/${jobId}`, { method: "PUT", body: payload });
       setNotice(criteriaChanged
-        ? `Job updated. Criteria changed, so hiring manager approval is required for v${updated.version}.`
-        : updated.approval_status === "pending"
-          ? "Job details updated. The criteria are still waiting for hiring-manager approval."
-          : "Job details updated.");
+        ? `Criteria changed. Hiring manager approval is required for major version v${updated.version}.`
+        : updated.version !== currentJob?.version
+          ? `Job details updated as minor version v${updated.version}. Existing criteria approval remains valid.`
+          : updated.approval_status === "pending"
+            ? "Job details updated. The criteria are still waiting for hiring-manager approval."
+            : "Job details updated.");
       setEditingId(null); setEditForm(null);
       load();
     } catch (err) {
@@ -456,7 +458,7 @@ export default function Jobs({ user }) {
                   </div>
                 </div>
                 <div className="job-meta">
-                  Job #{job.id} · criteria v{job.version} · {runs.length} candidate{runs.length === 1 ? "" : "s"}
+                  Job #{job.id} · v{job.version} · {runs.length} candidate{runs.length === 1 ? "" : "s"}
                   {pending > 0 && <> · <strong>{pending} awaiting review</strong></>}
                   {attention > 0 && <> · <strong>{attention} need attention</strong></>}
                   {decided > 0 && <> · {decided} decided</>}

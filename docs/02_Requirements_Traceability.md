@@ -7,7 +7,7 @@ Status is updated only when something is implemented AND verified by a test run.
 | Job with 3-5 mandatory/preferred criteria (5.0, 5.1) | `api/jobs.py` | `test_api.py::test_create_and_get_job` | done |
 | Criteria validation: protected attributes / duplicates / vague wording (5.1) | `responsible_ai/criteria_policy.py` | `test_policy.py`, `test_discriminatory_criterion_rejected` | done |
 | Hiring-manager approval gate; screening blocked until approved (5.1, 7.1) | `api/jobs.py` approve, `api/screenings.py` | `test_hiring_manager_can_approve`, `test_recruiter_cannot_approve_criteria`, `test_screening_requires_approved_criteria` | done |
-| Criteria versioning; re-approval on change (5.1) | `api/jobs.py` revise_criteria, `Job.version` | `test_revision_invalidates_approval` | done |
+| Semantic job versioning: detail edits increment minor; criteria edits increment major and require re-approval (5.1) | `api/jobs.py`, `Job.version` | `test_job_details_edit_retains_approval`, `test_revision_invalidates_approval` | done |
 | Upload one text PDF, max 5 pages, 5 MB (5.2) | `api/resumes.py`, `services/pdf_parser.py` | `test_parser.py`, upload tests | done |
 | Extract text + sections with page refs (5.2) | `pdf_parser.split_sections` | `test_multi_page_numbers_preserved` | done |
 | Detect unreadable/unsupported/malformed/encrypted/empty files (5.2) | `ResumeParseError` codes | blank/fake/corrupt/wrong-extension/too-many-pages tests | done |

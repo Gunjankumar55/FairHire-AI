@@ -231,7 +231,11 @@ def _case_payload(db: Session, case: HRCase) -> dict:
         "screening_id": run.id if run else None,
         "candidate_label": candidate.display_name if candidate else "Candidate",
         "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
-        "candidate_email": extract_email(resume.extracted_text) if resume else "",
+        "candidate_email": (
+            case.applicant_email or (extract_email(resume.extracted_text) if resume else "")
+        ),
+        "applicant_phone": case.applicant_phone,
+        "application_source": case.application_source,
         "job_title": job.title if job else "Role",
         "application_status": case.application_status,
         "created_at": _datetime_iso(case.created_at),

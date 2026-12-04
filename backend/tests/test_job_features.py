@@ -63,7 +63,7 @@ def test_bulk_upload_reports_duplicates_without_dropping_other_files(client):
     assert len(body["failed"]) == 1
     assert body["failed"][0]["code"] == "duplicate_resume"
     assert body["failed"][0]["filename"] == "candidate-copy.pdf"
-    assert "Duplicate entries are not allowed" in body["failed"][0]["message"]
+    assert "already exists in the candidate library" in body["failed"][0]["message"]
 
 
 def test_profile_links_are_extracted_from_resume_text(client):
@@ -110,9 +110,33 @@ def test_job_details_edit_retains_approval(client, headers_for):
     assert r.status_code == 200, r.text
     updated = r.json()
     assert updated["description"] == payload["description"]
-    assert updated["version"] == 1
+    assert updated["version"] == "1.1"
     assert updated["approval_status"] == "approved"
     assert updated["approved_by"]
+    assert all(c["job_version"] == "1.1" for c in updated["criteria"])
+    assert all(c["job_version"] == "1.1" for c in updated["approved_criteria"])
+
+    unchanged = client.put(f"/jobs/{job['id']}", json=payload)
+    assert unchanged.status_code == 200, unchanged.text
+    assert unchanged.json()["version"] == "1.1"
+
+
+def test_noop_criteria_revision_keeps_version_and_approval(client, headers_for):
+    job = _job(client, headers_for)
+    current = client.get(f"/jobs/{job['id']}").json()
+    response = client.put(
+        f"/jobs/{job['id']}/criteria",
+        json={
+            "criteria": [
+                {"name": c["name"], "type": c["type"], "description": c["description"], "weight": c["weight"]}
+                for c in current["criteria"]
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["version"] == "1.0"
+    assert response.json()["approval_status"] == "approved"
 
 
 def test_revision_invalidates_approval_and_preserves_run_criteria_snapshot(client, headers_for):
@@ -125,6 +149,25 @@ def test_revision_invalidates_approval_and_preserves_run_criteria_snapshot(clien
     original_description = run["job"]["criteria"][0]["description"]
 
     current = client.get(f"/jobs/{job['id']}").json()
+    details_payload = {
+        "title": current["title"],
+        "description": "Small job-description update.",
+        "responsibilities": current["responsibilities"],
+        "required_skills": current["required_skills"],
+        "preferred_skills": current["preferred_skills"],
+        "experience_requirements": current["experience_requirements"],
+        "certifications": current["certifications"],
+        "criteria": [
+            {"name": c["name"], "type": c["type"], "description": c["description"], "weight": c["weight"]}
+            for c in current["criteria"]
+        ],
+    }
+    minor_update = client.put(f"/jobs/{job['id']}", json=details_payload)
+    assert minor_update.status_code == 200, minor_update.text
+    assert minor_update.json()["version"] == "1.1"
+    assert minor_update.json()["approval_status"] == "approved"
+
+    current = minor_update.json()
     criteria = [
         {"name": c["name"], "type": c["type"], "description": c["description"], "weight": c["weight"]}
         for c in current["criteria"]
@@ -132,7 +175,7 @@ def test_revision_invalidates_approval_and_preserves_run_criteria_snapshot(clien
     criteria[0]["description"] = "Updated evidence definition."
     payload = {
         "title": current["title"],
-        "description": current["description"],
+        "description": "Job details updated along with screening criteria.",
         "responsibilities": current["responsibilities"],
         "required_skills": current["required_skills"],
         "preferred_skills": current["preferred_skills"],
@@ -143,16 +186,16 @@ def test_revision_invalidates_approval_and_preserves_run_criteria_snapshot(clien
     revised = client.put(f"/jobs/{job['id']}", json=payload)
     assert revised.status_code == 200, revised.text
     body = revised.json()
-    assert body["version"] == 2
+    assert body["version"] == "2.0"
     assert body["approval_status"] == "pending"
     assert body["approved_by"] is None
     assert body["approved_at"] is None
 
     historical = client.get(f"/screenings/{run['id']}").json()
-    assert historical["criteria_version"] == 1
-    assert historical["job"]["criteria_version"] == 1
+    assert historical["criteria_version"] == "1.0"
+    assert historical["job"]["criteria_version"] == "1.0"
     assert historical["job"]["criteria"][0]["description"] == original_description
-    assert historical["job"]["current_job_version"] == 2
+    assert historical["job"]["current_job_version"] == "2.0"
 
 
 def test_job_pipeline_tracks_stage_and_human_decision(client, headers_for):

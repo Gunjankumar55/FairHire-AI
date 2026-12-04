@@ -868,3 +868,73 @@ details.quote blockquote { margin-top: 8px; }
   .post-decision-actions { justify-content: flex-start; }
   .modal { padding: 14px; }
 }
+
+/* ---------- candidate portal (public magic link) ---------- */
+.portal-shell {
+  min-height: 100vh;
+  padding: 40px 18px 64px;
+  background:
+    radial-gradient(1200px 400px at 50% -10%, #e7edf7 0%, rgba(231, 237, 247, 0) 70%),
+    var(--bg);
+}
+.portal-card {
+  max-width: 780px;
+  margin: 0 auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 30px 34px 26px;
+}
+.portal-brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.portal-brand img { height: 34px; }
+.portal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.portal-head h1 { margin: 2px 0 0; font-size: 26px; }
+.portal-section { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 20px; }
+.portal-section h2 { margin: 0 0 10px; font-size: 18px; }
+.portal-section h3 { margin: 18px 0 8px; font-size: 14.5px; }
+.portal-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.portal-resume { display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px; padding: 12px 14px; }
+.portal-upload { margin-top: 12px; }
+.portal-upload label { display: flex; flex-direction: column; gap: 8px; }
+.portal-consent-text { border: 1px solid var(--line); background: var(--panel-2); border-radius: 10px; padding: 13px 15px; font-size: 13.5px; line-height: 1.55; color: var(--text-soft); }
+.portal-consent-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.portal-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.portal-check input { margin-top: 3px; }
+.portal-requests { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.portal-request { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); }
+.portal-request p { margin: 6px 0 0; }
+.portal-footnote { margin: 26px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.portal-status-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.portal-inline-request { margin-top: 6px; }
+.portal-link-box { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.portal-link-box input { flex: 1 1 260px; min-width: 200px; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text-soft); }
+.portal-row { align-items: flex-start; }
+.portal-row-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+@media (max-width: 700px) {
+  .portal-card { padding: 22px 18px; }
+  .portal-head { flex-direction: column; }
+  .portal-resume { flex-direction: column; align-items: flex-start; }
+  .portal-row-actions { align-items: flex-start; }
+}
+
+.portal-link-input { flex: 1 1 220px; min-width: 180px; font-size: 11.5px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text-soft); }
+
+.application-link-panel { position: relative; display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; padding-right: 58px; }
+.application-link-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.application-link-row input { flex: 1 1 360px; min-width: 220px; font-size: 12.5px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text-soft); }
+.application-link-dismiss { position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; padding: 0; border: 1px solid var(--red-line); border-radius: 50%; background: var(--red-bg); color: var(--red); font-size: 23px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.application-link-dismiss:hover { border-color: var(--red); }
+
+.link-days-control { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.link-days-control input { width: 64px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+
+.candidate-note { margin-top: 6px; max-width: 560px; }
+.candidate-note summary { cursor: pointer; font-size: 12px; color: var(--accent); }
+.candidate-note p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-soft); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.candidate-exclude { width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--red-line); background: var(--panel); color: var(--red); font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.candidate-exclude:hover { background: var(--red-bg); border-color: var(--red); }
+.excluded-candidate-list { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.excluded-candidate-list summary { cursor: pointer; }
+.excluded-candidate-items { display: grid; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.application-link-head { align-items: flex-start; }

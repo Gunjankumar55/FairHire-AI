@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canCloseJobs, canCommunicateCandidates, canDeleteCandidates, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
+import { canCloseJobs, canCommunicateCandidates, canDeleteCandidates, canManageCandidatePortal, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference } from "../utils/formatDate.js";
 
@@ -24,11 +24,20 @@ export default function JobDashboard({ user }) {
   const [busy, setBusy] = useState(false);
   const [actionCard, setActionCard] = useState(null);
   const [postDecision, setPostDecision] = useState(null);
+  const [applicationLinkOpen, setApplicationLinkOpen] = useState(false);
+  const [applicationLink, setApplicationLink] = useState("");
+  const [applicationLinkExpiresAt, setApplicationLinkExpiresAt] = useState("");
+  const [applicationLinkBusy, setApplicationLinkBusy] = useState(false);
+  const [applicationLinkDays, setApplicationLinkDays] = useState(7);
   const canCompare = hasAnyRole(user, ["recruiter", "hiring_manager"]);
 
   const load = () => api(`/jobs/${id}/pipeline`).then(setData).catch((e) => setError(e.message));
   useEffect(() => {
     setComparisonSelection([]);
+    setApplicationLinkOpen(false);
+    setApplicationLink("");
+    setApplicationLinkExpiresAt("");
+    setApplicationLinkDays(7);
     load();
   }, [id]);
 
@@ -41,6 +50,106 @@ export default function JobDashboard({ user }) {
   const selectedCriteriaVersion = data?.candidates.find((candidate) =>
     comparisonSelection.includes(candidate.screening_id)
   )?.criteria_version;
+
+  const selectedApplicationLinkDays = () => {
+    const days = Number(applicationLinkDays);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setError("Choose a link validity from 1 to 365 days.");
+      setNotice("");
+      return null;
+    }
+    return days;
+  };
+
+  const toggleApplicationLink = async () => {
+    if (applicationLinkOpen) {
+      setApplicationLinkOpen(false);
+      return;
+    }
+    setError(""); setNotice(""); setApplicationLinkBusy(true);
+    try {
+      const result = await api(`/jobs/${id}/application-link`);
+      if (result.active) {
+        setApplicationLink(result.url);
+        setApplicationLinkExpiresAt(result.expires_at);
+        setApplicationLinkDays(result.expires_in_days);
+      } else {
+        setApplicationLink("");
+        setApplicationLinkExpiresAt("");
+        setApplicationLinkDays(7);
+      }
+      setApplicationLinkOpen(true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setApplicationLinkBusy(false);
+    }
+  };
+
+  const createApplicationLink = async () => {
+    const days = selectedApplicationLinkDays();
+    if (days === null) return;
+    setError(""); setNotice(""); setApplicationLinkBusy(true);
+    try {
+      const result = await api(`/jobs/${id}/application-link`, {
+        method: "POST",
+        body: { expires_in_days: days },
+      });
+      setApplicationLink(result.url);
+      setApplicationLinkExpiresAt(result.expires_at);
+      setApplicationLinkDays(result.expires_in_days);
+      setNotice(result.reused
+        ? `Application link is already active. It expires ${new Date(result.expires_at).toLocaleString()}.`
+        : `Application link created. It expires ${new Date(result.expires_at).toLocaleString()}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setApplicationLinkBusy(false);
+    }
+  };
+
+  const copyApplicationLink = async () => {
+    try {
+      await navigator.clipboard.writeText(applicationLink);
+      setNotice("Application link copied to the clipboard.");
+    } catch {
+      setNotice("Copy failed — select the link and copy it manually.");
+    }
+  };
+
+  const updateApplicationLinkExpiry = async () => {
+    const days = selectedApplicationLinkDays();
+    if (days === null) return;
+    setError(""); setNotice(""); setApplicationLinkBusy(true);
+    try {
+      const result = await api(`/jobs/${id}/application-link`, {
+        method: "PATCH",
+        body: { expires_in_days: days },
+      });
+      setApplicationLinkExpiresAt(result.expires_at);
+      setApplicationLinkDays(result.expires_in_days);
+      setNotice(`Application link validity updated to ${result.expires_in_days} day${result.expires_in_days === 1 ? "" : "s"}.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setApplicationLinkBusy(false);
+    }
+  };
+
+  const closeApplicationLink = async () => {
+    if (!window.confirm("Close this application link?\n\nCandidates will no longer be able to apply using it. Existing applications are not affected.")) return;
+    setError(""); setNotice(""); setApplicationLinkBusy(true);
+    try {
+      await api(`/jobs/${id}/application-link`, { method: "DELETE" });
+      setApplicationLink("");
+      setApplicationLinkExpiresAt("");
+      setNotice("Application link closed. Create a new link when you want to accept more applications.");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setApplicationLinkBusy(false);
+    }
+  };
 
   const compareSelected = () => {
     if (comparisonSelection.length !== 2) return;
@@ -171,7 +280,7 @@ export default function JobDashboard({ user }) {
         <div>
           <h1>{job.title}</h1>
           <p>
-            Criteria v{job.version} · <StatusBadge value={job.approval_status} /> ·{" "}
+            Job v{job.version} · <StatusBadge value={job.approval_status} /> ·{" "}
             {job.status === "closed" && <><StatusBadge value="closed" /> · </>}
             {data.total_candidates} candidate{data.total_candidates === 1 ? "" : "s"} in this pipeline
           </p>
@@ -183,6 +292,17 @@ export default function JobDashboard({ user }) {
               {job.status === "closed" ? "Reopen job" : "Close job"}
             </button>
           )}
+          {canManageCandidatePortal(user) && job.approval_status === "approved" && job.status !== "closed" && (
+            <button
+              className="btn ghost"
+              disabled={applicationLinkBusy}
+              aria-expanded={applicationLinkOpen}
+              aria-controls="application-link-panel"
+              onClick={toggleApplicationLink}
+            >
+              {applicationLinkBusy ? "Loading…" : "Application link"}
+            </button>
+          )}
           <Link className="btn ghost" to="/jobs">Job settings</Link>
           {canRecruit(user) && <Link className="btn" to={`/candidates?job=${job.id}`}>Add candidates</Link>}
         </div>
@@ -190,6 +310,88 @@ export default function JobDashboard({ user }) {
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
+      {applicationLinkOpen && (
+        <section className="panel application-link-panel" id="application-link-panel">
+          <div className="row space-between application-link-head">
+            <div>
+              <strong>Public candidate application link</strong>
+              <p className="muted small mb-0">
+                {applicationLink
+                  ? "This link stays the same every time you open it. Candidates can apply without a FairHire login."
+                  : "Choose how long the link should remain valid before creating and sharing it."}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="application-link-dismiss"
+              aria-label="Close application link panel"
+              title="Close"
+              onClick={() => setApplicationLinkOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+          {applicationLink ? (
+            <>
+              <div className="application-link-row">
+                <input readOnly value={applicationLink} onFocus={(e) => e.target.select()} />
+                <button className="btn ghost small" onClick={copyApplicationLink}>Copy</button>
+                <a className="btn small" href={applicationLink} target="_blank" rel="noreferrer">Open</a>
+                <button
+                  type="button"
+                  className="btn danger small"
+                  disabled={applicationLinkBusy}
+                  onClick={closeApplicationLink}
+                >
+                  Close link
+                </button>
+              </div>
+              <div className="application-link-row">
+                <span className="link-days-control">
+                  <label htmlFor="application-link-days">Valid for</label>
+                  <input
+                    id="application-link-days"
+                    type="number"
+                    min="1"
+                    max="365"
+                    step="1"
+                    value={applicationLinkDays}
+                    onChange={(e) => setApplicationLinkDays(e.target.value)}
+                  />
+                  <span>days</span>
+                </span>
+                <button className="btn ghost small" disabled={applicationLinkBusy} onClick={updateApplicationLinkExpiry}>
+                  {applicationLinkBusy ? "Updating…" : "Update validity"}
+                </button>
+                {applicationLinkExpiresAt && (
+                  <span className="muted small">
+                    Expires {new Date(applicationLinkExpiresAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="application-link-row">
+              <span className="link-days-control">
+                <label htmlFor="application-link-days">Valid for</label>
+                <input
+                  id="application-link-days"
+                  type="number"
+                  min="1"
+                  max="365"
+                  step="1"
+                  value={applicationLinkDays}
+                  onChange={(e) => setApplicationLinkDays(e.target.value)}
+                />
+                <span>days</span>
+              </span>
+              <button className="btn small" disabled={applicationLinkBusy} onClick={createApplicationLink}>
+                {applicationLinkBusy ? "Creating…" : "Create application link"}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {postDecision && (
         <section className="panel post-decision-prompt" aria-label="Candidate follow-up">
           <div className="post-decision-summary">
@@ -429,8 +631,8 @@ export default function JobDashboard({ user }) {
           ))}
         </ol>
         <p className="muted small mb-0">
-          The pipeline always uses this approved criteria version. Editing criteria creates a new
-          version and clears the approval.
+          Job-detail edits increment the minor version and keep criteria approval. Criteria edits
+          increment the major version and require hiring-manager approval again.
         </p>
       </section>
 

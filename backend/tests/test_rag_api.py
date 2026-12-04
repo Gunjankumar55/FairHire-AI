@@ -39,7 +39,7 @@ def test_evidence_top3_with_provenance(client):
     job, resume = _setup(client)
     client.post(f"/rag/index/{resume['id']}")
     body = client.get("/rag/evidence", params={"resume_id": resume["id"], "job_id": job["id"]}).json()
-    assert body["job_version"] == 1 and len(body["results"]) == 5
+    assert body["job_version"] == "1.0" and len(body["results"]) == 5
     rest = next(x for x in body["results"] if x["criterion"] == "REST API development")
     assert len(rest["evidence"]) <= 3
     assert rest["candidate_count"] >= len(rest["evidence"])

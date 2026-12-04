@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import Layout from "./components/Layout.jsx";
 import { clearSession, getToken, getUser } from "./api.js";
 import Login from "./pages/Login.jsx";
@@ -16,6 +16,8 @@ import Admin from "./pages/Admin.jsx";
 import HROperations from "./pages/HROperations.jsx";
 import MailHistory from "./pages/MailHistory.jsx";
 import PipelineBoard from "./pages/PipelineBoard.jsx";
+import CandidatePortal from "./pages/CandidatePortal.jsx";
+import JobApply from "./pages/JobApply.jsx";
 import { hasAnyRole } from "./utils/access.js";
 
 function Allowed({ user, roles, children }) {
@@ -28,6 +30,22 @@ export default function App() {
     getToken() ? { token: getToken(), user: getUser() } : null,
   );
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Candidate-facing pages are public: the unguessable link is the credential, so they must
+  // render without a recruiter/HR session and outside the internal app shell.
+  const publicPath = location.pathname || (typeof window !== "undefined" ? window.location.pathname : "");
+  if (publicPath.startsWith("/portal") || publicPath.startsWith("/apply")) {
+    return (
+      <Routes>
+        <Route path="/portal/:token" element={<CandidatePortal />} />
+        <Route path="/apply/:token" element={<JobApply />} />
+        <Route path="/apply" element={<JobApply />} />
+        <Route path="/portal" element={<CandidatePortal />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    );
+  }
 
   if (!session) {
     return <Login onLogin={(s) => setSession(s)} />;
