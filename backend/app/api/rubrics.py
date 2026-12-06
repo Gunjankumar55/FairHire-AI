@@ -120,14 +120,23 @@ def delete_template(
     template = db.get(CriteriaTemplate, template_id)
     if not template:
         raise _err(404, "template_not_found", "Criteria template not found.")
+    versions = (
+        db.query(CriteriaTemplate)
+        .filter(CriteriaTemplate.name == template.name)
+        .all()
+    )
     audit.record(
         db,
         user=user,
         action="criteria_template.delete",
         entity_type="criteria_template",
         entity_id=template.id,
-        detail={"name": template.name, "version": template.version},
+        detail={
+            "name": template.name,
+            "deleted_versions": sorted(version.version for version in versions),
+        },
     )
-    db.delete(template)
+    for version in versions:
+        db.delete(version)
     db.commit()
     return None

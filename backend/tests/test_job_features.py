@@ -223,6 +223,64 @@ def test_job_pipeline_tracks_stage_and_human_decision(client, headers_for):
     assert pipeline["candidates"][0]["reviewer_name"]
 
 
+def test_unapproved_job_pipeline_exposes_full_review_context(client, headers_for):
+    payload = {
+        "title": "Platform Engineer",
+        "description": "Build reliable services for internal product teams.",
+        "responsibilities": "Design, implement and maintain backend services.",
+        "required_skills": "Python, SQL",
+        "preferred_skills": "Kubernetes",
+        "experience_requirements": "Two years building production software.",
+        "certifications": "None required.",
+        "criteria": [
+            {
+                "name": "Python service development",
+                "type": "mandatory",
+                "description": "Build and test maintainable Python services.",
+                "weight": 2,
+            },
+            {
+                "name": "SQL data handling",
+                "type": "mandatory",
+                "description": "Write correct queries and work with relational data.",
+                "weight": 1.5,
+            },
+            {
+                "name": "Container deployment",
+                "type": "preferred",
+                "description": "Explain a containerized service deployment.",
+                "weight": 1,
+            },
+        ],
+    }
+    created = client.post("/jobs", json=payload)
+    assert created.status_code == 201, created.text
+    job_id = created.json()["id"]
+
+    pipeline = client.get(f"/jobs/{job_id}/pipeline").json()
+
+    assert pipeline["job"]["approval_status"] == "pending"
+    for field in (
+        "description",
+        "responsibilities",
+        "required_skills",
+        "preferred_skills",
+        "experience_requirements",
+        "certifications",
+    ):
+        assert pipeline["job"][field] == payload[field]
+    assert [item["description"] for item in pipeline["criteria"]] == [
+        item["description"] for item in payload["criteria"]
+    ]
+
+    approved = client.post(
+        f"/jobs/{job_id}/approve",
+        headers=headers_for("hiring_manager"),
+    )
+    assert approved.status_code == 200
+    assert client.get(f"/jobs/{job_id}/pipeline").json()["job"]["approval_status"] == "approved"
+
+
 def test_model_conclusion_is_advisory_and_present(client, headers_for):
     job = _job(client, headers_for)
     resume = client.post(

@@ -170,6 +170,20 @@ def test_coverage_reports_mandatory_and_preferred_separately():
     assert second["preferred"]["percentage"] == 50.0
 
 
+def test_recommendation_is_direct_without_treating_missing_evidence_as_missing_skill():
+    criteria = [
+        {"id": 1, "name": "Java service development", "type": "mandatory", "weight": 1.0},
+    ]
+    coverage = scoring.evidence_coverage([], criteria)
+
+    recommendation = scoring.recommend(coverage, {"fatal": False, "warning_count": 0})
+
+    assert recommendation["label"] == "Do not advance on current resume evidence"
+    assert "Recommendation: do not advance" in recommendation["text"]
+    assert "does not prove the candidate lacks these skills" in recommendation["text"]
+    assert recommendation["is_hiring_decision"] is False
+
+
 def test_fatal_validation_still_returns_an_evidence_based_advisory():
     cov = scoring.evidence_coverage([], [{"id": 1, "name": "A", "type": "mandatory", "weight": 1.0}])
     rec = scoring.recommend(cov, {"fatal": True, "warning_count": 1})

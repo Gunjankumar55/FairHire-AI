@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canApproveCriteria, canCloseJobs, canDeleteJobs, canRecruit } from "../utils/access.js";
+import { canApproveCriteria, canCloseJobs, canDeleteJobs, canRecruit, hasAnyRole } from "../utils/access.js";
 import { formatIST } from "../utils/formatDate.js";
 
 const blankCriterion = () => ({ name: "", type: "mandatory", description: "", weight: 1 });
@@ -183,6 +183,23 @@ export default function Jobs({ user }) {
       setNotice(`Saved rubric "${created.name}" version ${created.version}.`);
       load();
     } catch (e) { setError(e.message); }
+  };
+
+  const deleteTemplate = async (template) => {
+    const versionCount = templates.filter((row) => row.name === template.name).length;
+    if (!window.confirm(
+      `Delete "${template.name}" and all ${versionCount} saved version${versionCount === 1 ? "" : "s"}?\n\nExisting jobs and screening history will not be changed.`
+    )) return;
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      await api(`/criteria-templates/${template.id}`, { method: "DELETE" });
+      setNotice(`Deleted rubric "${template.name}" and its saved versions.`);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const setCriterion = (index, key, value) => {
@@ -463,11 +480,17 @@ export default function Jobs({ user }) {
                   {attention > 0 && <> · <strong>{attention} need attention</strong></>}
                   {decided > 0 && <> · {decided} decided</>}
                 </div>
+                <strong className="small">
+                  {job.approval_status === "approved" ? "Approved criteria" : "Criteria to be approved"}
+                </strong>
                 <ul className="criteria-list">
                   {job.criteria.map((c) => (
                     <li key={c.id}>
                       <span className={`dot ${c.type}`} />
-                      <span>{c.name} <span className="muted small">· {c.type} · weight {c.weight}</span></span>
+                      <span>
+                        <strong>{c.name}</strong> <span className="muted small">· {c.type} · weight {c.weight}</span>
+                        <div className="muted small">{c.description || "No measurable description provided."}</div>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -516,7 +539,7 @@ export default function Jobs({ user }) {
                   <Link className="btn ghost small" to={`/jobs/${job.id}`}>Open pipeline</Link>
                   <Link className="btn ghost small" to={`/jobs/${job.id}/board`}>Board</Link>
                   {job.approval_status !== "approved" && canApproveCriteria(user) && (
-                    <button className="btn small" onClick={() => approve(job.id)}>Approve criteria</button>
+                    <button className="btn small" onClick={() => approve(job.id)}>Approve job criteria</button>
                   )}
                   {job.approval_status !== "approved" && !canApproveCriteria(user) && (
                     <span className="muted small">Awaiting hiring-manager approval</span>
@@ -553,7 +576,7 @@ export default function Jobs({ user }) {
             <h2>Rubric template library</h2>
             <p className="muted small mb-0">
               Approved criterion sets saved for reuse. Saving the same name again creates a new
-              version, so existing jobs keep the rubric they were screened with.
+              version. Deleting a template removes all of its saved versions, not existing job criteria.
             </p>
           </div>
           <span className="pill">{latestTemplates.length} template{latestTemplates.length === 1 ? "" : "s"}</span>
@@ -584,6 +607,11 @@ export default function Jobs({ user }) {
                   <button className="btn ghost small" onClick={() => applyTemplate(template)}>
                     Use in new job
                   </button>
+                  {hasAnyRole(user, ["recruiter", "hiring_manager"]) && (
+                    <button className="btn danger small" disabled={busy} onClick={() => deleteTemplate(template)}>
+                      Delete template
+                    </button>
+                  )}
                   <span className="muted small">
                     Approved {template.approved_by || "by a hiring manager"}
                   </span>

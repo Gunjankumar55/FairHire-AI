@@ -88,34 +88,56 @@ def recommend(coverage: dict, validation: dict, model_conclusion: str = "") -> d
     if fatal:
         code = "review_with_caution"
         stance = "caution"
-        label = "Cautious AI take - review the source"
+        label = "Assessment incomplete — human review required"
         evidence_note = (
-            f" Missing: {', '.join(missing)}."
+            f" No resume evidence was found for: {', '.join(missing)}."
             if missing else ""
         )
         text = (
-            "Low-confidence assessment; this is not a reliable positive or negative signal. "
-            f"Review the source resume before deciding.{evidence_note}"
+            "The assessment did not pass all validation checks, so it cannot give a reliable "
+            "fit signal. Review the original resume and resolve the check before deciding."
+            f"{evidence_note}"
         )
     elif missing:
         code = "insufficient_mandatory_evidence"
         stance = "negative"
-        label = "Evidence does not support progress yet"
-        text = (f"Mandatory criteria still lack evidence ({', '.join(missing)}). This is a negative "
-                "signal for progressing until a reviewer checks the source resume or obtains more "
-                "information.")
+        label = "Do not advance on current resume evidence"
+        text = (
+            "Recommendation: do not advance using this resume alone. No supporting evidence was "
+            f"found for mandatory criteria: {', '.join(missing)}. This describes the resume record; "
+            "it does not prove the candidate lacks these skills. Verify the source resume or request "
+            "clarification before making a final decision."
+        )
     elif partial or coverage.get("preferred", {}).get("not_evidenced") or warning_count > 0:
         code = "review_with_caution"
         stance = "caution"
-        label = "Partial support - review the gaps"
-        text = ("Available evidence partly supports the approved criteria, with some gaps or validation "
-                "warnings. Human review with closer evidence inspection is recommended.")
+        label = "Pause for review — evidence is incomplete"
+        gaps = []
+        if partial:
+            gaps.append(f"partially supported mandatory criteria: {', '.join(partial)}")
+        preferred_gaps = coverage.get("preferred", {}).get("not_evidenced") or []
+        if preferred_gaps:
+            gaps.append(f"preferred criteria without evidence: {', '.join(preferred_gaps)}")
+        gap_text = f" Review these gaps: {'; '.join(gaps)}." if gaps else ""
+        warning_text = (
+            f" There {'is' if warning_count == 1 else 'are'} {warning_count} validation "
+            f"warning{'s' if warning_count != 1 else ''} to check."
+            if warning_count else ""
+        )
+        text = (
+            "Recommendation: pause before deciding. The available resume evidence is incomplete "
+            "or needs closer verification."
+            f"{gap_text}{warning_text}"
+        )
     else:
         code = "supports_progress"
         stance = "positive"
-        label = "Evidence supports progress"
-        text = ("The available evidence supports the approved criteria. This is a positive advisory "
-                "signal; a human reviewer still records the final decision.")
+        label = "Progress to the next human review"
+        text = (
+            "Recommendation: progress to the next human review. The resume contains supporting "
+            "evidence for every mandatory criterion. This is an evidence-based advisory, not a "
+            "final hiring decision."
+        )
     return {
         "code": code,
         "label": label,

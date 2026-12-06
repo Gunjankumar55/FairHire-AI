@@ -195,13 +195,7 @@ export default function CandidateIntake({ user }) {
   return (
     <div>
       <header className="page-head">
-        <div>
-          <h1>Candidates</h1>
-          <p>
-            Add several resumes at once against one approved criteria version. Each candidate gets
-            their own run, evidence and human decision.
-          </p>
-        </div>
+        <h1>Candidates</h1>
         {selectedJob && <Link className="btn ghost" to={`/jobs/${selectedJob.id}`}>Open job pipeline</Link>}
       </header>
 
@@ -260,10 +254,6 @@ export default function CandidateIntake({ user }) {
               </button>
               {!!files.length && <button type="button" className="btn ghost" onClick={() => setFiles([])}>Clear</button>}
             </div>
-            <p className="muted small mb-0">
-              Candidate labels are read from the resume text when possible, with the filename as a
-              fallback. Suspicious instructions inside a resume are flagged and escalated, never obeyed.
-            </p>
           </form>
 
           {!!results?.failed?.length && (
@@ -331,13 +321,7 @@ export default function CandidateIntake({ user }) {
                       </span>
                     </div>
                 ))}
-                {!includedApplications.length && (
-                  <p className="muted small mb-0">No candidates remain in this screening batch.</p>
-                )}
               </div>
-              <p className="muted small mb-0">
-                Removing a candidate excludes them from this batch only; their application is not deleted.
-              </p>
               <div style={{ marginTop: 14 }}>
                 <button
                   className="btn"

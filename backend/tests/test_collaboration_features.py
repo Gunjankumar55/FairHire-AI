@@ -44,6 +44,34 @@ def test_approved_criteria_can_be_saved_as_versioned_template(client, headers_fo
     assert sorted(row["version"] for row in listed) == [1, 2]
 
 
+def test_deleting_a_rubric_removes_all_saved_versions(client, headers_for):
+    job, _, _ = _run(client, headers_for)
+    recruiter = headers_for("recruiter")
+    first = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Remove all rubric versions"},
+    ).json()
+    latest = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Remove all rubric versions"},
+    ).json()
+    survivor = client.post(
+        f"/criteria-templates/from-job/{job['id']}", headers=recruiter,
+        json={"name": "Keep this rubric"},
+    ).json()
+
+    deleted = client.delete(f"/criteria-templates/{latest['id']}", headers=recruiter)
+
+    assert deleted.status_code == 204
+    remaining = client.get("/criteria-templates", headers=recruiter).json()
+    assert not any(
+        row["id"] in {first["id"], latest["id"]}
+        for row in remaining
+    )
+    assert any(row["id"] == survivor["id"] for row in remaining)
+    assert client.get(f"/jobs/{job['id']}").status_code == 200
+
+
 def test_deleting_a_job_keeps_the_rubric_library(client, headers_for):
     job, _, _ = _run(client, headers_for)
     recruiter = headers_for("recruiter")

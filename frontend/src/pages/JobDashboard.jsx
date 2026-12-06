@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
-import { canCloseJobs, canCommunicateCandidates, canDeleteCandidates, canManageCandidatePortal, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
+import { canApproveCriteria, canCloseJobs, canCommunicateCandidates, canDeleteCandidates, canManageCandidatePortal, canRecordDecision, canRecruit, hasAnyRole } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference } from "../utils/formatDate.js";
 
@@ -202,6 +202,19 @@ export default function JobDashboard({ user }) {
     } catch (e) { setError(e.message); }
   };
 
+  const approveJobCriteria = async () => {
+    setError(""); setNotice(""); setBusy(true);
+    try {
+      const approved = await api(`/jobs/${id}/approve`, { method: "POST" });
+      setNotice(`Criteria for "${approved.title}" approved. Screening can now start.`);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const deleteCandidate = async (candidate) => {
     const name = candidate.candidate_label || candidate.candidate_reference;
     if (!window.confirm(`Delete ${name} from this job?\n\nThis removes the screening run, decision and HR records for this application. The resume stays in the candidate library.`)) return;
@@ -287,6 +300,11 @@ export default function JobDashboard({ user }) {
         </div>
         <div className="row">
           <Link className="btn ghost" to={`/jobs/${job.id}/board`}>Board view</Link>
+          {canApproveCriteria(user) && job.approval_status !== "approved" && (
+            <button className="btn" disabled={busy} onClick={approveJobCriteria}>
+              {busy ? "Approving…" : "Approve job criteria"}
+            </button>
+          )}
           {canCloseJobs(user) && (
             <button className="btn ghost" onClick={toggleJobStatus}>
               {job.status === "closed" ? "Reopen job" : "Close job"}
@@ -620,8 +638,15 @@ export default function JobDashboard({ user }) {
       </section>
 
       <section className="panel">
-        <h2>Approved criteria</h2>
+        <h2>{job.approval_status === "approved" ? "Approved criteria" : "Criteria to be approved"}</h2>
         {job.description && <p className="muted">{job.description}</p>}
+        <dl className="facts job-review-facts">
+          <div><dt>Responsibilities</dt><dd>{job.responsibilities || "Not specified."}</dd></div>
+          <div><dt>Required skills</dt><dd>{job.required_skills || "Not specified."}</dd></div>
+          <div><dt>Preferred skills</dt><dd>{job.preferred_skills || "Not specified."}</dd></div>
+          <div><dt>Experience requirements</dt><dd>{job.experience_requirements || "Not specified."}</dd></div>
+          <div><dt>Certifications</dt><dd>{job.certifications || "Not specified."}</dd></div>
+        </dl>
         <ol className="criteria-list numbered">
           {criteria.map((c) => (
             <li key={c.id}>

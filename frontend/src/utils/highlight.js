@@ -37,3 +37,7 @@ export function highlightSegments(text = "", terms = []) {
   });
   return segments;
 }
+
+export function hasHighlightMatch(text = "", terms = []) {
+  return highlightSegments(text, terms).some((segment) => segment.highlighted);
+}

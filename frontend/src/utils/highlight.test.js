@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { highlightSegments } from "./highlight.js";
+import { hasHighlightMatch, highlightSegments } from "./highlight.js";
 
 test("highlights every repeated criterion term", () => {
   const segments = highlightSegments("Python API and Python again", ["python", "api"]);
@@ -23,4 +23,9 @@ test("escapes regular-expression characters in terms", () => {
 
 test("returns plain text when there are no matching terms", () => {
   assert.deepEqual(highlightSegments("Python", ["sql"]), [{ text: "Python", highlighted: false }]);
+});
+
+test("reports whether a chunk contains any exact criterion term", () => {
+  assert.equal(hasHighlightMatch("Build REST services", ["rest", "api"]), true);
+  assert.equal(hasHighlightMatch("Build backend services", ["rest", "api"]), false);
 });

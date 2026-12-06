@@ -4,7 +4,7 @@ import { api, fetchBlob } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import ProfileLinks from "../components/ProfileLinks.jsx";
-import { highlightSegments } from "../utils/highlight.js";
+import { hasHighlightMatch, highlightSegments } from "../utils/highlight.js";
 import { canCommunicateCandidates, canDeleteCandidates, canRecordDecision, canRecruit, hasRole, rolesFor } from "../utils/access.js";
 import { DECISION_REASONS, decisionRationale } from "../utils/decisionReasons.js";
 import { candidateReference, formatIST } from "../utils/formatDate.js";
@@ -39,6 +39,16 @@ function Highlight({ text = "", terms = [] }) {
       )}
     </>
   );
+}
+
+function KeywordMatchStatus({ text = "", terms = [] }) {
+  const exactMatch = hasHighlightMatch(text, terms);
+  const label = !terms.length
+    ? "No searchable criterion terms"
+    : exactMatch
+      ? "Criterion term found"
+      : "No exact keyword match";
+  return <span className={`badge ${exactMatch ? "green" : "slate"}`}>{label}</span>;
 }
 
 function Confidence({ value }) {
@@ -345,9 +355,44 @@ export default function ScreeningDetail({ user }) {
   const fallbackFailed = !fallbackUsed && Boolean(llmMetadata.fallback_reason);
   const reviewable = ["awaiting_review", "manual_review"].includes(run.status);
   const missingMandatory = coverage.mandatory_not_evidenced || [];
-  const missingMandatoryText = missingMandatory.length
-    ? `Missing mandatory evidence: ${missingMandatory.join(", ")}.`
-    : "One step did not complete. Inspect the source resume before deciding.";
+  let reviewState;
+  if (finalDecision) {
+    reviewState = {
+      title: `Decision recorded: ${finalDecision.replaceAll("_", " ")}`,
+      detail: "The recruiter recorded the outcome. Review the report for the rationale and next steps.",
+      tone: "decision-recorded",
+    };
+  } else if (["created", "processing"].includes(run.status)) {
+    reviewState = {
+      title: "Screening in progress",
+      detail: "Evidence is still being prepared. Review the recommendation after the screening completes.",
+      tone: "review-needed",
+    };
+  } else if (run.validation?.fatal) {
+    reviewState = {
+      title: "Manual review required",
+      detail: "Assessment checks need attention. Verify the original resume before deciding.",
+      tone: "review-needed",
+    };
+  } else if (missingMandatory.length) {
+    reviewState = {
+      title: `Decision needed · ${missingMandatory.length} mandatory evidence gap${missingMandatory.length === 1 ? "" : "s"}`,
+      detail: `Check the source resume for: ${missingMandatory.join(", ")}. A resume gap is not proof the candidate lacks the skill.`,
+      tone: "review-needed",
+    };
+  } else if (rec.stance === "caution") {
+    reviewState = {
+      title: "Decision needed · evidence needs checking",
+      detail: "Review partial evidence and validation warnings, then record the human outcome.",
+      tone: "review-needed",
+    };
+  } else {
+    reviewState = {
+      title: "Recruiter decision required",
+      detail: "Check the cited evidence against the criteria, then record the human outcome.",
+      tone: "review-needed",
+    };
+  }
 
   const download = () => {
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
@@ -508,16 +553,12 @@ export default function ScreeningDetail({ user }) {
           <div className={`rec-code ${rec.stance || ""}`}>{rec.label || (rec.code ? rec.code.replaceAll("_", " ") : "-")}</div>
           <div className="muted small">{rec.text || "No advisory text available."}</div>
         </div>
-        <div className="panel tight">
+        <div className={`panel tight review-status-panel ${reviewState.tone}`}>
           <div className="stat-label">Review status</div>
           <div className="coverage-value small-value">
-            {run.validation?.fatal ? "Needs attention" : "Ready for human review"}
+            {reviewState.title}
           </div>
-          <div className="muted small">
-            {run.validation?.fatal
-              ? missingMandatoryText
-              : "All checks completed; the decision is still yours."}
-          </div>
+          <div className="muted small">{reviewState.detail}</div>
         </div>
       </div>
 
@@ -744,6 +785,8 @@ export default function ScreeningDetail({ user }) {
           <p className="muted">
             Each criterion searches a wider candidate pool, then deduplicates and diversifies the final{" "}
             {run.configuration.top_k} chunks sent to the model. Additional retrieved passages are visible separately.
+            Green highlights mark exact criterion terms. If a chunk has no exact keyword match, it may still have
+            been selected by semantic relevance; that alone does not mean the candidate lacks the skill.
           </p>
           {!evidenceBlocks.length && <div className="empty">No retrieval evidence is stored for this run.</div>}
           {evidenceBlocks.map((block) => {
@@ -770,7 +813,10 @@ export default function ScreeningDetail({ user }) {
                   <article className={`hit ${cited ? "cited" : ""}`} key={hit.chunk_uid}>
                     <div className="row space-between">
                       <span className="chunk-id">{hit.chunk_uid}{cited && <span className="badge green" style={{ marginLeft: 8 }}>Cited</span>}</span>
-                      <span className="muted small">Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%</span>
+                      <span className="row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <KeywordMatchStatus text={hit.text} terms={terms} />
+                        <span className="muted small">Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%</span>
+                      </span>
                     </div>
                     <p className="hit-text"><Highlight text={hit.text} terms={terms} /></p>
                   </article>
@@ -781,17 +827,22 @@ export default function ScreeningDetail({ user }) {
                 <details className="reviewer-note">
                   <summary>Other retrieved candidates ({otherCandidates.length}) — not sent to the model</summary>
                   <div className="evidence-hits">
-                    {otherCandidates.map((hit) => (
+                    {otherCandidates.map((hit) => {
+                      return (
                       <article className="hit" key={hit.chunk_uid}>
                         <div className="row space-between">
                           <span className="chunk-id">{hit.chunk_uid}</span>
-                          <span className="muted small">
-                            Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%
+                          <span className="row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                            <KeywordMatchStatus text={hit.text} terms={terms} />
+                            <span className="muted small">
+                              Page {hit.page} · {hit.section} · similarity {Math.round((hit.similarity || 0) * 100)}%
+                            </span>
                           </span>
                         </div>
                         <p className="hit-text"><Highlight text={hit.text} terms={terms} /></p>
                       </article>
-                    ))}
+                      );
+                    })}
                   </div>
                 </details>
               )}
