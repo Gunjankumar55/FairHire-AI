@@ -8,6 +8,7 @@ import os
 import re
 
 from app.core.config import settings
+from app.services.model_usage import normalize_provider_usage
 
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
@@ -163,13 +164,16 @@ def _generate_ai_draft(prompt: str) -> dict | None:
                 temperature=0.4, response_mime_type="application/json"
             ),
         )
+        usage = normalize_provider_usage(
+            getattr(response, "usage_metadata", None), "google"
+        )
         data = json.loads((response.text or "").strip())
         subject = str(data.get("subject", "")).strip()
         body = str(data.get("body", "")).strip()
         if not subject or not body:
             return None
         return {"subject": subject[:200], "body": body[:5000], "source": "ai",
-                "model": settings.llm_model}
+                "model": settings.llm_model, "usage": usage}
     except Exception:
         # The recruiter still gets a complete, neutral draft; the UI labels it as a template.
         return None

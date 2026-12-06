@@ -17,6 +17,7 @@ from app.database.models import (
 )
 from app.services import audit, mail_delivery
 from app.services.communication import draft_interview_invitation, extract_email
+from app.services.model_usage import record_model_usage
 
 router = APIRouter(prefix="/hr", tags=["hr-operations"])
 
@@ -169,7 +170,11 @@ def _task_payload(db: Session, task: HRActionRequest) -> dict:
         "resolution_note": task.resolution_note,
         "hr_case_id": task.hr_case_id,
         "screening_id": task.screening_run_id,
-        "candidate_label": candidate.display_name if candidate else "Candidate",
+        "candidate_label": (
+            case.applicant_name.strip()
+            if case and case.applicant_name.strip()
+            else (candidate.display_name if candidate else "Candidate")
+        ),
         "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
         "job_title": job.title if job else "Role",
     }
@@ -229,7 +234,11 @@ def _case_payload(db: Session, case: HRCase) -> dict:
     return {
         "id": case.id,
         "screening_id": run.id if run else None,
-        "candidate_label": candidate.display_name if candidate else "Candidate",
+        "candidate_label": (
+            case.applicant_name.strip()
+            if case.applicant_name.strip()
+            else (candidate.display_name if candidate else "Candidate")
+        ),
         "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
         "candidate_email": (
             case.applicant_email or (extract_email(resume.extracted_text) if resume else "")
@@ -575,7 +584,11 @@ def _interview_invitation_copy(
         "in_person": "Our team will share the venue and arrival instructions before the interview.",
     }.get(mode, "Our team will share any joining instructions before the interview.")
     draft = draft_interview_invitation(
-        candidate_name=candidate.display_name if candidate else "Candidate",
+        candidate_name=(
+            case.applicant_name.strip()
+            if case.applicant_name.strip()
+            else (candidate.display_name if candidate else "Candidate")
+        ),
         job_title=job_title,
         company_name=settings.company_name,
         interview_date=local_time.strftime("%A, %d %B %Y"),
@@ -583,6 +596,14 @@ def _interview_invitation_copy(
         interview_mode=mode_label,
         interviewer=interviewer,
         meeting_details=meeting_details,
+    )
+    record_model_usage(
+        db,
+        provider="google",
+        model=draft.get("model", ""),
+        operation="interview_communication",
+        usage=draft.get("usage"),
+        screening_run_id=run.id if run else None,
     )
     return {"recipient": recipient, **draft}
 

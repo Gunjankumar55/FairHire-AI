@@ -932,6 +932,14 @@ details.quote blockquote { margin-top: 8px; }
 .candidate-note { margin-top: 6px; max-width: 560px; }
 .candidate-note summary { cursor: pointer; font-size: 12px; color: var(--accent); }
 .candidate-note p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-soft); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.candidate-safety { display: grid; gap: 8px; margin-top: 8px; max-width: 620px; border: 2px solid var(--amber-line); border-left: 5px solid var(--amber); border-radius: 8px; background: var(--amber-bg); padding: 12px; }
+.candidate-safety-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text); }
+.candidate-safety p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-soft); overflow-wrap: anywhere; }
+.candidate-safety-label { font-size: 12px; color: var(--text); }
+.candidate-safety-matches { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.candidate-safety-matches li { border: 1px solid var(--amber-line); border-radius: 6px; background: var(--panel); padding: 7px 9px; }
+.candidate-safety code { color: var(--amber); font-size: 12px; font-weight: 650; white-space: pre-wrap; overflow-wrap: anywhere; }
+.candidate-safety-next { font-weight: 600; }
 .candidate-exclude { width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--red-line); background: var(--panel); color: var(--red); font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .candidate-exclude:hover { background: var(--red-bg); border-color: var(--red); }
 .excluded-candidate-list { margin-top: 8px; color: var(--muted); font-size: 12px; }

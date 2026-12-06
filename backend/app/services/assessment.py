@@ -13,6 +13,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.services.model_usage import add_usage, normalize_provider_usage
 
 Status = Literal["Evidenced", "Partially Evidenced", "Not Evidenced"]
 
@@ -229,6 +230,7 @@ class GeminiLLMClient:
             [settings.llm_model, *settings.llm_fallback_models]
         ))
         self.attempted_models: list[str] = []
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "request_count": 0}
         self._types = types
         self._client = genai.Client(
             api_key=api_key,
@@ -256,6 +258,8 @@ class GeminiLLMClient:
 
     def assess(self, job: dict, criteria: list[dict], evidence_bundle: list[dict],
                repair_note: str | None = None) -> AssessmentResponse:
+        if not hasattr(self, "usage"):
+            self.usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "request_count": 0}
         prompt = build_prompt(job, criteria, evidence_bundle, repair_note)
         last_error: Exception | None = None
         for model in self.model_candidates:
@@ -269,6 +273,10 @@ class GeminiLLMClient:
                             temperature=0.0,
                             response_mime_type="application/json",
                         ),
+                    )
+                    add_usage(
+                        self.usage,
+                        normalize_provider_usage(getattr(response, "usage_metadata", None), self.provider),
                     )
                     raw = (response.text or "").strip()
                     parsed = AssessmentResponse.model_validate_json(raw)
@@ -293,6 +301,8 @@ class GeminiLLMClient:
         )
 
     def summarize_comparison(self, candidates: list[dict]) -> ComparisonSummary:
+        if not hasattr(self, "usage"):
+            self.usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "request_count": 0}
         prompt = build_comparison_summary_prompt(candidates)
         last_error: Exception | None = None
         for model in self.model_candidates:
@@ -306,6 +316,10 @@ class GeminiLLMClient:
                             temperature=0.0,
                             response_mime_type="application/json",
                         ),
+                    )
+                    add_usage(
+                        self.usage,
+                        normalize_provider_usage(getattr(response, "usage_metadata", None), self.provider),
                     )
                     parsed = ComparisonSummary.model_validate_json((response.text or "").strip())
                     self.model = model
@@ -352,6 +366,7 @@ class OpenAICompatibleLLMClient:
         self.primary_model = model
         self.model_candidates = [model]
         self.attempted_models: list[str] = []
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "request_count": 0}
         self.endpoint = (
             base_url if base_url.endswith("/chat/completions")
             else f"{base_url}/chat/completions"
@@ -386,6 +401,10 @@ class OpenAICompatibleLLMClient:
                         f"{response.text[:300]}"
                     )
                 payload = response.json()
+                add_usage(
+                    self.usage,
+                    normalize_provider_usage(payload.get("usage"), self.provider),
+                )
                 content = (
                     ((payload.get("choices") or [{}])[0]
                      .get("message") or {}).get("content") or ""
@@ -435,6 +454,13 @@ class FailoverLLMClient:
         self.primary_model = getattr(primary, "primary_model", primary.model)
         self.model_candidates = list(getattr(primary, "model_candidates", [primary.model]))
         self.attempted_models: list[str] = []
+
+    @property
+    def usage(self) -> dict:
+        total = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "request_count": 0}
+        add_usage(total, getattr(self.primary, "usage", None))
+        add_usage(total, getattr(self.backup, "usage", None))
+        return total
 
     def _run(self, method: str, *args, **kwargs):
         try:

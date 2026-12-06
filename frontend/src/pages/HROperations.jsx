@@ -655,7 +655,7 @@ export default function HROperations({ approvalsOnly = false }) {
                   <div className="muted small">From {task.requested_by} · {formatIST(task.created_at)}</div>
                 </div>
                 <div className="row">
-                  {task.screening_id && <Link className="btn ghost small" to={`/screening/${task.screening_id}`}>Open candidate</Link>}
+                  {task.screening_id && <Link className="btn ghost small" to={`/screening/${task.screening_id}?tab=report`}>Open candidate</Link>}
                   <button className="btn small" disabled={busy !== ""} onClick={() => resolveNotification(task)}>
                     Mark handled
                   </button>
@@ -835,8 +835,7 @@ export default function HROperations({ approvalsOnly = false }) {
               {interviewEmailDraft && (
                 <div className="stack interview-email-editor">
                   <strong>
-                    {interviewEmailDraft.source === "ai" ? "AI invitation draft" : "Invitation template draft"}
-                    {" "}· scheduled details included
+                    Interview invitation · scheduled details included
                   </strong>
                   <label>Subject
                     <input value={interviewEmailDraft.subject} onChange={(e) => setInterviewEmailDraft({

@@ -520,3 +520,34 @@ class AuditEvent(Base):
     correlation_id: Mapped[str] = mapped_column(String(64), default="")
     detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ModelUsageEvent(Base):
+    """Provider-reported token usage for one model operation."""
+
+    __tablename__ = "model_usage_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(60))
+    model: Mapped[str] = mapped_column(String(160), default="")
+    operation: Mapped[str] = mapped_column(String(60))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    request_count: Mapped[int] = mapped_column(Integer, default=1)
+    screening_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("screening_runs.id"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class ModelUsageLimit(Base):
+    """Administrator-configured warning thresholds; zero means no warning threshold."""
+
+    __tablename__ = "model_usage_limits"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    daily_token_limit: Mapped[int] = mapped_column(Integer, default=0)
+    monthly_token_limit: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

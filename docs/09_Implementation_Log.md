@@ -65,6 +65,8 @@ scripts/evaluate_fairness.py   ->  1 counterfactual pair, 0 differences
   `docs/*.json`, decision mix, governance notes, validation/workflow incidents and error events.
 - Administration dashboard (`/admin/overview`, system administrator only): users and roles, read-only
   model configuration, policy, criterion taxonomy and audit actions. Role changes are audited.
+  Provider-reported model tokens and calls are summarized by India-time day/month, with editable
+  warn-only token thresholds; these figures are not a billing estimate.
 - Audit logs gained action, role, outcome, entity and date filters plus a role-scoped CSV export.
 
 Verification after these additions:

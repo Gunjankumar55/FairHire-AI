@@ -34,6 +34,7 @@ from app.services.assessment import LLMError, get_llm_client, pairwise_evidence_
 from app.services.communication import (build_calendar_invite, draft_candidate_email,
                                         extract_email)
 from app.services.links import extract_links
+from app.services.model_usage import record_model_usage
 from app.services.workflow_progress import RECRUITER_STEPS, WORKFLOW_NODES, workflow_snapshot
 
 router = APIRouter(tags=["screenings"])
@@ -279,6 +280,12 @@ def _run_llm_metadata(run: ScreeningRun) -> dict:
     }
 
 
+def _candidate_label(candidate: Candidate | None, hr_case: HRCase | None) -> str | None:
+    if hr_case and hr_case.applicant_name.strip():
+        return hr_case.applicant_name
+    return candidate.display_name if candidate else None
+
+
 def _run_detail(run: ScreeningRun, db: Session) -> dict:
     job = db.get(Job, run.job_id)
     resume = db.get(Resume, run.resume_id)
@@ -336,7 +343,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
         "criteria_snapshot": criteria,
         "llm_metadata": llm_metadata,
         "candidate_reference": candidate_ref,
-        "candidate_label": candidate.display_name if candidate else None,
+        "candidate_label": _candidate_label(candidate, run.hr_case),
         "links": _resume_links(resume),
         "candidate_email": (
             (run.hr_case.applicant_email if run.hr_case and run.hr_case.applicant_email else "")
@@ -495,7 +502,7 @@ def list_screenings(user: User = Depends(get_current_user), db: Session = Depend
             "job_title": job.title if job else None,
             "resume_id": run.resume_id,
             "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
-            "candidate_label": candidate.display_name if candidate else None,
+            "candidate_label": _candidate_label(candidate, run.hr_case),
             "links": _resume_links(resume),
             "resume_filename": resume.original_filename if resume else None,
             "criteria_version": run.criteria_version,
@@ -867,9 +874,21 @@ def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, not
     draft = draft_candidate_email(
         job_title=job_title,
         decision=decision,
-        candidate_name=candidate.display_name if candidate else "",
+        candidate_name=(
+            run.hr_case.applicant_name.strip()
+            if run.hr_case and run.hr_case.applicant_name.strip()
+            else (candidate.display_name if candidate else "")
+        ),
         recruiter_name=user.name,
         note=note,
+    )
+    record_model_usage(
+        db,
+        provider="google",
+        model=draft.get("model", ""),
+        operation="candidate_communication",
+        usage=draft.get("usage"),
+        screening_run_id=run.id,
     )
     subject, body = draft["subject"], draft["body"]
     calendar = None
@@ -891,8 +910,6 @@ def _draft_email(db: Session, run: ScreeningRun, user: User, recipient: str, not
         "subject": subject,
         "body": body,
         "status": "draft_not_sent",
-        "source": draft["source"],
-        "model": draft.get("model", ""),
         "decision": decision,
         "rationale": run.decision.rationale if run.decision else "",
         "calendar": calendar,
@@ -1258,7 +1275,7 @@ def job_pipeline(job_id: int, user: User = Depends(get_current_user),
             "screening_id": run.id,
             "criteria_version": run.criteria_version,
             "candidate_reference": f"CAND-{resume.candidate_id:03d}" if resume else None,
-            "candidate_label": candidate.display_name if candidate else None,
+            "candidate_label": _candidate_label(candidate, run.hr_case),
             "resume_filename": resume.original_filename if resume else None,
             "resume_id": run.resume_id,
             "candidate_email": (
@@ -1443,6 +1460,7 @@ def compare_candidates(
     ]
     summary_payload = _comparison_summary_payload(candidates)
     winner_reference, winner_rationale = pairwise_evidence_pick(summary_payload)
+    llm_client = None
     try:
         llm_client = get_llm_client()
         summary = llm_client.summarize_comparison(summary_payload)
@@ -1481,6 +1499,15 @@ def compare_candidates(
             "winner_reference": winner_reference,
             "winner_rationale": winner_rationale,
         }
+    finally:
+        if llm_client:
+            record_model_usage(
+                db,
+                provider=getattr(llm_client, "provider", settings.llm_provider),
+                model=getattr(llm_client, "model", settings.llm_model),
+                operation="candidate_comparison",
+                usage=getattr(llm_client, "usage", None),
+            )
 
     return {
         "job": {

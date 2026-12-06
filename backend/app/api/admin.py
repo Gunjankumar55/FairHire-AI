@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -12,10 +12,11 @@ from app.core.security import (
 )
 from app.database.connection import get_db
 from app.database.models import (Assessment, AuditEvent, HumanDecision, Job, Resume, ResumeChunk,
-                                 ScreeningRun, User)
+                                 ModelUsageLimit, ScreeningRun, User)
 from app.graph.workflow import build_workflow
 from app.responsible_ai.criteria_policy import PROHIBITED_PATTERNS
 from app.services import audit, mail_delivery
+from app.services.model_usage import usage_summary
 from app.services.workflow_progress import WORKFLOW_NODES, _iso, workflow_snapshot
 
 router = APIRouter(tags=["admin"])
@@ -45,6 +46,13 @@ class UserUpdate(BaseModel):
 
     permissions: dict[str, list[str]] | None = None
     active: bool | None = None
+
+
+class ModelUsageLimitsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    daily_token_limit: int = Field(ge=0, le=1_000_000_000_000)
+    monthly_token_limit: int = Field(ge=0, le=1_000_000_000_000)
 
 
 def _user_row(db: Session, user: User) -> dict:
@@ -144,6 +152,44 @@ def admin_overview(user: User = Depends(require_roles("system_admin")),
             "Non-admin CSV exports contain only the signed-in user's own actions; administrators can export all events.",
         ],
     }
+
+
+@router.get("/admin/llm-usage")
+def get_llm_usage(
+    user: User = Depends(require_roles("system_admin")),
+    db: Session = Depends(get_db),
+):
+    return usage_summary(db)
+
+
+@router.put("/admin/llm-usage/limits")
+def update_llm_usage_limits(
+    payload: ModelUsageLimitsIn,
+    user: User = Depends(require_roles("system_admin")),
+    db: Session = Depends(get_db),
+):
+    limits = db.get(ModelUsageLimit, 1)
+    if limits is None:
+        limits = ModelUsageLimit(id=1)
+        db.add(limits)
+    limits.daily_token_limit = payload.daily_token_limit
+    limits.monthly_token_limit = payload.monthly_token_limit
+    limits.updated_by = user.id
+    limits.updated_at = datetime.now(timezone.utc)
+    audit.record(
+        db,
+        user=user,
+        action="admin.llm_usage_limits_updated",
+        entity_type="model_usage_limits",
+        entity_id="1",
+        detail={
+            "daily_token_limit": payload.daily_token_limit,
+            "monthly_token_limit": payload.monthly_token_limit,
+            "enforcement": "warn_only",
+        },
+    )
+    db.commit()
+    return usage_summary(db)
 
 
 @router.patch("/admin/users/{user_id}")

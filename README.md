@@ -99,6 +99,11 @@ Demo users (no password — **prototype authentication only**, not production):
 Only the system administrator can browse the full audit history. Other roles can export a CSV of
 their own actions from the Dashboard.
 
+The Administration page also summarizes provider-reported model tokens and calls for the current
+India-time day and month. System administrators can set daily and monthly token warning thresholds;
+zero disables a threshold, and reaching one only displays a warning—it does not block screening.
+These figures are token usage, not a billing or currency estimate.
+
 Backend-issued HMAC bearer tokens; every protected endpoint checks resource permissions and
 workflow capabilities from the database. Admin-managed read/write/delete permissions are per user.
 HTTP 401 = invalid/missing token, HTTP 403 = insufficient permission. Role-specific workflow actions

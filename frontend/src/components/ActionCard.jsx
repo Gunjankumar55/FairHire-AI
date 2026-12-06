@@ -142,9 +142,7 @@ export default function ActionCard({
               <span className={`badge ${decision === "reject" ? "slate" : decision === "selected" ? "green" : "blue"}`}>
                 Decision: {decision}
               </span>
-              <span className={`badge ${draft.source === "ai" ? "blue" : "amber"}`}>
-                {draft.source === "ai" ? "AI draft" : "Template draft"}
-              </span>
+              <span className="badge blue">Message ready for review</span>
               <span className={`badge ${draft.delivery_mode === "smtp" ? "green" : draft.delivery_mode === "simulated" ? "slate" : "red"}`}>
                 {draft.delivery_mode === "smtp"
                   ? `E-mail delivery: ${draft.delivery_mode}`

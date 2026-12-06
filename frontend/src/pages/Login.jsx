@@ -76,15 +76,19 @@ export default function Login({ onLogin }) {
         <form className="stack login-form" onSubmit={(e) => { e.preventDefault(); login(); }}>
           <label>Email / profile
             <input
-              list="demo-users"
+              type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Select a profile or type email"
               autoFocus
             />
-            <datalist id="demo-users">
-              {users.map((u) => <option key={u.email} value={u.email}>{u.name} — {u.role.replace("_", " ")}</option>)}
-            </datalist>
+          </label>
+          <label>Password
+            <input
+              type="password"
+              placeholder="Password (not required for demo sign-in)"
+              autoComplete="current-password"
+            />
           </label>
           <button type="submit" className="btn" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>

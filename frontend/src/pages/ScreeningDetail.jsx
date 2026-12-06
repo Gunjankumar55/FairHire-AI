@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fetchBlob } from "../api.js";
 import ActionCard from "../components/ActionCard.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
@@ -50,8 +50,10 @@ function Confidence({ value }) {
 export default function ScreeningDetail({ user }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
   const [run, setRun] = useState(null);
-  const [tab, setTab] = useState("assessment");
+  const [tab, setTab] = useState(() => tabs.some(([key]) => key === requestedTab) ? requestedTab : "assessment");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [report, setReport] = useState(null);
@@ -985,7 +987,7 @@ export default function ScreeningDetail({ user }) {
                 </p>
               </div>
 
-              <div className="decision-box">
+              <div className="decision-box" id="candidate-communication">
                 <h3>Post-decision candidate e-mail</h3>
                 {!canCommunicateCandidates(user) ? (
                   <p className="muted small mb-0">
@@ -1018,21 +1020,15 @@ export default function ScreeningDetail({ user }) {
                 <div className="row" style={{ marginTop: 10 }}>
                   <button className="btn ghost small" disabled={outreachBusy || outreach.recipient.length < 3}
                           onClick={makeDraft}>
-                    {outreachBusy ? "Working…" : "Prepare draft"}
+                    {outreachBusy ? "Preparing…" : "Prepare message"}
                   </button>
                 </div>
                 {outreachMsg && <div className="alert info" style={{ marginTop: 10 }}>{outreachMsg}</div>}
                 {draft && (
                   <div className="stack" style={{ marginTop: 12 }}>
                     <div className="row small">
-                      <span className={`badge ${draft.source === "ai" ? "blue" : "amber"}`}>
-                        {draft.source === "ai" ? "AI-drafted" : "Template draft"}
-                      </span>
-                      <span className="muted">
-                        {draft.source === "ai"
-                          ? "Review every sentence before sending."
-                          : "The AI draft was unavailable; this neutral template is ready to edit."}
-                      </span>
+                      <span className="badge blue">Ready for review</span>
+                      <span className="muted">Review and edit the message before sending.</span>
                     </div>
                     <label>Subject
                       <input value={draft.subject}

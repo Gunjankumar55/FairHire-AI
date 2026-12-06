@@ -18,6 +18,7 @@ from app.responsible_ai.validation import inspect_summary, validate_assessment
 from app.services import assessment as assessment_engine
 from app.services import embeddings, retrieval, scoring, vector_store
 from app.services.chunking import chunk_pages
+from app.services.model_usage import record_model_usage
 
 
 def _timed(state: dict, name: str, started: float) -> dict:
@@ -226,6 +227,14 @@ def assessment_node(db: Session, state: dict) -> dict:
                 response = client.assess(job, state["criteria"], bundle,
                                          repair_note=str(first_error)[:500])
             except Exception as second_error:
+                record_model_usage(
+                    db,
+                    provider=client.provider,
+                    model=client.model,
+                    operation="screening_assessment",
+                    usage=getattr(client, "usage", None),
+                    screening_run_id=state.get("screening_run_id"),
+                )
                 if settings.llm_fallback_on_error and assessment_engine.is_provider_error(second_error):
                     return _deterministic_fallback(
                         db, state, client, bundle, excluded_chunks, started, second_error
@@ -242,6 +251,14 @@ def assessment_node(db: Session, state: dict) -> dict:
                             "fallback_used": False,
                         },
                         "timings": _timed(state, "assessment", started)}
+        record_model_usage(
+            db,
+            provider=client.provider,
+            model=client.model,
+            operation="screening_assessment",
+            usage=getattr(client, "usage", None),
+            screening_run_id=state.get("screening_run_id"),
+        )
         assessments = [a.model_dump() for a in response.assessments]
         model_summary = (response.candidate_summary or response.overall_conclusion or "").strip()
     except Exception as exc:

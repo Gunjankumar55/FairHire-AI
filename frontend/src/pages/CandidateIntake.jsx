@@ -1,7 +1,62 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api.js";
+import { api, fetchBlob } from "../api.js";
 import { canRecruit } from "../utils/access.js";
+
+function CandidateSafetyReview({ application }) {
+  const [pdfUrl, setPdfUrl] = useState("");
+  const [pdfError, setPdfError] = useState("");
+  const [loadingPdf, setLoadingPdf] = useState(false);
+
+  useEffect(() => () => {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  }, [pdfUrl]);
+
+  const loadResume = async () => {
+    setPdfError("");
+    setLoadingPdf(true);
+    try {
+      const blob = await fetchBlob(`/resumes/${application.resume_id}/file`);
+      setPdfUrl(URL.createObjectURL(blob));
+    } catch (err) {
+      setPdfError(err.message);
+    } finally {
+      setLoadingPdf(false);
+    }
+  };
+
+  return (
+    <section className="candidate-safety" aria-label="Resume safety review">
+      <div className="candidate-safety-heading">
+        <span className="badge amber">SAFETY FLAG</span>
+        <strong>Why this resume was flagged</strong>
+      </div>
+      <p>
+        The safety check found text matching a prompt-injection pattern. This is a heuristic warning,
+        not proof of intent. Review the original PDF and do not follow instructions in the resume.
+      </p>
+      <strong className="candidate-safety-label">Matched text found in resume</strong>
+      <ul className="candidate-safety-matches">
+        {(application.injection_flags || []).map((flag, index) => (
+          <li key={`${flag}-${index}`}><code>{flag}</code></li>
+        ))}
+      </ul>
+      {pdfUrl ? (
+        <a className="btn ghost tiny" href={pdfUrl} target="_blank" rel="noopener noreferrer">
+          Open original resume PDF
+        </a>
+      ) : (
+        <button type="button" className="btn ghost tiny" onClick={loadResume} disabled={loadingPdf}>
+          {loadingPdf ? "Loading resume…" : "Load original resume PDF"}
+        </button>
+      )}
+      {pdfError && <p className="alert error">{pdfError}</p>}
+      <p className="candidate-safety-next">
+        After review, continue screening if appropriate or remove the candidate from this batch.
+      </p>
+    </section>
+  );
+}
 
 export default function CandidateIntake({ user }) {
   const [jobs, setJobs] = useState([]);
@@ -10,7 +65,7 @@ export default function CandidateIntake({ user }) {
   const [results, setResults] = useState(null);
   const [pendingApplications, setPendingApplications] = useState([]);
   const [pendingRefresh, setPendingRefresh] = useState(0);
-  const [excludedIds, setExcludedIds] = useState([]);
+  const [removedApplicationIds, setRemovedApplicationIds] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,16 +88,12 @@ export default function CandidateIntake({ user }) {
 
   const selectedJob = useMemo(() => jobs.find((j) => String(j.id) === String(jobId)), [jobs, jobId]);
   const includedApplications = useMemo(
-    () => pendingApplications.filter((row) => !excludedIds.includes(row.application_id)),
-    [pendingApplications, excludedIds],
-  );
-  const excludedApplications = useMemo(
-    () => pendingApplications.filter((row) => excludedIds.includes(row.application_id)),
-    [pendingApplications, excludedIds],
+    () => pendingApplications.filter((row) => !removedApplicationIds.includes(row.application_id)),
+    [pendingApplications, removedApplicationIds],
   );
 
   useEffect(() => {
-    setExcludedIds([]);
+    setRemovedApplicationIds([]);
   }, [jobId]);
 
   useEffect(() => {
@@ -93,11 +144,9 @@ export default function CandidateIntake({ user }) {
     finally { setBusy(false); }
   };
 
-  const toggleExcluded = (applicationId) => {
-    setExcludedIds((current) => (
-      current.includes(applicationId)
-        ? current.filter((id) => id !== applicationId)
-        : [...current, applicationId]
+  const removeFromBatch = (applicationId) => {
+    setRemovedApplicationIds((current) => (
+      current.includes(applicationId) ? current : [...current, applicationId]
     ));
   };
 
@@ -253,6 +302,9 @@ export default function CandidateIntake({ user }) {
                             <span className="badge blue">Applied via link</span>
                           </div>
                         ) : null}
+                        {application.parse_status === "flagged" && (
+                          <CandidateSafetyReview application={application} />
+                        )}
                         {application.applicant_note ? (
                           <details className="candidate-note">
                             <summary>Candidate note</summary>
@@ -265,9 +317,9 @@ export default function CandidateIntake({ user }) {
                           type="button"
                           className="candidate-exclude"
                           disabled={busy}
-                          aria-label="Remove this candidate from the screening run"
-                          title="Remove from this screening"
-                          onClick={() => toggleExcluded(application.application_id)}
+                          aria-label="Remove this candidate from the current screening batch"
+                          title="Remove from this screening batch"
+                          onClick={() => removeFromBatch(application.application_id)}
                         >
                           ×
                         </button>
@@ -280,9 +332,12 @@ export default function CandidateIntake({ user }) {
                     </div>
                 ))}
                 {!includedApplications.length && (
-                  <p className="muted small mb-0">No candidates remain in this screening selection.</p>
+                  <p className="muted small mb-0">No candidates remain in this screening batch.</p>
                 )}
               </div>
+              <p className="muted small mb-0">
+                Removing a candidate excludes them from this batch only; their application is not deleted.
+              </p>
               <div style={{ marginTop: 14 }}>
                 <button
                   className="btn"
@@ -291,28 +346,6 @@ export default function CandidateIntake({ user }) {
                 >
                   {busy ? "Running screenings…" : `Start screening for ${includedApplications.length} candidate${includedApplications.length === 1 ? "" : "s"}`}
                 </button>
-                {!!excludedApplications.length && (
-                  <details className="excluded-candidate-list">
-                    <summary>
-                      {excludedApplications.length} candidate{excludedApplications.length === 1 ? "" : "s"} removed from this screening
-                    </summary>
-                    <div className="excluded-candidate-items">
-                      {excludedApplications.map((application) => (
-                        <div className="row space-between" key={application.application_id}>
-                          <span>{application.candidate_label}</span>
-                          <button
-                            type="button"
-                            className="btn ghost tiny"
-                            disabled={busy}
-                            onClick={() => toggleExcluded(application.application_id)}
-                          >
-                            Restore
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                )}
                 {progress && (
                   <>
                     <div className="progress-line">

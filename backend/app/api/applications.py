@@ -414,7 +414,7 @@ async def submit_application(
     return {
         "status": "submitted",
         "application_id": case.id,
-        "candidate_label": candidate.display_name if candidate else clean_name,
+        "candidate_label": clean_name,
         "job_title": job.title,
         "message": "Your application has been submitted to the recruiting team.",
     }

@@ -332,10 +332,15 @@ def pending_screening_applications(
         pending.append({
             "application_id": case.id,
             "resume_id": resume.id,
-            "candidate_label": resume.candidate.display_name if resume.candidate else "Candidate",
+            "candidate_label": (
+                case.applicant_name
+                if case.application_source == "job_link" and case.applicant_name
+                else (resume.candidate.display_name if resume.candidate else "Candidate")
+            ),
             "original_filename": resume.original_filename,
             "page_count": resume.page_count,
             "parse_status": resume.parse_status,
+            "injection_flags": resume.injection_flags or [],
             "resume_source": resume.source,
             "application_source": case.application_source,
             "applicant_email": case.applicant_email,
