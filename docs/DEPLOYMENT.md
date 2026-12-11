@@ -65,6 +65,12 @@ blueprint uses the `starter` plan with a 1 GB disk mounted at `/data`.
 
 ## 4. Split deployment (Vercel + separate API)
 
+**Vercel can host the React frontend, not this backend as-is.** Vercel Functions are ephemeral and
+have no persistent disk, so a deployment there would lose SQLite, uploaded resumes, Chroma vectors
+and LangGraph checkpoints on every cold start. The embedding model and PyTorch also exceed practical
+serverless bundle and runtime limits. Use Vercel for the static build only, with the API on a host
+that has a persistent volume (the Docker image, Render, or a VM).
+
 Use this when the frontend is on Vercel/Netlify and the API is elsewhere.
 
 ```powershell
@@ -89,6 +95,15 @@ is the switch that points it at the separate API.
 If you reuse the Docker image as an API-only backend, override `FRONTEND_DIST=` (empty) and
 `API_PREFIX=` (empty), and build/serve the frontend separately with `VITE_API_URL` set to the
 backend URL.
+
+### Vercel frontend steps
+
+1. Import the repository in Vercel and set **Root Directory** to `frontend`. Vercel auto-detects
+   Vite (`npm run build`, output `dist`).
+2. Add the environment variable `VITE_API_URL=https://your-api.example.com` for Production (and
+   Preview if needed), then redeploy so the value is baked into the build.
+3. `frontend/vercel.json` rewrites client-side routes (`/jobs`, `/evaluation`, `/portal/...`) to
+   `index.html` so refreshing a deep link does not 404.
 
 ## 5. Production checklist
 

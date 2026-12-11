@@ -16,6 +16,18 @@ FairHire AI is an end-to-end recruitment screening assistant for recruiters, hir
 
 The AI assists the recruiter. A person makes every final decision.
 
+## Screenshots
+
+| Recruiter dashboard | Candidate pipeline |
+|---|---|
+| ![Recruiter dashboard](docs/screenshots/dashboard.png) | ![Candidate pipeline](docs/screenshots/pipeline.png) |
+| **Every open role, candidate and decision at a glance.** | **Per-job pipeline with evidence coverage and human decision controls.** |
+| **Evidence review** | **Screening runs** |
+| ![Evidence review](docs/screenshots/candidate-evidence.png) | ![Screening runs](docs/screenshots/screening-runs.png) |
+| **Quoted, page-referenced evidence with the workflow paused for a human.** | **Searchable run history with stage, coverage and recorded decision.** |
+
+Screenshots use the bundled synthetic sample data.
+
 ## Features
 
 - **Job setup with approval flow** — create jobs from role templates, define criteria, and require hiring-manager approval before screening.
