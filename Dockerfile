@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---------- Frontend build ----------
-FROM node:20-slim AS frontend-build
+FROM node:22-slim AS frontend-build
 WORKDIR /frontend
 # The single-origin image exposes the API under /api so SPA routes such as /jobs still work.
 ARG VITE_API_URL=/api
