@@ -170,6 +170,46 @@ def test_admin_sets_granular_permissions_without_granting_workflow_roles(
     assert approved.status_code == 403
 
 
+def test_granted_resource_permission_opens_area_and_revoke_closes_it(
+    client, headers_for, anon_client
+):
+    users = client.get("/users", headers=headers_for("system_admin")).json()
+    recruiter = next(row for row in users if row["role"] == "recruiter")
+
+    login = anon_client.post("/auth/login", json={"email": "recruiter@fairhire.demo"}).json()
+    assert "hr_operations" in login["user"]["permissions"]
+    token_headers = {"Authorization": f"Bearer {login['token']}"}
+    assert client.get("/hr/dashboard", headers=token_headers).status_code == 403
+
+    permissions = {
+        "jobs_criteria": ["read", "write", "delete"],
+        "candidates_resumes": ["read", "write"],
+        "screenings_reports": ["read", "write", "delete"],
+        "audit_logs": ["read"],
+        "users_settings": [],
+        "compliance_governance": [],
+        "hr_operations": ["read"],
+    }
+    granted = client.patch(
+        f"/admin/users/{recruiter['id']}",
+        headers=headers_for("system_admin"),
+        json={"permissions": permissions},
+    )
+    assert granted.status_code == 200
+    # The same token now reaches the HR area because permissions are re-read from the database.
+    assert client.get("/hr/dashboard", headers=token_headers).status_code == 200
+    refreshed = client.get("/auth/me", headers=token_headers).json()
+    assert refreshed["permissions"]["hr_operations"] == ["read"]
+
+    permissions["hr_operations"] = []
+    client.patch(
+        f"/admin/users/{recruiter['id']}",
+        headers=headers_for("system_admin"),
+        json={"permissions": permissions},
+    )
+    assert client.get("/hr/dashboard", headers=token_headers).status_code == 403
+
+
 def test_hr_can_read_jobs_and_admin_cannot_remove_own_access(client, headers_for):
     assert client.get("/jobs", headers=headers_for("hr_operations")).status_code == 200
     overview = client.get("/admin/overview", headers=headers_for("system_admin")).json()

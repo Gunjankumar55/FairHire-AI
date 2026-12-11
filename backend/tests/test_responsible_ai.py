@@ -185,11 +185,45 @@ def test_recommendation_is_direct_without_treating_missing_evidence_as_missing_s
 
 
 def test_fatal_validation_still_returns_an_evidence_based_advisory():
-    cov = scoring.evidence_coverage([], [{"id": 1, "name": "A", "type": "mandatory", "weight": 1.0}])
-    rec = scoring.recommend(cov, {"fatal": True, "warning_count": 1})
-    assert rec["code"] == "review_with_caution"
-    assert rec["stance"] == "caution"
-    assert rec["label"] and rec["text"]
+    criteria = [
+        {"id": 1, "name": "Java", "type": "mandatory", "weight": 1.0},
+        {"id": 2, "name": "SQL", "type": "mandatory", "weight": 1.0},
+        *[
+            {"id": criterion_id, "name": f"Preferred {criterion_id}", "type": "preferred", "weight": 1.0}
+            for criterion_id in range(3, 19)
+        ],
+    ]
+    assessments = [
+        {"criterion_id": 1, "status": "Evidenced"},
+        {"criterion_id": 2, "status": "Evidenced"},
+        *[
+            {"criterion_id": criterion_id, "status": "Evidenced"}
+            for criterion_id in range(3, 18)
+        ],
+        {"criterion_id": 18, "status": "Not Evidenced"},
+    ]
+    cov = scoring.evidence_coverage(assessments, criteria)
+    assert cov["percentage"] == 94.4
+    assert cov["mandatory"]["percentage"] == 100.0
+    rec = scoring.recommend(
+        cov,
+        {
+            "fatal": True,
+            "warning_count": 1,
+            "error_count": 1,
+            "flags": [{
+                "severity": "error",
+                "type": "supporting_text_mismatch",
+                "message": "Supporting text does not appear in the cited chunk(s).",
+            }],
+        },
+    )
+    assert rec["code"] == "supports_progress"
+    assert rec["stance"] == "positive"
+    assert rec["label"] == "Strong match — all mandatory criteria evidenced"
+    assert "all 2 mandatory criteria" in rec["text"]
+    assert "Preferred criteria without evidence" in rec["text"]
+    assert "blocking" not in rec["text"].lower()
     assert "no recommendation is made" not in rec["text"].lower()
     assert rec["is_hiring_decision"] is False
 

@@ -1,0 +1,33 @@
+# Render blueprint for the single-container FairHire AI demo.
+# The free instance type has 512 MB of RAM, which is not enough for the embedding model.
+# Use at least a 2 GB instance, and add a persistent disk mounted at /data for durable data.
+services:
+  - type: web
+    name: fairhire-ai
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: LLM_PROVIDER
+        value: fake
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: DATA_DIR
+        value: /data
+      - key: FRONTEND_DIST
+        value: /app/frontend/dist
+      - key: API_PREFIX
+        value: /api
+      - key: HF_HOME
+        value: /data/hf-cache
+      # Set your public URL in the Render dashboard after the first deploy.
+      - key: FRONTEND_BASE_URL
+        value: https://fairhire-ai.onrender.com
+      # Add GEMINI_API_KEY and switch LLM_PROVIDER=google for live model output.
+      # Add the SMTP_* variables to enable real candidate e-mail delivery.
+    disk:
+      name: fairhire-data
+      mountPath: /data
+      sizeGB: 1

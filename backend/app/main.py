@@ -1,12 +1,16 @@
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api import (admin, applications, auth, compliance, hr, jobs, labs, portal, rag,
                      resumes, rubrics, screenings)
+from app.core.config import settings
 from app.database.connection import init_db
 
 logger = logging.getLogger("uvicorn.error")
@@ -25,6 +29,20 @@ logging.getLogger("uvicorn.access").addFilter(_HideModelProbe())
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.frontend_dist:
+        logger.info(
+            "Serving frontend from %s with API prefix %r",
+            settings.frontend_dist, settings.api_prefix or "(none)",
+        )
+        if not settings.api_prefix:
+            logger.warning(
+                "FRONTEND_DIST is set without API_PREFIX; SPA routes like /jobs can collide "
+                "with API routes. Set API_PREFIX=/api for single-origin deployments."
+            )
+        if not os.getenv("AUTH_SECRET"):
+            logger.warning(
+                "AUTH_SECRET is not set; the demo signing key must not be used in deployment."
+            )
     init_db()
     yield
 
@@ -38,26 +56,26 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],  # React dev server
+    allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.include_router(auth.router)
-app.include_router(jobs.router)
-app.include_router(resumes.router)
-app.include_router(rag.router)
-app.include_router(screenings.router)
-app.include_router(compliance.router)
-app.include_router(hr.router)
-app.include_router(portal.router)
-app.include_router(applications.router)
-app.include_router(rubrics.router)
-app.include_router(admin.router)
-app.include_router(labs.router)
+for router in (
+    auth.router,
+    jobs.router,
+    resumes.router,
+    rag.router,
+    screenings.router,
+    compliance.router,
+    hr.router,
+    portal.router,
+    applications.router,
+    rubrics.router,
+    admin.router,
+    labs.router,
+):
+    app.include_router(router, prefix=settings.api_prefix)
 
 
 @app.middleware("http")
@@ -76,3 +94,25 @@ async def request_timing(request: Request, call_next):
 @app.get("/health", tags=["system"])
 def health():
     return {"status": "ok"}
+
+
+# --- Optional single-origin deployment -------------------------------------------------------
+# When FRONTEND_DIST points at a Vite build, serve the SPA from FastAPI so one container hosts
+# both the API and the React app. In local development the variable is unset and Vite keeps
+# serving the frontend with its own dev server.
+if settings.frontend_dist and settings.frontend_dist.is_dir():
+    _frontend_dist = settings.frontend_dist.resolve()
+    _assets = _frontend_dist / "assets"
+    if _assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=_assets), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str):
+        # Unmatched API paths must stay 404 JSON, not silently return the SPA shell.
+        api_root = settings.api_prefix.lstrip("/")
+        if settings.api_prefix and (full_path == api_root or full_path.startswith(api_root + "/")):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (_frontend_dist / full_path).resolve()
+        if candidate.is_file() and candidate.is_relative_to(_frontend_dist):
+            return FileResponse(candidate)
+        return FileResponse(_frontend_dist / "index.html")

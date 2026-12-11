@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api } from "../api.js";
+import { api, fetchBlob } from "../api.js";
 import { formatIST } from "../utils/formatDate.js";
 
 const KIND_LABEL = {
@@ -28,6 +28,25 @@ export default function MailHistory() {
   };
 
   useEffect(() => { load(); }, []);
+
+  const openAttachment = async (message, download = false) => {
+    setError("");
+    try {
+      const blob = await fetchBlob(
+        `/hr/outbox/${message.id}/attachment${download ? "?download=true" : ""}`,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = message.attachment?.filename || `fairhire-offer-${message.id}.pdf`;
+      if (!download) {
+        a.target = "_blank";
+        a.rel = "noopener";
+      }
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { setError(e.message); }
+  };
 
   return (
     <div>
@@ -83,6 +102,18 @@ export default function MailHistory() {
                         <summary>View message</summary>
                         <pre className="email-preview-body">{message.body}</pre>
                       </details>
+                      {message.attachment && (
+                        <div className="row" style={{ gap: 8, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
+                          <span className="badge blue">PDF</span>
+                          <span className="muted small">{message.attachment.filename}</span>
+                          <button className="btn ghost small" onClick={() => openAttachment(message)}>
+                            Preview
+                          </button>
+                          <button className="btn ghost small" onClick={() => openAttachment(message, true)}>
+                            Download
+                          </button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.core.config import PROJECT_ROOT, settings
-from app.core.security import require_roles
+from app.core.security import get_current_user
 from app.database.connection import get_db
 from app.database.models import Candidate, HumanDecision, Job, Resume, ScreeningRun, User
 from app.responsible_ai.criteria_policy import PROHIBITED_PATTERNS
@@ -62,7 +62,7 @@ def _read_docs(name: str) -> dict | None:
 
 
 @router.get("/compliance/dashboard")
-def compliance_dashboard(user: User = Depends(require_roles("hr_operations")),
+def compliance_dashboard(user: User = Depends(get_current_user),
                          db: Session = Depends(get_db)):
     runs = db.query(ScreeningRun).all()
     decisions = db.query(HumanDecision).all()
@@ -168,5 +168,5 @@ def compliance_dashboard(user: User = Depends(require_roles("hr_operations")),
 
 
 @router.get("/compliance/governance")
-def governance_notes(user: User = Depends(require_roles("hr_operations"))):
+def governance_notes(user: User = Depends(get_current_user)):
     return {"notes": GOVERNANCE, "policy_version": "responsible-ai-v1"}

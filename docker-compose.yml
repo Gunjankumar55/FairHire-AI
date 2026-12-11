@@ -1,0 +1,25 @@
+name: fairhire-ai
+
+services:
+  fairhire:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Container paths and same-origin frontend serving are fixed here.
+      DATA_DIR: /data
+      FRONTEND_DIST: /app/frontend/dist
+      API_PREFIX: /api
+      HF_HOME: /data/hf-cache
+      # Candidate links must point at the address users actually open.
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost:8000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
+    volumes:
+      # SQLite DB, uploads, vectors and checkpoints survive container restarts.
+      - fairhire-data:/data
+    restart: unless-stopped
+
+volumes:
+  fairhire-data:

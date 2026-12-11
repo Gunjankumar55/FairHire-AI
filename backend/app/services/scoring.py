@@ -78,27 +78,25 @@ def evidence_coverage(assessments: list[dict], criteria: list[dict]) -> dict:
 def recommend(coverage: dict, validation: dict, model_conclusion: str = "") -> dict:
     """Deterministic advisory text. It can never be 'hire' or 'reject'.
 
-    Every run gets a substantive advisory. Validation problems lower confidence and ask for human
-    scrutiny, but they do not erase the evidence-based signal that the reviewer can see.
+    The advisory is driven by the reviewer-visible criterion statuses. Validation findings are
+    stored separately for traceability; they do not turn a strong evidence match into a confusing
+    "verify blocking errors" message.
     """
     missing = coverage.get("mandatory_not_evidenced") or []
     partial = coverage.get("mandatory_partial") or []
-    warning_count = validation.get("warning_count", 0)
-    fatal = bool(validation.get("fatal"))
-    if fatal:
-        code = "review_with_caution"
-        stance = "caution"
-        label = "Assessment incomplete — human review required"
-        evidence_note = (
-            f" No resume evidence was found for: {', '.join(missing)}."
-            if missing else ""
-        )
-        text = (
-            "The assessment did not pass all validation checks, so it cannot give a reliable "
-            "fit signal. Review the original resume and resolve the check before deciding."
-            f"{evidence_note}"
-        )
-    elif missing:
+    mandatory = coverage.get("mandatory") or {}
+    preferred = coverage.get("preferred") or {}
+    mandatory_count = int(mandatory.get("criteria_count") or 0)
+    mandatory_evidenced = int((mandatory.get("status_counts") or {}).get("Evidenced") or 0)
+    preferred_partial = preferred.get("partial") or []
+    preferred_missing = preferred.get("not_evidenced") or []
+    percentage = coverage.get("percentage")
+    coverage_note = (
+        f" Overall evidence coverage is {percentage}%."
+        if isinstance(percentage, (int, float)) else ""
+    )
+
+    if missing:
         code = "insufficient_mandatory_evidence"
         stance = "negative"
         label = "Do not advance on current resume evidence"
@@ -108,35 +106,41 @@ def recommend(coverage: dict, validation: dict, model_conclusion: str = "") -> d
             "it does not prove the candidate lacks these skills. Verify the source resume or request "
             "clarification before making a final decision."
         )
-    elif partial or coverage.get("preferred", {}).get("not_evidenced") or warning_count > 0:
+    elif partial:
         code = "review_with_caution"
         stance = "caution"
-        label = "Pause for review — evidence is incomplete"
+        label = "Good match — mandatory evidence is mostly complete"
+        text = (
+            f"The resume fully evidences {mandatory_evidenced} of {mandatory_count} mandatory "
+            f"criteria; partially evidenced: {', '.join(partial)}.{coverage_note} "
+            "Recommendation: a good evidence-based match with one mandatory area to check. "
+            "The recruiter should weigh the partial evidence and record the final decision."
+        )
+    elif preferred_partial or preferred_missing:
+        code = "supports_progress"
+        stance = "positive"
+        label = "Strong match — all mandatory criteria evidenced"
         gaps = []
-        if partial:
-            gaps.append(f"partially supported mandatory criteria: {', '.join(partial)}")
-        preferred_gaps = coverage.get("preferred", {}).get("not_evidenced") or []
-        if preferred_gaps:
-            gaps.append(f"preferred criteria without evidence: {', '.join(preferred_gaps)}")
-        gap_text = f" Review these gaps: {'; '.join(gaps)}." if gaps else ""
-        warning_text = (
-            f" There {'is' if warning_count == 1 else 'are'} {warning_count} validation "
-            f"warning{'s' if warning_count != 1 else ''} to check."
-            if warning_count else ""
+        if preferred_partial:
+            gaps.append(f"partially evidenced: {', '.join(preferred_partial)}")
+        if preferred_missing:
+            gaps.append(f"without evidence: {', '.join(preferred_missing)}")
+        preferred_note = (
+            f" Preferred criteria {('; '.join(gaps))}." if gaps else ""
         )
         text = (
-            "Recommendation: pause before deciding. The available resume evidence is incomplete "
-            "or needs closer verification."
-            f"{gap_text}{warning_text}"
+            f"The resume evidences all {mandatory_count} mandatory criteria.{coverage_note}"
+            f"{preferred_note} Recommendation: a strong evidence-based match; the recruiter "
+            "records the final decision."
         )
     else:
         code = "supports_progress"
         stance = "positive"
-        label = "Progress to the next human review"
+        label = "Strong match — all criteria evidenced"
         text = (
-            "Recommendation: progress to the next human review. The resume contains supporting "
-            "evidence for every mandatory criterion. This is an evidence-based advisory, not a "
-            "final hiring decision."
+            f"The resume evidences all {mandatory_count} mandatory criteria and every preferred "
+            f"criterion.{coverage_note} Recommendation: a strong evidence-based match; the recruiter "
+            "records the final decision."
         )
     return {
         "code": code,

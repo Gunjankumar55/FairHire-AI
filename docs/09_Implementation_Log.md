@@ -98,12 +98,15 @@ links, compliance/admin role gating and the four seeded roles.
   the final report is self-contained with citation page references.
 - Every evidence snippet highlights approved-criterion terms using a safe, state-free matcher
   (`frontend/src/utils/highlight.js`) covered by Node tests.
+- Sending an approved offer generates a deterministic PDF (`app/services/offer_letter_pdf.py`)
+  that is attached to the e-mail and stored with the outbox record, so HR can preview or download
+  the exact document from Mail delivery history even when delivery is simulated.
 
 Verification on 2026-11-26:
 
 ```
-pytest -q  ->  165 passed, 1 deselected
-npm test   ->  6 passed (highlight + date utilities)
+pytest -q  ->  174 passed, 1 deselected
+npm test   ->  7 passed (highlight + date utilities)
 npm run build  ->  clean production build
 scripts/evaluate_retrieval.py  ->  Recall@3 28/28, Precision@3 80/84
 scripts/evaluate_fairness.py   ->  1 counterfactual pair, 0 differences

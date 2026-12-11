@@ -949,3 +949,12 @@ details.quote blockquote { margin-top: 8px; }
 .excluded-candidate-list summary { cursor: pointer; }
 .excluded-candidate-items { display: grid; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
 .application-link-head { align-items: flex-start; }
+
+.approval-request { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-left: 3px solid var(--line); padding-left: 10px; }
+.approval-request.urgency-red { border-left-color: var(--red); }
+.approval-request.urgency-amber { border-left-color: var(--amber, #d97706); }
+.approval-request.urgency-green { border-left-color: var(--green); }
+
+.hr-approval.urgency-red { border-left: 4px solid var(--red); }
+.hr-approval.urgency-amber { border-left: 4px solid var(--amber); }
+.hr-approval.urgency-green { border-left: 4px solid var(--green); }

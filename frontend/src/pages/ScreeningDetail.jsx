@@ -368,12 +368,6 @@ export default function ScreeningDetail({ user }) {
       detail: "Evidence is still being prepared. Review the recommendation after the screening completes.",
       tone: "review-needed",
     };
-  } else if (run.validation?.fatal) {
-    reviewState = {
-      title: "Manual review required",
-      detail: "Assessment checks need attention. Verify the original resume before deciding.",
-      tone: "review-needed",
-    };
   } else if (missingMandatory.length) {
     reviewState = {
       title: `Decision needed · ${missingMandatory.length} mandatory evidence gap${missingMandatory.length === 1 ? "" : "s"}`,
@@ -382,14 +376,14 @@ export default function ScreeningDetail({ user }) {
     };
   } else if (rec.stance === "caution") {
     reviewState = {
-      title: "Decision needed · evidence needs checking",
-      detail: "Review partial evidence and validation warnings, then record the human outcome.",
+      title: "Decision needed · one criterion needs a closer look",
+      detail: "The rest of the evidence is strong. Check the partially evidenced criterion, then record the human outcome.",
       tone: "review-needed",
     };
   } else {
     reviewState = {
       title: "Recruiter decision required",
-      detail: "Check the cited evidence against the criteria, then record the human outcome.",
+      detail: "The evidence is ready. Review the cited evidence and record the human outcome.",
       tone: "review-needed",
     };
   }

@@ -21,8 +21,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user, has_role, require_roles, user_roles
 from app.database.connection import get_db
-from app.database.models import (Assessment, AuditEvent, Candidate, Criterion, HRActionRequest,
-                                 HRCase, HRDocument, HRInterview, HumanDecision, Job,
+from app.database.models import (Assessment, AuditEvent, Candidate, CandidateConsent, Criterion,
+                                 HRActionRequest, HRCase, HRDocument, HRInterview, HumanDecision, Job,
                                  ManagerReview, OfferLetter, OutboxMessage, Resume, ScreeningRun,
                                  User)
 from app.database.versioning import format_version
@@ -301,6 +301,15 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
     )
     if failed_assessment or not scoring.has_substantive_recommendation(recommendation):
         recommendation = scoring.incomplete_assessment_advisory()
+    elif run.validation is not None and run.evidence_coverage_detail:
+        recommendation = scoring.recommend(
+            {
+                "percentage": run.evidence_coverage,
+                **run.evidence_coverage_detail,
+            },
+            run.validation,
+            (recommendation or {}).get("model_conclusion", ""),
+        )
     evidence = _evidence_index(run)
     assessments = []
     for a in run.assessments:
@@ -396,7 +405,7 @@ def _run_detail(run: ScreeningRun, db: Session) -> dict:
 @router.post("/screenings", status_code=201)
 def start_screening(
     payload: ScreeningIn,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     job = db.get(Job, payload.job_id)
@@ -602,7 +611,7 @@ def screening_progress(screening_id: int, user: User = Depends(get_current_user)
 @router.delete("/screenings/{screening_id}", status_code=204)
 def delete_candidate(
     screening_id: int,
-    user: User = Depends(require_roles("recruiter", "hr_operations")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Remove one candidate application from a job.
@@ -644,6 +653,9 @@ def delete_candidate(
         db.query(HRInterview).filter(HRInterview.hr_case_id == case.id).delete(
             synchronize_session=False
         )
+        db.query(CandidateConsent).filter(
+            CandidateConsent.hr_case_id == case.id
+        ).delete(synchronize_session=False)
         db.query(HRCase).filter(HRCase.id == case.id).delete(synchronize_session=False)
 
     db.query(OutboxMessage).filter(OutboxMessage.screening_run_id == run.id).delete(
@@ -932,10 +944,13 @@ def draft_communication(screening_id: int, payload: CommunicationDraftIn,
     if raw:
         recipient = _clean_recipient(raw)
     else:
-        # The candidate e-mail is often missing from a resume; let the recruiter type it in the
-        # editable action card rather than blocking the draft.
+        # Prefer the address the candidate submitted on the job application form. The resume text
+        # is only a fallback, and every draft stays editable before sending.
         resume = db.get(Resume, run.resume_id)
-        recipient = extract_email(resume.extracted_text) if resume else ""
+        recipient = (
+            (run.hr_case.applicant_email if run.hr_case else "")
+            or (extract_email(resume.extracted_text) if resume else "")
+        )
     return _draft_email(db, run, user, recipient, payload.note)
 
 
@@ -1228,6 +1243,15 @@ def get_report(screening_id: int, user: User = Depends(get_current_user),
         or not scoring.has_substantive_recommendation(recommendation)
     ):
         recommendation = scoring.incomplete_assessment_advisory()
+    elif run.validation is not None and run.evidence_coverage_detail:
+        recommendation = scoring.recommend(
+            {
+                "percentage": run.evidence_coverage,
+                **run.evidence_coverage_detail,
+            },
+            run.validation,
+            (recommendation or {}).get("model_conclusion", ""),
+        )
     report["ai_recommendation"] = recommendation
     decision = run.decision
     reviewer = db.get(User, decision.reviewer_id) if decision else None

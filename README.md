@@ -1,5 +1,11 @@
 # FairHire AI
 
+[![CI](https://github.com/Gunjankumar55/FairHire-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/Gunjankumar55/FairHire-AI/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](https://www.python.org/)
+[![React 18](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
+
 **Responsible, evidence-grounded resume screening with a human in the loop.**
 
 FairHire AI helps recruiters review resumes faster without handing the decision to a model. It retrieves cited evidence from each resume, assesses candidates against approved job criteria, and pauses for a human recruiter before any shortlist, hold, or rejection is recorded.
@@ -122,7 +128,24 @@ cd backend
 ..\.venv\Scripts\python.exe -m pytest -m integration
 ```
 
-The standard suite uses fake embeddings and a fake LLM so it is fast and deterministic. The integration test downloads and runs the real embedding model.
+The standard suite uses fake embeddings and a fake LLM so it is fast and deterministic. It currently has **175 passing tests**; the integration test downloads and runs the real embedding model.
+
+## Deployment
+
+The repository ships a single-container build that serves the FastAPI API (under `/api`) and the
+compiled React app from one origin, so no separate frontend host or CORS setup is required.
+
+```powershell
+Copy-Item .env.example .env    # set GEMINI_API_KEY, or use LLM_PROVIDER=fake
+docker compose up --build      # http://localhost:8000
+```
+
+Runtime data (SQLite, uploads, Chroma vectors, LangGraph checkpoints, embedding cache) lives in the
+`fairhire-data` volume at `/data`. Set `FRONTEND_BASE_URL` to the public URL so candidate portal and
+application links point at the deployed site.
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Hugging Face Spaces, Render, split frontend + API
+deployment, and the production checklist (strong `AUTH_SECRET`, HTTPS, model key, SMTP, CORS).
 
 ## Demo accounts
 
@@ -168,6 +191,15 @@ scripts/            Sample data and evaluation utilities
 - Fairness checks are limited counterfactual comparisons, not a statistical benchmark.
 - Real email delivery requires Gmail SMTP credentials; otherwise delivery is simulated.
 - Sensitive candidate documents such as PAN, Aadhaar, or bank details are not uploaded or stored.
+
+## Security
+
+Please report security issues privately rather than in a public issue. See [SECURITY.md](SECURITY.md)
+for the reporting process and deployment hardening notes.
+
+## License
+
+Released under the [MIT License](LICENSE). Third-party dependencies keep their own licenses.
 
 ## Contact
 

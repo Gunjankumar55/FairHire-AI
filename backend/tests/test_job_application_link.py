@@ -1,4 +1,6 @@
 """Public job application links and cross-job resume reuse."""
+from app.database.models import CandidateConsent, HRCase
+from app.services.candidate_consent import CONSENT_TEXT_HASH
 from tests.helpers import SAMPLE_RESUME, make_pdf
 
 JOB = {
@@ -198,6 +200,101 @@ def test_candidate_applies_through_public_link_and_appears_in_pipeline(
     )
     assert duplicate.status_code == 409
     assert duplicate.json()["detail"]["code"] == "duplicate_application"
+
+
+def test_application_submission_cleans_orphaned_consent_for_reused_case_id(
+    client, anon_client, headers_for, db_session_factory
+):
+    job = _approved_job(client, headers_for)
+    token = client.post(f"/jobs/{job['id']}/application-link").json()["url"].rsplit("/", 1)[-1]
+
+    db = db_session_factory()
+    try:
+        highest_case_id = db.query(HRCase.id).order_by(HRCase.id.desc()).first()
+        reused_case_id = (highest_case_id[0] if highest_case_id else 0) + 1
+        orphaned_consent = CandidateConsent(
+            hr_case_id=reused_case_id,
+            purpose="recruitment_screening",
+            policy_version="candidate-consent-v1",
+            text_hash="a" * 64,
+        )
+        db.add(orphaned_consent)
+        db.commit()
+    finally:
+        db.close()
+
+    submitted = anon_client.post(
+        f"/apply/{token}",
+        files={"file": ("candidate.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+        data={"name": "Aarav Test", "email": "aarav@example.dev", "consent": "true"},
+    )
+    assert submitted.status_code == 200, submitted.text
+    application_id = submitted.json()["application_id"]
+
+    db = db_session_factory()
+    try:
+        saved_consent = db.query(CandidateConsent).filter(
+            CandidateConsent.hr_case_id == application_id,
+            CandidateConsent.purpose == "recruitment_screening",
+        ).one()
+        assert saved_consent.text_hash == CONSENT_TEXT_HASH
+    finally:
+        db.close()
+
+
+def test_applicant_email_prefills_communication_and_offer_preview(
+    client, anon_client, headers_for
+):
+    job = _approved_job(client, headers_for)
+    token = client.post(f"/jobs/{job['id']}/application-link").json()["url"].rsplit("/", 1)[-1]
+    submitted = anon_client.post(
+        f"/apply/{token}",
+        files={"file": ("candidate.pdf", make_pdf([SAMPLE_RESUME]), "application/pdf")},
+        data={"name": "Aarav Test", "email": "aarav@example.dev", "consent": "true"},
+    )
+    assert submitted.status_code == 200, submitted.text
+    pending = client.get(f"/resumes/pending-screening?job_id={job['id']}").json()
+    run = client.post(
+        "/screenings",
+        json={"job_id": job["id"], "resume_id": pending[0]["resume_id"]},
+    ).json()
+    reviewed = client.post(
+        f"/screenings/{run['id']}/review",
+        headers=headers_for("recruiter"),
+        json={
+            "action": "accept",
+            "final_decision": "selected",
+            "rationale": "Human review completed.",
+        },
+    )
+    assert reviewed.status_code == 200, reviewed.text
+
+    draft = client.post(
+        f"/screenings/{run['id']}/communication/draft",
+        headers=headers_for("recruiter"),
+        json={"recipient": "", "note": ""},
+    )
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["recipient"] == "aarav@example.dev"
+
+    case = next(
+        row
+        for row in client.get("/hr/dashboard", headers=headers_for("hr_operations")).json()["cases"]
+        if row["screening_id"] == run["id"]
+    )
+    preview = client.post(
+        f"/hr/cases/{case['id']}/offer/preview",
+        headers=headers_for("hr_operations"),
+        json={
+            "start_date": "2027-01-15",
+            "employment_type": "Full-time",
+            "location": "Bengaluru",
+            "compensation": "As agreed",
+            "acceptance_deadline": "2026-12-31",
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["candidate_email"] == "aarav@example.dev"
 
 
 def test_application_requires_consent(client, anon_client, headers_for):

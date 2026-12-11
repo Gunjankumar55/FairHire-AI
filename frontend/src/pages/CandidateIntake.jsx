@@ -66,6 +66,7 @@ export default function CandidateIntake({ user }) {
   const [pendingApplications, setPendingApplications] = useState([]);
   const [pendingRefresh, setPendingRefresh] = useState(0);
   const [removedApplicationIds, setRemovedApplicationIds] = useState([]);
+  const [removingApplicationIds, setRemovingApplicationIds] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -144,10 +145,21 @@ export default function CandidateIntake({ user }) {
     finally { setBusy(false); }
   };
 
-  const removeFromBatch = (applicationId) => {
-    setRemovedApplicationIds((current) => (
-      current.includes(applicationId) ? current : [...current, applicationId]
-    ));
+  const removeFromBatch = async (applicationId) => {
+    setError("");
+    setRemovingApplicationIds((current) => [...current, applicationId]);
+    try {
+      await api(`/resumes/applications/${applicationId}/exclude-from-screening`, {
+        method: "POST",
+      });
+      setRemovedApplicationIds((current) => (
+        current.includes(applicationId) ? current : [...current, applicationId]
+      ));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setRemovingApplicationIds((current) => current.filter((id) => id !== applicationId));
+    }
   };
 
   const startAll = async () => {
@@ -306,7 +318,7 @@ export default function CandidateIntake({ user }) {
                         <button
                           type="button"
                           className="candidate-exclude"
-                          disabled={busy}
+                          disabled={busy || removingApplicationIds.includes(application.application_id)}
                           aria-label="Remove this candidate from the current screening batch"
                           title="Remove from this screening batch"
                           onClick={() => removeFromBatch(application.application_id)}

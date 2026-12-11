@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_user, require_roles
+from app.core.security import get_current_user
 from app.database.connection import get_db
 from app.database.models import (Candidate, CandidateConsent, CandidateInvite,
                                  CandidateRequest, HRCase, Job, Resume, User)
@@ -244,7 +244,7 @@ async def upload_resume(
     file: UploadFile = File(...),
     candidate_label: str = Form(""),
     job_id: int | None = Form(None),
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     job = _approved_job(db, job_id)
@@ -257,7 +257,7 @@ async def upload_resumes_batch(
     files: list[UploadFile] = File(...),
     candidate_label: str = Form(""),
     job_id: int | None = Form(None),
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Upload several resumes in one go. One bad file never discards the successful ones."""
@@ -289,14 +289,18 @@ async def upload_resumes_batch(
 @router.get("/pending-screening")
 def pending_screening_applications(
     job_id: int,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if not db.get(Job, job_id):
         raise _error(404, "job_not_found", "Job not found.")
     cases = (
         db.query(HRCase)
-        .filter(HRCase.job_id == job_id, HRCase.screening_run_id.is_(None))
+        .filter(
+            HRCase.job_id == job_id,
+            HRCase.screening_run_id.is_(None),
+            HRCase.screening_excluded.is_(False),
+        )
         .order_by(HRCase.id)
         .all()
     )
@@ -361,6 +365,35 @@ def pending_screening_applications(
     return pending
 
 
+@router.post("/applications/{application_id}/exclude-from-screening")
+def exclude_pending_application(
+    application_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    case = db.get(HRCase, application_id)
+    if not case:
+        raise _error(404, "application_not_found", "Application not found.")
+    if case.screening_run_id is not None:
+        raise _error(
+            409,
+            "screening_already_started",
+            "This application already has a screening run and cannot be excluded from the pending batch.",
+        )
+    if not case.screening_excluded:
+        case.screening_excluded = True
+        audit.record(
+            db,
+            user=user,
+            action="screening.application_excluded",
+            entity_type="application",
+            entity_id=case.id,
+            detail={"job_id": case.job_id},
+        )
+        db.commit()
+    return {"application_id": case.id, "excluded": True}
+
+
 @router.get("/{resume_id}", response_model=ResumeOut)
 def get_resume(resume_id: int, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
@@ -385,7 +418,7 @@ def get_resume_file(resume_id: int, user: User = Depends(get_current_user),
 
 @router.put("/{resume_id}/links", response_model=ResumeOut)
 def set_resume_links(resume_id: int, payload: LinksIn,
-                     user: User = Depends(require_roles("recruiter", "hiring_manager")),
+                     user: User = Depends(get_current_user),
                      db: Session = Depends(get_db)):
     """Optional recruiter-supplied GitHub / LinkedIn / portfolio links.
 

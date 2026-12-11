@@ -126,7 +126,7 @@ Responsible_Recruitment_Screening_Assistant/
 │  │     ├─ links.py             GitHub/LinkedIn/LeetCode/portfolio extraction
 │  │     ├─ candidate_names.py   resume-text name inference
 │  │     └─ audit.py             audit writer
-│  └─ tests/                     pytest suite (90 passing, 1 integration deselected)
+│  └─ tests/                     pytest suite (174 passing, 1 integration deselected)
 ├─ frontend/
 │  └─ src/
 │     ├─ App.jsx                 session + routes
@@ -474,8 +474,8 @@ the Gmail inbox.
 ### Verified on the current tree
 
 ```
-backend:  pytest -q                 → 165 passed, 1 deselected
-frontend: npm test                  → 6 passed (highlight + date utilities)
+backend:  pytest -q                 → 174 passed, 1 deselected
+frontend: npm test                  → 7 passed (highlight + date utilities)
 frontend: npm run build             → clean production build
 ```
 

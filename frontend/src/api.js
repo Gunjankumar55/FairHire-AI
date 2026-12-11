@@ -1,4 +1,7 @@
-const BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+// In development the API runs on :8000. A production build defaults to same-origin requests, which
+// is what the single-container deployment uses; set VITE_API_URL for a split frontend/backend host.
+const BASE =
+  import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? "http://127.0.0.1:8000" : "");
 
 export { BASE };
 

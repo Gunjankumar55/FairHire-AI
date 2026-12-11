@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.core.security import DEMO_USERS, create_token, get_current_user, require_roles
+from app.core.security import (
+    DEMO_USERS, create_token, effective_permissions, get_current_user, require_roles, user_roles,
+)
 from app.database.connection import get_db
 from app.database.models import User
 from app.services import audit
@@ -24,6 +26,19 @@ class UserOut(BaseModel):
     email: str
     role: str
     roles: list[str]
+    permissions: dict[str, list[str]] = Field(default_factory=dict)
+
+
+def _user_payload(user: User) -> dict:
+    """Serialize the effective, DB-backed permissions so the UI can mirror the API."""
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "roles": user_roles(user),
+        "permissions": effective_permissions(user),
+    }
 
 
 class LoginOut(BaseModel):
@@ -43,17 +58,17 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
         )
     audit.record(db, user=user, action="login", entity_type="user", entity_id=user.id)
     db.commit()
-    return LoginOut(token=create_token(user), user=user)
+    return LoginOut(token=create_token(user), user=_user_payload(user))
 
 
 @router.get("/auth/me", response_model=UserOut)
 def me(user: User = Depends(get_current_user)):
-    return user
+    return _user_payload(user)
 
 
 @router.get("/users", response_model=list[UserOut])
 def list_users(user: User = Depends(require_roles("system_admin")), db: Session = Depends(get_db)):
-    return db.query(User).order_by(User.id).all()
+    return [_user_payload(row) for row in db.query(User).order_by(User.id).all()]
 
 
 @router.get("/auth/demo-users")

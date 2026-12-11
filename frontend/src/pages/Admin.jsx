@@ -17,8 +17,6 @@ function accessSummary(permissions) {
 
 export default function Admin({ user }) {
   const [data, setData] = useState(null);
-  const [usage, setUsage] = useState(null);
-  const [usageLimits, setUsageLimits] = useState({ daily_token_limit: 0, monthly_token_limit: 0 });
   const [permissionDrafts, setPermissionDrafts] = useState({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -26,13 +24,8 @@ export default function Admin({ user }) {
 
   const load = async () => {
     try {
-      const [result, usageResult] = await Promise.all([
-        api("/admin/overview"),
-        api("/admin/llm-usage"),
-      ]);
+      const result = await api("/admin/overview");
       setData(result);
-      setUsage(usageResult);
-      setUsageLimits(usageResult.limits);
       setPermissionDrafts(Object.fromEntries(
         result.users.map((row) => [row.id, row.permissions])
       ));
@@ -68,21 +61,6 @@ export default function Admin({ user }) {
     [row.id]: row.permissions,
   }));
 
-  const saveUsageLimits = async (event) => {
-    event.preventDefault();
-    setBusy("usage"); setError(""); setNotice("");
-    try {
-      const result = await api("/admin/llm-usage/limits", {
-        method: "PUT",
-        body: usageLimits,
-      });
-      setUsage(result);
-      setUsageLimits(result.limits);
-      setNotice("Daily and monthly token warning limits saved.");
-    } catch (e) { setError(e.message); }
-    finally { setBusy(""); }
-  };
-
   const exportAudit = async () => {
     setError("");
     try {
@@ -108,7 +86,6 @@ export default function Admin({ user }) {
   if (!data) return <div className="panel empty">Loading administration…</div>;
 
   const model = data.model_configuration;
-  const formatTokens = (value) => new Intl.NumberFormat().format(value || 0);
   const me = data.users.find((row) => row.id === user.id);
   const activeUsers = data.users.filter((row) => row.active);
   const archivedUsers = data.users.filter((row) => !row.active);
@@ -219,85 +196,6 @@ export default function Admin({ user }) {
         <div className="stat-card"><div className="stat-value">{data.counts.screenings}</div><div className="stat-label">Screening runs</div></div>
         <div className="stat-card"><div className="stat-value">{data.counts.audit_events}</div><div className="stat-label">Audit events</div></div>
       </div>
-
-      {usage && (
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <h2>AI token usage and limits</h2>
-              <p className="muted small mb-0">
-                Actual input/output token counts reported by the configured model provider.
-                Periods reset in {usage.timezone}; this is token usage, not a currency estimate.
-              </p>
-            </div>
-          </div>
-          {(usage.daily.limit_reached || usage.monthly.limit_reached) && (
-            <div className="alert warn" role="status">
-              A token warning limit has been reached. This is informational only; new screenings are not blocked.
-            </div>
-          )}
-          <div className="two-col">
-            <div className="panel tight">
-              <div className="stat-label">Today · {usage.timezone}</div>
-              <strong className="coverage-value">{formatTokens(usage.daily.total_tokens)} tokens</strong>
-              <div className="muted small">
-                {formatTokens(usage.daily.input_tokens)} input · {formatTokens(usage.daily.output_tokens)} output ·{" "}
-                {formatTokens(usage.daily.requests)} provider-reported calls
-              </div>
-              <div className="muted small">
-                Limit: {usage.daily.limit ? `${formatTokens(usage.daily.limit)} tokens` : "not set"}
-              </div>
-            </div>
-            <div className="panel tight">
-              <div className="stat-label">This month · {usage.timezone}</div>
-              <strong className="coverage-value">{formatTokens(usage.monthly.total_tokens)} tokens</strong>
-              <div className="muted small">
-                {formatTokens(usage.monthly.input_tokens)} input · {formatTokens(usage.monthly.output_tokens)} output ·{" "}
-                {formatTokens(usage.monthly.requests)} provider-reported calls
-              </div>
-              <div className="muted small">
-                Limit: {usage.monthly.limit ? `${formatTokens(usage.monthly.limit)} tokens` : "not set"}
-              </div>
-            </div>
-          </div>
-          <form className="grid-2" onSubmit={saveUsageLimits} style={{ marginTop: 16 }}>
-            <label>Daily warning limit (tokens)
-              <input
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                value={usageLimits.daily_token_limit}
-                onChange={(event) => setUsageLimits((current) => ({
-                  ...current,
-                  daily_token_limit: Number(event.target.value),
-                }))}
-              />
-            </label>
-            <label>Monthly warning limit (tokens)
-              <input
-                type="number"
-                min="0"
-                max="1000000000000"
-                step="1"
-                value={usageLimits.monthly_token_limit}
-                onChange={(event) => setUsageLimits((current) => ({
-                  ...current,
-                  monthly_token_limit: Number(event.target.value),
-                }))}
-              />
-            </label>
-            <p className="muted small mb-0">
-              Set 0 for no warning threshold. Limits only show warnings; they never block assessment.
-            </p>
-            <div className="row" style={{ justifyContent: "flex-end", alignItems: "end" }}>
-              <button className="btn" type="submit" disabled={busy === "usage"}>
-                {busy === "usage" ? "Saving…" : "Save usage limits"}
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
 
       <section className="panel">
         <div className="panel-head">

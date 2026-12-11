@@ -281,6 +281,7 @@ def _ensure_columns() -> None:
             ("applicant_phone", "VARCHAR(40) NOT NULL DEFAULT ''"),
             ("applicant_note", "TEXT NOT NULL DEFAULT ''"),
             ("application_source", "VARCHAR(30) NOT NULL DEFAULT 'recruiter_upload'"),
+            ("screening_excluded", "BOOLEAN NOT NULL DEFAULT 0"),
         ):
             if column not in hr_case_columns:
                 conn.exec_driver_sql(
@@ -293,6 +294,51 @@ def _ensure_columns() -> None:
         if "details" not in offer_letter_columns:
             conn.exec_driver_sql("ALTER TABLE offer_letters ADD COLUMN details JSON")
 
+        outbox_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(outbox_messages)")
+        }
+        if outbox_columns and "attachment_filename" not in outbox_columns:
+            conn.exec_driver_sql(
+                "ALTER TABLE outbox_messages ADD COLUMN attachment_filename "
+                "VARCHAR(200) NOT NULL DEFAULT ''"
+            )
+        if outbox_columns and "attachment_data" not in outbox_columns:
+            conn.exec_driver_sql("ALTER TABLE outbox_messages ADD COLUMN attachment_data BLOB")
+
+
+def refresh_stale_advisories(db) -> int:
+    """Recompute advisory wording saved by older builds.
+
+    Only runs that still carry the retired "verify blocking errors" phrasing are refreshed. The
+    frozen report JSON is not touched, so completed decisions keep their own record.
+    """
+    from app.database.models import ScreeningRun
+    from app.services import scoring
+
+    stale_markers = (
+        "preliminary signal",
+        "verify the blocking",
+        "pause for review",
+        "continue to human review",
+    )
+    updated = 0
+    runs = db.query(ScreeningRun).all()
+    for run in runs:
+        recommendation = run.ai_recommendation or {}
+        combined = f"{recommendation.get('label', '')} {recommendation.get('text', '')}".lower()
+        if not any(marker in combined for marker in stale_markers):
+            continue
+        coverage = run.evidence_coverage_detail
+        if not coverage:
+            continue
+        run.ai_recommendation = scoring.recommend(
+            coverage, run.validation or {}, recommendation.get("model_conclusion") or ""
+        )
+        updated += 1
+    if updated:
+        db.commit()
+    return updated
+
 
 def init_db() -> None:
     from app.database import models  # noqa: F401  (registers tables on Base)
@@ -303,5 +349,6 @@ def init_db() -> None:
     try:
         seed_demo_users(db)
         seed_hr_cases(db)
+        refresh_stale_advisories(db)
     finally:
         db.close()

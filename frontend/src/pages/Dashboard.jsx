@@ -44,10 +44,10 @@ export default function Dashboard({ user }) {
   const isAdmin = hasRole(user, "system_admin");
   const letterApprovalRequests = (pendingLetterApprovals || []).flatMap((row) => [
     ...(row.offer.status === "pending_approval"
-      ? [{ key: `offer-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Offer letter", subject: row.offer.subject }]
+      ? [{ key: `offer-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Offer letter", subject: row.offer.subject, urgency: row.approval_urgency }]
       : []),
     ...(row.onboarding.joining_letter_status === "pending_approval"
-      ? [{ key: `joining-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Joining letter", subject: row.onboarding.joining_subject }]
+      ? [{ key: `joining-${row.id}`, candidate: row.candidate_label, job: row.job_title, kind: "Joining letter", subject: row.onboarding.joining_subject, urgency: row.approval_urgency }]
       : []),
   ]);
 
@@ -134,7 +134,14 @@ export default function Dashboard({ user }) {
         <section className="panel">
           <div className="panel-head">
             <div>
-              <h2>Letter requests for your approval</h2>
+              <div className="row" style={{ gap: 8 }}>
+                <h2>Letter requests for your approval</h2>
+                <span className={`badge ${letterApprovalRequests.length ? "red" : "green"}`}>
+                  {letterApprovalRequests.length
+                    ? `${letterApprovalRequests.length} waiting`
+                    : "All clear"}
+                </span>
+              </div>
               <p className="muted small mb-0">HR-prepared offer and joining letters appear here for your review.</p>
             </div>
             <Link to="/hr/approvals" className="btn ghost small">Open approvals</Link>
@@ -147,9 +154,14 @@ export default function Dashboard({ user }) {
           {!!letterApprovalRequests.length && (
             <ul className="plain-list">
               {letterApprovalRequests.map((request) => (
-                <li key={request.key}>
-                  <strong>{request.kind}</strong> · {request.candidate} · {request.job}
-                  {request.subject && <div className="muted small">{request.subject}</div>}
+                <li key={request.key} className={`approval-request urgency-${request.urgency?.tone || "green"}`}>
+                  <div>
+                    <strong>{request.kind}</strong> · {request.candidate} · {request.job}
+                    {request.subject && <div className="muted small">{request.subject}</div>}
+                  </div>
+                  <span className={`badge ${request.urgency?.tone || "green"}`}>
+                    {request.urgency?.label || "New"}
+                  </span>
                 </li>
               ))}
             </ul>

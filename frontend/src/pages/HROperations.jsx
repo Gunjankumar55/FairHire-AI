@@ -364,6 +364,24 @@ export default function HROperations({ approvalsOnly = false }) {
     } catch (e) { setError(e.message); }
   };
 
+  const openOutboxAttachment = async (messageId, download = false) => {
+    try {
+      const blob = await fetchBlob(
+        `/hr/outbox/${messageId}/attachment${download ? "?download=true" : ""}`,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = outboxMessage?.attachment?.filename || `fairhire-offer-${messageId}.pdf`;
+      if (!download) {
+        a.target = "_blank";
+        a.rel = "noopener";
+      }
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { setError(e.message); }
+  };
+
   const resolveNotification = (task) => {
     const note = window.prompt("Mark this HR task as handled. Add a short note (optional):", "") || "";
     perform(`task-${task.id}`, `/hr/notifications/${task.id}/resolve`, {
@@ -915,7 +933,7 @@ export default function HROperations({ approvalsOnly = false }) {
                   <label>Compensation<input value={offerTerms.compensation} onChange={(e) => setOfferTerms({ ...offerTerms, compensation: e.target.value })} /></label>
                   <label>Department (optional)<input value={offerTerms.department} onChange={(e) => setOfferTerms({ ...offerTerms, department: e.target.value })} /></label>
                   <label>Reporting manager (optional)<input value={offerTerms.reporting_manager} onChange={(e) => setOfferTerms({ ...offerTerms, reporting_manager: e.target.value })} /></label>
-                  <label>Acceptance deadline (optional)<input value={offerTerms.acceptance_deadline} onChange={(e) => setOfferTerms({ ...offerTerms, acceptance_deadline: e.target.value })} placeholder="e.g. 31 December 2026" /></label>
+                  <label>Acceptance deadline (optional)<input type="date" value={offerTerms.acceptance_deadline} onChange={(e) => setOfferTerms({ ...offerTerms, acceptance_deadline: e.target.value })} /></label>
                   <label>Company email (optional)<input type="email" value={offerTerms.company_email} onChange={(e) => setOfferTerms({ ...offerTerms, company_email: e.target.value })} /></label>
                   <label>Company website (optional)<input type="url" value={offerTerms.company_website} onChange={(e) => setOfferTerms({ ...offerTerms, company_website: e.target.value })} placeholder="https://example.com" /></label>
                 </div>
@@ -1028,8 +1046,25 @@ export default function HROperations({ approvalsOnly = false }) {
               </div>
               <pre>{outboxMessage.body}</pre>
             </div>
+            {outboxMessage.attachment && (
+              <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <span className="badge blue">PDF attached</span>
+                <span className="muted small">
+                  {outboxMessage.attachment.filename}
+                  {outboxMessage.attachment.size_bytes
+                    ? ` · ${Math.max(1, Math.round(outboxMessage.attachment.size_bytes / 1024))} KB`
+                    : ""}
+                </span>
+                <button className="btn ghost small" onClick={() => openOutboxAttachment(outboxMessage.id)}>
+                  Preview PDF
+                </button>
+                <button className="btn ghost small" onClick={() => openOutboxAttachment(outboxMessage.id, true)}>
+                  Download PDF
+                </button>
+              </div>
+            )}
             <div className="row">
-              <button className="btn" onClick={() => downloadOutbox(outboxMessage.id)}>Download letter (.txt)</button>
+              <button className="btn" onClick={() => downloadOutbox(outboxMessage.id)}>Download message (.txt)</button>
               <button className="btn ghost" onClick={() => setOutboxMessage(null)}>Close</button>
             </div>
             <p className="muted small mb-0">
@@ -1051,8 +1086,13 @@ function LetterApproval({ kind, row, note, onNote, onDecision, busy }) {
   const subject = isOffer ? row.offer.subject : row.onboarding.joining_subject;
   const body = isOffer ? row.offer.body : row.onboarding.joining_body;
   return (
-    <div className="hr-approval">
-      <h3>{kind === "offer" ? "Offer letter" : "Joining letter"} · {subject}</h3>
+    <div className={`hr-approval urgency-${row.approval_urgency?.tone || "green"}`}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <h3>{kind === "offer" ? "Offer letter" : "Joining letter"} · {subject}</h3>
+        <span className={`badge ${row.approval_urgency?.tone || "green"}`}>
+          {row.approval_urgency?.label || "New"}
+        </span>
+      </div>
       <p className="muted small">Approve or request changes. HR handles delivery after approval according to workspace configuration.</p>
       <pre>{body}</pre>
       <label>Approval note<textarea rows={2} value={note} onChange={(e) => onNote(e.target.value)} /></label>

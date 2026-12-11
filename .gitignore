@@ -2,15 +2,29 @@
 .env
 .venv/
 venv/
+backend/.venv/
+backend/venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
 # runtime data (resumes are personal data - never commit uploads)
 data/
 *.db
+# exported code archives / generated bundles
+*.zip
+*_Export.zip
 # frontend
 node_modules/
 dist/
+.vite/
 # OS / editor
 .DS_Store
+Thumbs.db
 .vscode/
+.idea/
+*.log
+~$*

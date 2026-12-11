@@ -1,8 +1,8 @@
 """SQLAlchemy tables for FairHire's recruitment and HR operations workflows."""
 from datetime import date, datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text,
-                        UniqueConstraint)
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary,
+                        String, Text, UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
@@ -230,6 +230,7 @@ class HRCase(Base):
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
     resume_id: Mapped[int] = mapped_column(ForeignKey("resumes.id"), index=True)
     application_status: Mapped[str] = mapped_column(String(30), default="applied", index=True)
+    screening_excluded: Mapped[bool] = mapped_column(Boolean, default=False)
     # Contact details submitted through a public job application link (empty for recruiter uploads).
     applicant_name: Mapped[str] = mapped_column(String(200), default="")
     applicant_email: Mapped[str] = mapped_column(String(200), default="")
@@ -467,6 +468,8 @@ class OutboxMessage(Base):
     body: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(40), default="SENT_TO_CANDIDATE")
     delivery_mode: Mapped[str] = mapped_column(String(20), default="simulated")
+    attachment_filename: Mapped[str] = mapped_column(String(200), default="")
+    attachment_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 

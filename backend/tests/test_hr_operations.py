@@ -33,9 +33,12 @@ def _application(client, headers_for, decision):
 
 
 def _capture_simulated_delivery(monkeypatch, sent):
-    def capture(recipient, subject, body):
+    def capture(recipient, subject, body, attachments=None):
         sent.append((recipient, subject, body))
-        return {"delivery_mode": "simulated"}
+        return {
+            "delivery_mode": "simulated",
+            "attachments": [name for name, _data, _subtype in attachments or []],
+        }
 
     monkeypatch.setattr(mail_delivery, "simulate_email", capture)
 
@@ -232,7 +235,7 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
         "compensation": "As agreed in the approved compensation plan",
         "department": "Product",
         "reporting_manager": "Asha Sharma",
-        "acceptance_deadline": "31 December 2026",
+        "acceptance_deadline": "2026-12-31",
         "company_email": "careers@fairhire.example",
         "company_website": "https://fairhire.example",
     }
@@ -274,7 +277,9 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert saved_offer["details"]["reporting_manager"] == "Asha Sharma"
     pending = client.get("/hr/approvals", headers=headers_for("hiring_manager"))
     assert pending.status_code == 200
-    assert any(row["id"] == case["id"] for row in pending.json())
+    pending_row = next(row for row in pending.json() if row["id"] == case["id"])
+    assert pending_row["approval_urgency"]["tone"] == "green"
+    assert pending_row["approval_urgency"]["label"] == "New"
 
     unapproved_send = client.post(
         f"/hr/cases/{case['id']}/offer/send",
@@ -298,6 +303,29 @@ def test_selected_candidate_documents_offer_approval_and_onboarding(
     assert offer_sent.json()["case"]["offer"]["delivery_mode"] == "simulated"
     assert offer_sent.json()["case"]["application_status"] == "onboarding"
     assert offer_sent.json()["outbox_message"]["kind"] == "offer"
+    attachment = offer_sent.json()["outbox_message"]["attachment"]
+    assert attachment["filename"].endswith(".pdf")
+    assert attachment["size_bytes"] > 1000
+    message_id = offer_sent.json()["outbox_message"]["id"]
+    stored_pdf = client.get(
+        f"/hr/outbox/{message_id}/attachment", headers=headers_for("hr_operations")
+    )
+    assert stored_pdf.status_code == 200
+    assert stored_pdf.headers["content-type"] == "application/pdf"
+    assert stored_pdf.content.startswith(b"%PDF")
+    import pymupdf
+    document = pymupdf.open(stream=stored_pdf.content, filetype="pdf")
+    pdf_text = "".join(page.get_text() for page in document)
+    document.close()
+    assert "Offer of Employment | Product Analyst" in pdf_text
+    assert "Product Analyst" in pdf_text
+    download_pdf = client.get(
+        f"/hr/outbox/{message_id}/attachment",
+        params={"download": "true"},
+        headers=headers_for("hr_operations"),
+    )
+    assert download_pdf.status_code == 200
+    assert "attachment" in download_pdf.headers["content-disposition"]
 
     incomplete = client.post(
         f"/hr/cases/{case['id']}/joining-letter/preview",
@@ -477,6 +505,31 @@ def test_reusable_letter_template_management_is_removed(client, headers_for):
     assert custom.status_code == 404
 
 
+def test_offer_acceptance_deadline_requires_a_real_date(client, headers_for):
+    _, _, case = _application(client, headers_for, "selected")
+    terms = {
+        "start_date": "2027-01-15",
+        "employment_type": "Full-time",
+        "location": "Bengaluru",
+        "compensation": "As agreed",
+        "acceptance_deadline": "31 December 2026",
+    }
+    invalid = client.post(
+        f"/hr/cases/{case['id']}/offer/preview",
+        headers=headers_for("hr_operations"),
+        json=terms,
+    )
+    assert invalid.status_code == 422
+
+    valid = client.post(
+        f"/hr/cases/{case['id']}/offer/preview",
+        headers=headers_for("hr_operations"),
+        json={**terms, "acceptance_deadline": "2026-12-31"},
+    )
+    assert valid.status_code == 200, valid.text
+    assert "on or before 31 December 2026" in valid.json()["body"]
+
+
 def test_existing_offer_letter_schema_gets_optional_details_column(monkeypatch):
     from sqlalchemy import create_engine
     from app.database import connection
@@ -516,5 +569,9 @@ def test_existing_offer_letter_schema_gets_optional_details_column(monkeypatch):
         columns = {
             row[1] for row in conn.exec_driver_sql("PRAGMA table_info(offer_letters)")
         }
+        case_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(hr_cases)")
+        }
     engine.dispose()
     assert "details" in columns
+    assert "screening_excluded" in case_columns

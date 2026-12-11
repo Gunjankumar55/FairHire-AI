@@ -1,5 +1,6 @@
 """Candidate magic-link portal: invite, consent, resume correction and requests."""
 from tests.helpers import SAMPLE_RESUME, make_pdf
+from app.database.models import HRCase
 
 JOB = {
     "title": "Junior Python Backend Developer",
@@ -48,6 +49,38 @@ def test_recruiter_creates_invite_and_candidate_opens_public_portal(
     assert body["consent"]["status"] == "pending"
     assert body["resume"]["filename"] == "candidate.pdf"
     assert body["application_status"] == "applied"
+
+
+def test_excluding_pending_application_persists_without_deleting_it(
+    client, headers_for, db_session_factory
+):
+    job, application = _application(client, headers_for)
+
+    excluded = client.post(
+        f"/resumes/applications/{application['application_id']}/exclude-from-screening",
+        headers=headers_for("recruiter"),
+    )
+
+    assert excluded.status_code == 200
+    assert excluded.json() == {
+        "application_id": application["application_id"],
+        "excluded": True,
+    }
+    assert client.get(f"/resumes/pending-screening?job_id={job['id']}").json() == []
+
+    repeated = client.post(
+        f"/resumes/applications/{application['application_id']}/exclude-from-screening",
+        headers=headers_for("recruiter"),
+    )
+    assert repeated.status_code == 200
+
+    db = db_session_factory()
+    try:
+        case = db.get(HRCase, application["application_id"])
+        assert case is not None
+        assert case.screening_excluded is True
+    finally:
+        db.close()
 
 
 def test_consent_can_be_granted_withdrawn_and_is_audited(client, anon_client, headers_for):

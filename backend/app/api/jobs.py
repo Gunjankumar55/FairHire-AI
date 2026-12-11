@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user, require_roles
 from app.database.connection import get_db
-from app.database.models import (Assessment, CriteriaTemplate, Criterion, HRActionRequest,
-                                 HRCase, HRDocument, HRInterview, HumanDecision, Job,
+from app.database.models import (Assessment, CandidateConsent, CriteriaTemplate, Criterion,
+                                 HRActionRequest, HRCase, HRDocument, HRInterview, HumanDecision, Job,
                                  ManagerReview, OfferLetter, OutboxMessage, ScreeningRun, User)
 from app.database.versioning import bump_major, bump_minor, format_version
 from app.responsible_ai.criteria_policy import review_criteria
@@ -133,7 +133,7 @@ def _snapshot(job: Job) -> list[dict]:
 @router.post("", response_model=JobOut, status_code=201)
 def create_job(
     payload: JobIn,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     criteria = _criteria_payload(payload.criteria)
@@ -228,7 +228,7 @@ def reopen_job(
 @router.delete("/{job_id}", status_code=204)
 def delete_job(
     job_id: int,
-    user: User = Depends(require_roles("recruiter", "hr_operations")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Delete a job and its screening history. Resumes stay in the candidate library.
@@ -271,6 +271,9 @@ def delete_job(
         db.query(HRInterview).filter(HRInterview.hr_case_id.in_(hr_case_ids)).delete(
             synchronize_session=False
         )
+        db.query(CandidateConsent).filter(
+            CandidateConsent.hr_case_id.in_(hr_case_ids)
+        ).delete(synchronize_session=False)
         db.query(HRCase).filter(HRCase.id.in_(hr_case_ids)).delete(
             synchronize_session=False
         )
@@ -340,7 +343,7 @@ def approve_job(
 def update_job(
     job_id: int,
     payload: JobUpdateIn,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Minor-version job-detail edits; major-version criteria edits invalidate approval."""
@@ -404,7 +407,7 @@ def update_job(
 def revise_criteria(
     job_id: int,
     body: CriteriaIn,
-    user: User = Depends(require_roles("recruiter", "hiring_manager")),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Create a new criteria version. The previous approval is invalidated by design."""

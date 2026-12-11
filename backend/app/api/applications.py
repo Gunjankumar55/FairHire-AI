@@ -316,6 +316,11 @@ async def submit_application(
     if not consent:
         raise _err(422, "consent_required",
                    "Please read and accept the consent statement before submitting.")
+    # Older hard-deleted applications could leave consent rows behind. SQLite may reuse
+    # their HRCase IDs, so remove only consent records that no longer belong to an application.
+    db.query(CandidateConsent).filter(
+        CandidateConsent.hr_case_id.not_in(db.query(HRCase.id))
+    ).delete(synchronize_session=False)
     clean_name = name.strip()
     clean_email = email.strip().lower()
     if not _EMAIL.fullmatch(clean_email):

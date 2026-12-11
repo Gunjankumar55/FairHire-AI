@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import Layout from "./components/Layout.jsx";
-import { clearSession, getToken, getUser } from "./api.js";
+import { api, clearSession, getToken, getUser, setSession as storeSession } from "./api.js";
 import Login from "./pages/Login.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
 import Jobs from "./pages/Jobs.jsx";
@@ -13,15 +13,18 @@ import ScreeningDetail from "./pages/ScreeningDetail.jsx";
 import AuditLogs from "./pages/AuditLogs.jsx";
 import HowItWorks from "./pages/HowItWorks.jsx";
 import Admin from "./pages/Admin.jsx";
+import AIUsage from "./pages/AIUsage.jsx";
 import HROperations from "./pages/HROperations.jsx";
 import MailHistory from "./pages/MailHistory.jsx";
 import PipelineBoard from "./pages/PipelineBoard.jsx";
 import CandidatePortal from "./pages/CandidatePortal.jsx";
 import JobApply from "./pages/JobApply.jsx";
-import { hasAnyRole } from "./utils/access.js";
+import { hasAnyRole, hasPermission } from "./utils/access.js";
 
-function Allowed({ user, roles, children }) {
-  if (!user || !hasAnyRole(user, roles)) return <Navigate to="/" replace />;
+function Allowed({ user, roles, resource, children }) {
+  if (!user) return <Navigate to="/" replace />;
+  if (roles && !hasAnyRole(user, roles)) return <Navigate to="/" replace />;
+  if (resource && !hasPermission(user, resource, "read")) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -31,6 +34,21 @@ export default function App() {
   );
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Refresh the signed-in user so admin permission changes apply without a new login.
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return undefined;
+    let cancelled = false;
+    api("/auth/me")
+      .then((user) => {
+        if (cancelled) return;
+        storeSession(token, user);
+        setSession((current) => (current ? { ...current, user } : current));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   // Candidate-facing pages are public: the unguessable link is the credential, so they must
   // render without a recruiter/HR session and outside the internal app shell.
@@ -68,6 +86,7 @@ export default function App() {
             <Allowed
               user={session.user}
               roles={["recruiter", "hiring_manager"]}
+              resource="screenings_reports"
             >
               <CandidateComparison />
             </Allowed>
@@ -80,7 +99,8 @@ export default function App() {
         <Route
           path="/jobs/:id/board"
           element={
-            <Allowed user={session.user} roles={["recruiter", "hiring_manager", "system_admin"]}>
+            <Allowed user={session.user} roles={["recruiter", "hiring_manager", "system_admin"]}
+                     resource="screenings_reports">
               <PipelineBoard user={session.user} />
             </Allowed>
           }
@@ -91,6 +111,7 @@ export default function App() {
             <Allowed
               user={session.user}
               roles={["recruiter", "hiring_manager", "system_admin"]}
+              resource="candidates_resumes"
             >
               <CandidateIntake user={session.user} />
             </Allowed>
@@ -107,7 +128,7 @@ export default function App() {
         <Route
           path="/audit"
           element={
-            <Allowed user={session.user} roles={["system_admin"]}>
+            <Allowed user={session.user} roles={["system_admin"]} resource="audit_logs">
               <AuditLogs user={session.user} />
             </Allowed>
           }
@@ -119,10 +140,7 @@ export default function App() {
         <Route
           path="/hr"
           element={
-            <Allowed
-              user={session.user}
-              roles={["hr_operations", "system_admin"]}
-            >
+            <Allowed user={session.user} resource="hr_operations">
               <HROperations user={session.user} />
             </Allowed>
           }
@@ -130,7 +148,7 @@ export default function App() {
         <Route
           path="/mail-history"
           element={
-            <Allowed user={session.user} roles={["hr_operations", "system_admin"]}>
+            <Allowed user={session.user} resource="hr_operations">
               <MailHistory />
             </Allowed>
           }
@@ -141,6 +159,7 @@ export default function App() {
             <Allowed
               user={session.user}
               roles={["hiring_manager", "system_admin"]}
+              resource="jobs_criteria"
             >
               <HROperations user={session.user} approvalsOnly />
             </Allowed>
@@ -149,15 +168,23 @@ export default function App() {
         <Route
           path="/admin"
           element={
-            <Allowed user={session.user} roles={["system_admin"]}>
+            <Allowed user={session.user} roles={["system_admin"]} resource="users_settings">
               <Admin user={session.user} />
+            </Allowed>
+          }
+        />
+        <Route
+          path="/ai-usage"
+          element={
+            <Allowed user={session.user} roles={["system_admin"]} resource="users_settings">
+              <AIUsage />
             </Allowed>
           }
         />
         <Route
           path="/how-it-works"
           element={
-            <Allowed user={session.user} roles={["system_admin"]}>
+            <Allowed user={session.user} roles={["system_admin"]} resource="screenings_reports">
               <HowItWorks />
             </Allowed>
           }

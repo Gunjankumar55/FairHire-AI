@@ -47,19 +47,41 @@ def _validate_message(recipient: str, subject: str, body: str) -> None:
         raise ValueError("Email recipient, subject, and body are required.")
 
 
-def simulate_email(recipient: str, subject: str, body: str) -> dict[str, str]:
+Attachment = tuple[str, bytes, str]
+
+
+def _attachment_names(attachments: list[Attachment] | None) -> list[str]:
+    names = []
+    for filename, data, _subtype in attachments or []:
+        if not filename.strip() or any(char in filename for char in "\r\n"):
+            raise ValueError("Attachment filenames must be non-empty and free of line breaks.")
+        if not data:
+            raise ValueError("Attachment content is empty.")
+        names.append(filename)
+    return names
+
+
+def simulate_email(
+    recipient: str, subject: str, body: str, attachments: list[Attachment] | None = None
+) -> dict:
     _validate_message(recipient, subject, body)
     return {
         "delivery_mode": "simulated",
         "recipient": recipient,
         "subject": subject,
+        "attachments": _attachment_names(attachments),
     }
 
 
-def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
+def deliver_email(
+    recipient: str, subject: str, body: str, attachments: list[Attachment] | None = None
+) -> dict:
     _validate_message(recipient, subject, body)
+    attachment_names = _attachment_names(attachments)
     mode = delivery_mode()
     if mode == "simulated":
+        if attachments:
+            return simulate_email(recipient, subject, body, attachments)
         return simulate_email(recipient, subject, body)
 
     configuration_error = _smtp_configuration_error()
@@ -83,6 +105,13 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
         disposition="inline",
         filename="FairHire-AI-Logo.png",
     )
+    for filename, data, subtype in attachments or []:
+        message.add_attachment(
+            data,
+            maintype="application",
+            subtype=subtype or "octet-stream",
+            filename=filename,
+        )
 
     try:
         if settings.smtp_use_ssl:
@@ -107,7 +136,12 @@ def deliver_email(recipient: str, subject: str, body: str) -> dict[str, str]:
             f"SMTP delivery failed ({type(exc).__name__}). Check the mail server settings."
         ) from exc
 
-    return {"delivery_mode": "smtp", "recipient": recipient, "subject": subject}
+    return {
+        "delivery_mode": "smtp",
+        "recipient": recipient,
+        "subject": subject,
+        "attachments": attachment_names,
+    }
 
 
 def _html_email_body(body: str) -> str:
