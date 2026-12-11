@@ -19,7 +19,6 @@ from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.database.connection import get_db
 from app.database.models import User
 
@@ -206,10 +205,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     token_roles = payload.get("roles", [payload.get("role")])
     if user.role != payload.get("role") or set(user_roles(user)) != set(token_roles or []):
         raise _unauthorized("Token roles are stale. Please sign in again.")
-    path = request.url.path
-    if settings.api_prefix and path.startswith(settings.api_prefix):
-        path = path[len(settings.api_prefix):] or "/"
-    resource = _request_resource(path)
+    resource = _request_resource(request.url.path)
     action = _request_action(request.method)
     if resource and action not in effective_permissions(user)[resource]:
         raise HTTPException(

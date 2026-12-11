@@ -142,23 +142,6 @@ cd backend
 
 The standard suite uses fake embeddings and a fake LLM so it is fast and deterministic. It currently has **175 passing tests**; the integration test downloads and runs the real embedding model.
 
-## Deployment
-
-The repository ships a single-container build that serves the FastAPI API (under `/api`) and the
-compiled React app from one origin, so no separate frontend host or CORS setup is required.
-
-```powershell
-Copy-Item .env.example .env    # set GEMINI_API_KEY, or use LLM_PROVIDER=fake
-docker compose up --build      # http://localhost:8000
-```
-
-Runtime data (SQLite, uploads, Chroma vectors, LangGraph checkpoints, embedding cache) lives in the
-`fairhire-data` volume at `/data`. Set `FRONTEND_BASE_URL` to the public URL so candidate portal and
-application links point at the deployed site.
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Hugging Face Spaces, Render, split frontend + API
-deployment, and the production checklist (strong `AUTH_SECRET`, HTTPS, model key, SMTP, CORS).
-
 ## Demo accounts
 
 No password is required in this prototype.
@@ -207,7 +190,7 @@ scripts/            Sample data and evaluation utilities
 ## Security
 
 Please report security issues privately rather than in a public issue. See [SECURITY.md](SECURITY.md)
-for the reporting process and deployment hardening notes.
+for the reporting process and security guidance.
 
 ## License
 

@@ -12,10 +12,6 @@ load_dotenv(PROJECT_ROOT / ".env")
 class Settings:
     def __init__(self) -> None:
         self.data_dir = Path(os.getenv("DATA_DIR", PROJECT_ROOT / "data"))
-        # Set this to the built React bundle (for example /app/frontend/dist) to let FastAPI
-        # serve the SPA itself. Left unset in local development, where Vite runs separately.
-        frontend_dist = os.getenv("FRONTEND_DIST", "").strip()
-        self.frontend_dist = Path(frontend_dist) if frontend_dist else None
         self.upload_dir = self.data_dir / "uploads"
         self.database_url = os.getenv(
             "DATABASE_URL", f"sqlite:///{(self.data_dir / 'app.db').as_posix()}"
@@ -23,21 +19,6 @@ class Settings:
         self.max_upload_mb = int(os.getenv("MAX_UPLOAD_MB", "5"))
         self.max_pages = int(os.getenv("MAX_PAGES", "5"))
         self.company_name = os.getenv("COMPANY_NAME", "FairHire AI").strip()
-        # Optional API prefix (for example "/api") for single-origin deployments where FastAPI
-        # also serves the React app. Empty in local development and in the test suite.
-        api_prefix = os.getenv("API_PREFIX", "").strip().rstrip("/")
-        if api_prefix and not api_prefix.startswith("/"):
-            api_prefix = "/" + api_prefix
-        self.api_prefix = api_prefix
-        # Comma-separated browser origins allowed to call the API. Override this when the
-        # React app is hosted somewhere other than the local Vite dev server.
-        self.cors_origins = [
-            origin.strip()
-            for origin in os.getenv(
-                "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
-            ).split(",")
-            if origin.strip()
-        ]
         # Public candidate portal link base (the React dev server by default).
         self.frontend_base_url = os.getenv(
             "FRONTEND_BASE_URL", "http://localhost:5173"

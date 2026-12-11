@@ -19,5 +19,4 @@ I will acknowledge reports as soon as possible and coordinate a fix before any p
 - Never commit `.env`, `data/`, uploaded resumes, databases, or API keys. The `.gitignore` already
   excludes them.
 - Candidate e-mail delivery is simulated unless Gmail SMTP credentials are configured explicitly.
-- For deployment, set a strong `AUTH_SECRET`, restrict `CORS_ORIGINS` to your real frontend origin,
-  and serve the API over HTTPS.
+- If this prototype is shared or deployed, set a strong `AUTH_SECRET` and serve the API over HTTPS.
